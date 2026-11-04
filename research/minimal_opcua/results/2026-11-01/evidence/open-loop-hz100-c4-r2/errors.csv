@@ -1,0 +1,17 @@
+client,phase,error
+3,read-timeout,operation exceeded timeout
+3,read-exception,Exception
+3,read-exception,Exception
+3,read-timeout,operation exceeded timeout
+3,read-exception,Exception
+3,read-timeout,operation exceeded timeout
+3,read-timeout,operation exceeded timeout
+3,read-exception,Exception
+3,read-timeout,operation exceeded timeout
+3,read-timeout,operation exceeded timeout
+3,read-timeout,operation exceeded timeout
+3,read-exception,Exception
+3,read-exception,Exception
+3,read-timeout,operation exceeded timeout
+3,read-timeout,operation exceeded timeout
+3,read-exception,Exception

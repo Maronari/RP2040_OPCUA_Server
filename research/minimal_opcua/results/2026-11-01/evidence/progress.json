@@ -1,0 +1,813 @@
+{
+  "schemaVersion": 1,
+  "benchmark": "minimal-opcua-read-rtt-matrix",
+  "clientSourceSha256": "001a3b0da39c5115567f51e57b18b0ffba542b59026f62cbc4affbad366fbc44",
+  "matrixSourceSha256": "24086b239e07398f41424e4f032ec07869192cccb7aab8faae1b2362dbfa88d9",
+  "state": "failed",
+  "protocol": "full",
+  "startedUtc": "2026-11-01T14:02:44.003235+00:00",
+  "endpoint": "opc.tcp://169.254.34.100:4840",
+  "identity": {
+    "nodeId": "ns=1;s=Benchmark.Value",
+    "valueType": "UInt32",
+    "benchmarkObjectNodeId": "ns=1;s=Benchmark",
+    "benchmarkObjectBrowseName": "Benchmark"
+  },
+  "firmware": {
+    "sha": "64c604da9dbfb0deb44230049f13804bebed9f74",
+    "binSha256": "7e7fee25ffb685a91c7e819f5724891ae1d046d29e456e6829feda3d959de0dd",
+    "binArtifact": "E:\\Projects\\RP2040_OPCUA_Server\\build\\minimal-opcua\\rp2350b_minimal_opcua.bin",
+    "revision": "0.6.0",
+    "profile": "minimal_opcua"
+  },
+  "parameters": {
+    "ratesHz": [
+      10,
+      50,
+      100,
+      200,
+      500,
+      1000
+    ],
+    "clients": [
+      1,
+      2,
+      4
+    ],
+    "repetitions": 5,
+    "warmupSeconds": 10.0,
+    "durationSeconds": 60.0,
+    "timeoutSeconds": 15.0,
+    "maxInFlightPerClient": 16
+  },
+  "plannedRuns": 95,
+  "completedRuns": 47,
+  "remainingRuns": 47,
+  "runs": [
+    {
+      "cell": {
+        "mode": "closed-loop",
+        "rate_hz": null,
+        "clients": 1,
+        "repetition": 1
+      },
+      "directory": "closed-loop-saturation-c1-r1",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 9158,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "closed-loop",
+        "rate_hz": null,
+        "clients": 1,
+        "repetition": 2
+      },
+      "directory": "closed-loop-saturation-c1-r2",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 9079,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "closed-loop",
+        "rate_hz": null,
+        "clients": 1,
+        "repetition": 3
+      },
+      "directory": "closed-loop-saturation-c1-r3",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 9455,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "closed-loop",
+        "rate_hz": null,
+        "clients": 1,
+        "repetition": 4
+      },
+      "directory": "closed-loop-saturation-c1-r4",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 9213,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "closed-loop",
+        "rate_hz": null,
+        "clients": 1,
+        "repetition": 5
+      },
+      "directory": "closed-loop-saturation-c1-r5",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 9728,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 1,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz10-c1-r1",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 600,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 1,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz10-c1-r2",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 600,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 1,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz10-c1-r3",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 600,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 1,
+        "repetition": 4
+      },
+      "directory": "open-loop-hz10-c1-r4",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 600,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 1,
+        "repetition": 5
+      },
+      "directory": "open-loop-hz10-c1-r5",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 600,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 2,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz10-c2-r1",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 1200,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 2,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz10-c2-r2",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 1200,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 2,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz10-c2-r3",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 1200,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 2,
+        "repetition": 4
+      },
+      "directory": "open-loop-hz10-c2-r4",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 1200,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 2,
+        "repetition": 5
+      },
+      "directory": "open-loop-hz10-c2-r5",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 1200,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 4,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz10-c4-r1",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 2400,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 4,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz10-c4-r2",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 2400,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 4,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz10-c4-r3",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 2400,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 4,
+        "repetition": 4
+      },
+      "directory": "open-loop-hz10-c4-r4",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 2400,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 10,
+        "clients": 4,
+        "repetition": 5
+      },
+      "directory": "open-loop-hz10-c4-r5",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 2400,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 1,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz50-c1-r1",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 2951,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 49
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 1,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz50-c1-r2",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 2964,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 36
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 1,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz50-c1-r3",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 2964,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 36
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 1,
+        "repetition": 4
+      },
+      "directory": "open-loop-hz50-c1-r4",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 2948,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 52
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 1,
+        "repetition": 5
+      },
+      "directory": "open-loop-hz50-c1-r5",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 2946,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 53
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 2,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz50-c2-r1",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 5917,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 83
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 2,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz50-c2-r2",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 5926,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 74
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 2,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz50-c2-r3",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 5936,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 63
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 2,
+        "repetition": 4
+      },
+      "directory": "open-loop-hz50-c2-r4",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 5933,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 67
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 2,
+        "repetition": 5
+      },
+      "directory": "open-loop-hz50-c2-r5",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 5933,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 67
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 4,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz50-c4-r1",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 11999,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 4,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz50-c4-r2",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 11999,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 4,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz50-c4-r3",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 11998,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 4,
+        "repetition": 4
+      },
+      "directory": "open-loop-hz50-c4-r4",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 11999,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 0
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 50,
+        "clients": 4,
+        "repetition": 5
+      },
+      "directory": "open-loop-hz50-c4-r5",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 11863,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 135
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 100,
+        "clients": 1,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz100-c1-r1",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 5718,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 282
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 100,
+        "clients": 1,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz100-c1-r2",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 5710,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 289
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 100,
+        "clients": 1,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz100-c1-r3",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 5690,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 310
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 100,
+        "clients": 1,
+        "repetition": 4
+      },
+      "directory": "open-loop-hz100-c1-r4",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 5674,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 326
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 100,
+        "clients": 1,
+        "repetition": 5
+      },
+      "directory": "open-loop-hz100-c1-r5",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 5697,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 303
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 100,
+        "clients": 2,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz100-c2-r1",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 11995,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 3
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 100,
+        "clients": 2,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz100-c2-r2",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 11995,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 3
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 100,
+        "clients": 2,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz100-c2-r3",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 11997,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 2
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 100,
+        "clients": 2,
+        "repetition": 4
+      },
+      "directory": "open-loop-hz100-c2-r4",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 11971,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 27
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 100,
+        "clients": 2,
+        "repetition": 5
+      },
+      "directory": "open-loop-hz100-c2-r5",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 11773,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 225
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 100,
+        "clients": 4,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz100-c4-r1",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 10323,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 13622
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 100,
+        "clients": 4,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz100-c4-r2",
+      "returnCode": 0,
+      "state": "measured",
+      "summary": "summary.json",
+      "completed": 10544,
+      "failed": 7,
+      "timedOut": 9,
+      "missedDeadlines": 13398
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 100,
+        "clients": 4,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz100-c4-r3",
+      "returnCode": 1,
+      "state": "failed",
+      "validationError": "ValueError"
+    }
+  ],
+  "updatedUtc": "2026-11-01T14:59:47.057202+00:00"
+}

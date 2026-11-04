@@ -1,0 +1,76 @@
+START 1/30 open-loop-hz200-c1-r1
+DONE 1/30 open-loop-hz200-c1-r1: measured; Read/s=195.26666666666668; incident=False
+START 2/30 open-loop-hz200-c1-r2
+DONE 2/30 open-loop-hz200-c1-r2: measured; Read/s=196.25; incident=False
+START 3/30 open-loop-hz200-c1-r3
+DONE 3/30 open-loop-hz200-c1-r3: measured; Read/s=196.2; incident=False
+START 4/30 open-loop-hz200-c1-r4
+DONE 4/30 open-loop-hz200-c1-r4: measured; Read/s=195.71666666666667; incident=False
+START 5/30 open-loop-hz200-c1-r5
+DONE 5/30 open-loop-hz200-c1-r5: measured; Read/s=195.4; incident=False
+START 6/30 open-loop-hz500-c1-r1
+DONE 6/30 open-loop-hz500-c1-r1: measured; Read/s=178.26666666666668; incident=False
+START 7/30 open-loop-hz500-c1-r2
+DONE 7/30 open-loop-hz500-c1-r2: measured; Read/s=183.23333333333332; incident=False
+START 8/30 open-loop-hz500-c1-r3
+DONE 8/30 open-loop-hz500-c1-r3: measured; Read/s=193.35; incident=False
+START 9/30 open-loop-hz500-c1-r4
+DONE 9/30 open-loop-hz500-c1-r4: measured; Read/s=178.33333333333334; incident=False
+START 10/30 open-loop-hz500-c1-r5
+DONE 10/30 open-loop-hz500-c1-r5: measured; Read/s=189.98333333333332; incident=False
+START 11/30 open-loop-hz1000-c1-r1
+DONE 11/30 open-loop-hz1000-c1-r1: measured; Read/s=166.86666666666667; incident=False
+START 12/30 open-loop-hz1000-c1-r2
+DONE 12/30 open-loop-hz1000-c1-r2: measured; Read/s=173.26666666666668; incident=False
+START 13/30 open-loop-hz1000-c1-r3
+DONE 13/30 open-loop-hz1000-c1-r3: measured; Read/s=168.63333333333333; incident=False
+START 14/30 open-loop-hz1000-c1-r4
+DONE 14/30 open-loop-hz1000-c1-r4: measured; Read/s=162.3; incident=False
+START 15/30 open-loop-hz1000-c1-r5
+DONE 15/30 open-loop-hz1000-c1-r5: measured; Read/s=173.56666666666666; incident=False
+START 16/30 open-loop-hz200-c4-r1
+DONE 16/30 open-loop-hz200-c4-r1: measured; Read/s=189.68333333333334; incident=False
+START 17/30 open-loop-hz200-c4-r2
+DONE 17/30 open-loop-hz200-c4-r2: measured; Read/s=185.98333333333332; incident=False
+START 18/30 open-loop-hz200-c4-r3
+DONE 18/30 open-loop-hz200-c4-r3: measured; Read/s=185.28333333333333; incident=False
+START 19/30 open-loop-hz200-c4-r4
+DONE 19/30 open-loop-hz200-c4-r4: measured; Read/s=181.06666666666666; incident=False
+START 20/30 open-loop-hz200-c4-r5
+close_secure_channel was called but connection is closed
+close_secure_channel was called but connection is closed
+close_secure_channel was called but connection is closed
+close_secure_channel was called but connection is closed
+DONE 20/30 open-loop-hz200-c4-r5: measured; Read/s=186.46666666666667; incident=True
+START 21/30 open-loop-hz500-c4-r1
+close_secure_channel was called but connection is closed
+close_secure_channel was called but connection is closed
+close_secure_channel was called but connection is closed
+close_secure_channel was called but connection is closed
+DONE 21/30 open-loop-hz500-c4-r1: measured; Read/s=198.21666666666667; incident=True
+START 22/30 open-loop-hz500-c4-r2
+DONE 22/30 open-loop-hz500-c4-r2: measured; Read/s=199.33333333333334; incident=False
+START 23/30 open-loop-hz500-c4-r3
+DONE 23/30 open-loop-hz500-c4-r3: measured; Read/s=191.6; incident=False
+START 24/30 open-loop-hz500-c4-r4
+DONE 24/30 open-loop-hz500-c4-r4: measured; Read/s=198.9; incident=False
+START 25/30 open-loop-hz500-c4-r5
+DONE 25/30 open-loop-hz500-c4-r5: measured; Read/s=193.66666666666666; incident=False
+START 26/30 open-loop-hz1000-c4-r1
+DONE 26/30 open-loop-hz1000-c4-r1: measured; Read/s=194.53333333333333; incident=False
+START 27/30 open-loop-hz1000-c4-r2
+DONE 27/30 open-loop-hz1000-c4-r2: measured; Read/s=197.98333333333332; incident=False
+START 28/30 open-loop-hz1000-c4-r3
+close_secure_channel was called but connection is closed
+close_secure_channel was called but connection is closed
+close_secure_channel was called but connection is closed
+close_secure_channel was called but connection is closed
+DONE 28/30 open-loop-hz1000-c4-r3: measured; Read/s=183.93333333333334; incident=True
+START 29/30 open-loop-hz1000-c4-r4
+close_secure_channel was called but connection is closed
+close_secure_channel was called but connection is closed
+close_secure_channel was called but connection is closed
+close_secure_channel was called but connection is closed
+DONE 29/30 open-loop-hz1000-c4-r4: measured; Read/s=196.36666666666667; incident=True
+START 30/30 open-loop-hz1000-c4-r5
+DONE 30/30 open-loop-hz1000-c4-r5: measured; Read/s=199.7; incident=False

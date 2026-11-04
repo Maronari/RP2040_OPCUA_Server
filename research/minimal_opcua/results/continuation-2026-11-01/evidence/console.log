@@ -1,0 +1,827 @@
+[MINIMAL] console ready; initializing memory
+[PSRAM]		init ok cs=47 id=0x5d eid=0x53 size=8388608 base=0x11000000 self-test=ok
+[MINIMAL] RP2350B minimal OPC UA Read benchma[W5x00]]		Reset pin not connected, relying on power-on reset
+[W5x00]]		Software reset skipped, VERSIONR=0x00
+[LWIP]		Netif link status changed up
+[LWIP]		Netif status changed 0.0.0.0
+[MINIMAL] resources phase=tasks-created core_count=1 cpu_hz=150000000 heap_free=321976 heap_min=321888 psram_available=1 psram_used=16496 psram_peak=16496
+[MINIMAL] spi0_hz=5000000
+[MINIMAL] stacks phase=tasks-created heap_reserved_bytes=327680 self_free_min_bytes=7432 network_free_min_bytes=7952 ua_free_min_bytes=62968 value_address=0x20063e98
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/eventloop	No function defined to initialize the network interface.Initialization must be performed externally
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/server	AccessControl: Unconfigured AccessControl. Users have all permissions.
+[1601-01-01 00:00:00.000 (UTC+0000)] info/server	AccessControl: Anonymous login is enabled
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/server	x509 Certificate Authentication configured, but no encrypting SecurityPolicy. This can leak credentials on the network.
+[MINIMAL] creating open62541 server
+[LWIP]		Netif status changed 169.254.34.100
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP	| Listening on all interfaces
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 0	| Creating listen socket for "0.0.0.0" (with local hostname "lwip-default-host") on port 4840
+[1601-01-01 00:00:00.000 (UTC+0000)] info/server	New DiscoveryUrl added: opc.tcp://lwip-default-host:4840
+[MINIMAL] OPC UA ready endpoint=opc.tcp://<dhcp-address>:4840/ security=None node=ns=1;s=Benchmark.Value sessions=4 channels=4
+[MINIMAL] resources phase=server-ready core_count=1 cpu_hz=150000000 heap_free=319912 heap_min=319912 psram_available=1 psram_used=3941320 psram_peak=4233040
+[MINIMAL] spi0_hz=5000000
+[MINIMAL] stacks phase=server-ready heap_reserved_bytes=327680 self_free_min_bytes=31816 network_free_min_bytes=7904 ua_free_min_bytes=31816 value_address=0x20063e98
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 2	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 2	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 2	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 2	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 2	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 2	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 3	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 3	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 3	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 3	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 3	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 3	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 4	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 4	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 4	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 4	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 4	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 4	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 5	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 5	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 5	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 5	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 5	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 5	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 6	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 6	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 6	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 6	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 6	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 6	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 7	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 7	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 7	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 7	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 7	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 7	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 8	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 8	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 8	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 8	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 8	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 8	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 9	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 9	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 9	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 9	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 9	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 9	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 10	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 10	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 10	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 10	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 10	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 10	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 11	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 11	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 11	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 11	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 11	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 11	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 12	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 12	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 12	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 12	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 12	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 12	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 13	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 13	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 13	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 13	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 13	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 13	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 14	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 14	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 14	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 14	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 14	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 14	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 15	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 15	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 15	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 15	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 15	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 15	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 16	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 16	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 16	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 16	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 16	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 16	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 17	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 17	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 17	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 17	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 17	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 17	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 18	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 18	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 18	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 18	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 19	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 19	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 19	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 19	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 20	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 20	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 20	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 20	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 21	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 21	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 21	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 21	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 21	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 20	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 21	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 19	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 20	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 18	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 19	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 18	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 22	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 22	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 22	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 22	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 23	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 23	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 23	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 23	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 24	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 24	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 24	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 24	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 25	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 25	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 25	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 25	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 25	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 24	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 25	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 23	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 24	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 22	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 23	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 22	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 26	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 26	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 26	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 26	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 27	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 27	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 27	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 27	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 28	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 28	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 28	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 28	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 29	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 29	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 29	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 29	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 29	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 28	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 29	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 27	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 28	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 26	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 27	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 26	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 30	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 30	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 30	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 30	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 31	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 31	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 31	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 31	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 32	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 32	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 32	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 32	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 33	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 33	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 33	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 33	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 33	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 32	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 33	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 31	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 32	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 30	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 31	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 30	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 34	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 34	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 34	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 34	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 35	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 35	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 35	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 35	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 36	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 36	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 36	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 36	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 37	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 37	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 37	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 37	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 37	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 36	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 37	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 36	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 34	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 34	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[MINIMAL] console ready; initializing memory
+[PSRAM]		init ok cs=47 id=0x5d eid=0x53 size=8388608 base=0x11000000 self-test=ok
+[MINIMAL] RP2350B minimal OPC UA Read benchma[W5x00]]		Reset pin not connected, relying on power-on reset
+[W5x00]]		Software reset skipped, VERSIONR=0x00
+[LWIP]		Netif link status changed up
+[LWIP]		Netif status changed 0.0.0.0
+[MINIMAL] resources phase=tasks-created core_count=1 cpu_hz=150000000 heap_free=321976 heap_min=321888 psram_available=1 psram_used=16496 psram_peak=16496
+[MINIMAL] spi0_hz=5000000
+[MINIMAL] stacks phase=tasks-created heap_reserved_bytes=327680 self_free_min_bytes=7432 network_free_min_bytes=7952 ua_free_min_bytes=62968 value_address=0x20063e98
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/eventloop	No function defined to initialize the network interface.Initialization must be performed externally
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/server	AccessControl: Unconfigured AccessControl. Users have all permissions.
+[1601-01-01 00:00:00.000 (UTC+0000)] info/server	AccessControl: Anonymous login is enabled
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/server	x509 Certificate Authentication configured, but no encrypting SecurityPolicy. This can leak credentials on the network.
+[MINIMAL] creating open62541 server
+[LWIP]		Netif status changed 169.254.34.100
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP	| Listening on all interfaces
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 0	| Creating listen socket for "0.0.0.0" (with local hostname "lwip-default-host") on port 4840
+[1601-01-01 00:00:00.000 (UTC+0000)] info/server	New DiscoveryUrl added: opc.tcp://lwip-default-host:4840
+[MINIMAL] OPC UA ready endpoint=opc.tcp://<dhcp-address>:4840/ security=None node=ns=1;s=Benchmark.Value sessions=4 channels=4
+[MINIMAL] resources phase=server-ready core_count=1 cpu_hz=150000000 heap_free=319912 heap_min=319912 psram_available=1 psram_used=3941320 psram_peak=4233040
+[MINIMAL] spi0_hz=5000000
+[MINIMAL] stacks phase=server-ready heap_reserved_bytes=327680 self_free_min_bytes=31816 network_free_min_bytes=7912 ua_free_min_bytes=31816 value_address=0x20063e98
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 2	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 2	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 2	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 2	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 3	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 3	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 3	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 3	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 4	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 4	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 4	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 4	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 5	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 5	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 5	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 5	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 5	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 3	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 5	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 2	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 3	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 2	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[MINIMAL] console ready; initializing memory
+[PSRAM]		init ok cs=47 id=0x5d eid=0x53 size=8388608 base=0x11000000 self-test=ok
+[MINIMAL] RP2350B minimal OPC UA Read benchma[W5x00]]		Reset pin not connected, relying on power-on reset
+[W5x00]]		Software reset skipped, VERSIONR=0x00
+[LWIP]		Netif link status changed up
+[LWIP]		Netif status changed 0.0.0.0
+[MINIMAL] resources phase=tasks-created core_count=1 cpu_hz=150000000 heap_free=321976 heap_min=321888 psram_available=1 psram_used=16496 psram_peak=16496
+[MINIMAL] spi0_hz=5000000
+[MINIMAL] stacks phase=tasks-created heap_reserved_bytes=327680 self_free_min_bytes=7432 network_free_min_bytes=7952 ua_free_min_bytes=62968 value_address=0x20063e98
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/eventloop	No function defined to initialize the network interface.Initialization must be performed externally
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/server	AccessControl: Unconfigured AccessControl. Users have all permissions.
+[1601-01-01 00:00:00.000 (UTC+0000)] info/server	AccessControl: Anonymous login is enabled
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/server	x509 Certificate Authentication configured, but no encrypting SecurityPolicy. This can leak credentials on the network.
+[MINIMAL] creating open62541 server
+[LWIP]		Netif status changed 169.254.34.100
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP	| Listening on all interfaces
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 0	| Creating listen socket for "0.0.0.0" (with local hostname "lwip-default-host") on port 4840
+[1601-01-01 00:00:00.000 (UTC+0000)] info/server	New DiscoveryUrl added: opc.tcp://lwip-default-host:4840
+[MINIMAL] OPC UA ready endpoint=opc.tcp://<dhcp-address>:4840/ security=None node=ns=1;s=Benchmark.Value sessions=4 channels=4
+[MINIMAL] resources phase=server-ready core_count=1 cpu_hz=150000000 heap_free=319912 heap_min=319912 psram_available=1 psram_used=3941320 psram_peak=4233040
+[MINIMAL] spi0_hz=5000000
+[MINIMAL] stacks phase=server-ready heap_reserved_bytes=327680 self_free_min_bytes=31816 network_free_min_bytes=7920 ua_free_min_bytes=31816 value_address=0x20063e98
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 2	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 2	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 2	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 2	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 3	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 3	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 3	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 3	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 4	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 4	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 4	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 4	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 5	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 5	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 5	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 5	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 5	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 4	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 5	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 3	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 4	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 2	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 3	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 2	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 6	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 6	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 6	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 6	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 7	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 7	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 7	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 7	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 8	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 8	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 8	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 8	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 9	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 9	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 9	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 9	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 9	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 8	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 9	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 7	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 8	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 6	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 7	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 6	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 10	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 10	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 10	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 10	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 11	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 11	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 11	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 11	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 12	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 12	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 12	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 12	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 13	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 13	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 13	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 13	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 13	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 12	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 13	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 11	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 12	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 10	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 11	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 10	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 14	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 14	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 14	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 14	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 15	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 15	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 15	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 15	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 16	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 16	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 16	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 16	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 17	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 17	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 17	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 17	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 17	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 16	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 17	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 15	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 16	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 14	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 15	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 14	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 18	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 18	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 18	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 18	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 19	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 19	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 19	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 19	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 20	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 20	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 20	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 20	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 21	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 21	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 21	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 21	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 21	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 20	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 21	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 19	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 20	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 18	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 19	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 18	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 22	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 22	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 22	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 22	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 23	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 23	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 23	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 23	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 24	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 24	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 24	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 24	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 25	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 25	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 25	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 25	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 25	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 24	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 25	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 23	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 24	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 22	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 23	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 22	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 26	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 26	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 26	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 26	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 27	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 27	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 27	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 27	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 28	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 28	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 28	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 28	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 29	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 29	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 29	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 29	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 29	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 28	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 29	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 27	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 28	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 27	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Socket closed
+[MINIMAL] console ready; initializing memory
+[PSRAM]		init ok cs=47 id=0x5d eid=0x53 size=8388608 base=0x11000000 self-test=ok
+[MINIMAL] RP2350B minimal OPC UA Read benchma[W5x00]]		Reset pin not connected, relying on power-on reset
+[W5x00]]		Software reset skipped, VERSIONR=0x00
+[LWIP]		Netif link status changed up
+[LWIP]		Netif status changed 0.0.0.0
+[MINIMAL] resources phase=tasks-created core_count=1 cpu_hz=150000000 heap_free=321976 heap_min=321888 psram_available=1 psram_used=16496 psram_peak=16496
+[MINIMAL] spi0_hz=5000000
+[MINIMAL] stacks phase=tasks-created heap_reserved_bytes=327680 self_free_min_bytes=7432 network_free_min_bytes=7952 ua_free_min_bytes=62968 value_address=0x20063e98
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/eventloop	No function defined to initialize the network interface.Initialization must be performed externally
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/server	AccessControl: Unconfigured AccessControl. Users have all permissions.
+[1601-01-01 00:00:00.000 (UTC+0000)] info/server	AccessControl: Anonymous login is enabled
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/server	x509 Certificate Authentication configured, but no encrypting SecurityPolicy. This can leak credentials on the network.
+[MINIMAL] creating open62541 server
+[LWIP]		Netif status changed 169.254.34.100
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP	| Listening on all interfaces
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 0	| Creating listen socket for "0.0.0.0" (with local hostname "lwip-default-host") on port 4840
+[1601-01-01 00:00:00.000 (UTC+0000)] info/server	New DiscoveryUrl added: opc.tcp://lwip-default-host:4840
+[MINIMAL] OPC UA ready endpoint=opc.tcp://<dhcp-address>:4840/ security=None node=ns=1;s=Benchmark.Value sessions=4 channels=4
+[MINIMAL] resources phase=server-ready core_count=1 cpu_hz=150000000 heap_free=319912 heap_min=319912 psram_available=1 psram_used=3941320 psram_peak=4233040
+[MINIMAL] spi0_hz=5000000
+[MINIMAL] stacks phase=server-ready heap_reserved_bytes=327680 self_free_min_bytes=31816 network_free_min_bytes=7904 ua_free_min_bytes=31816 value_address=0x20063e98
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 2	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 2	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 2	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 2	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 3	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 3	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 3	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 3	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 4	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 4	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 4	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 4	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 5	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 5	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 5	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 5	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 5	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 4	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 5	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 3	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 4	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 3	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Socket closed
+[MINIMAL] console ready; initializing memory
+[PSRAM]		init ok cs=47 id=0x5d eid=0x53 size=8388608 base=0x11000000 self-test=ok
+[MINIMAL] RP2350B minimal OPC UA Read benchma[W5x00]]		Reset pin not connected, relying on power-on reset
+[W5x00]]		Software reset skipped, VERSIONR=0x00
+[LWIP]		Netif link status changed up
+[LWIP]		Netif status changed 0.0.0.0
+[MINIMAL] resources phase=tasks-created core_count=1 cpu_hz=150000000 heap_free=321976 heap_min=321888 psram_available=1 psram_used=16496 psram_peak=16496
+[MINIMAL] spi0_hz=5000000
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/eventloop	No function defined to initialize the network interface.Initialization must be performed externally
+[MINIMAL] stacks phase=tasks-created heap_reserved_bytes=327680 self_free_min_bytes=7432 network_free_min_bytes=7952 ua_free_min_bytes=62832 value_address=0x20063e98
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/server	AccessControl: Unconfigured AccessControl. Users have all permissions.
+[1601-01-01 00:00:00.000 (UTC+0000)] info/server	AccessControl: Anonymous login is enabled
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/server	x509 Certificate Authentication configured, but no encrypting SecurityPolicy. This can leak credentials on the network.
+[MINIMAL] creating open62541 server
+[LWIP]		Netif status changed 169.254.34.100
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP	| Listening on all interfaces
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 0	| Creating listen socket for "0.0.0.0" (with local hostname "lwip-default-host") on port 4840
+[1601-01-01 00:00:00.000 (UTC+0000)] info/server	New DiscoveryUrl added: opc.tcp://lwip-default-host:4840
+[MINIMAL] OPC UA ready endpoint=opc.tcp://<dhcp-address>:4840/ security=None node=ns=1;s=Benchmark.Value sessions=4 channels=4
+[MINIMAL] resources phase=server-ready core_count=1 cpu_hz=150000000 heap_free=319912 heap_min=319912 psram_available=1 psram_used=3941320 psram_peak=4233040
+[MINIMAL] spi0_hz=5000000
+[MINIMAL] stacks phase=server-ready heap_reserved_bytes=327680 self_free_min_bytes=31816 network_free_min_bytes=7912 ua_free_min_bytes=31816 value_address=0x20063e98
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 1	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 1	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 2	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 2	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 2	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 2	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 3	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 3	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 3	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 3	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 4	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 4	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 4	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 4	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Connection opened from "169.254.34.198" via the server socket 0
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 5	| SecureChannel created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 5	| OpenSecureChannel: Channel opened with SecurityMode None for SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None and a revised lifetime of 600.0s
+[1601-01-01 00:00:00.000 (UTC+0000)] warn/client	Removing a UserTokenPolicy that would allow the password to be transmitted without encryption (Can be enabled via config->allowNonePolicyPassword)
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 5	| Session "Pure Python Async Client Session1"	| Session created
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 5	| Session "Pure Python Async Client Session1"	| ActivateSession: Session activated with ClientUserId ""
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 6	| SC 5	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 5	| SC 4	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 6	| SC 5	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 6	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 4	| SC 3	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 5	| SC 4	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 5	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/session	TCP 3	| SC 2	| Session "Pure Python Async Client Session1"	| Closing the Session
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 4	| SC 3	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 4	| Socket closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/channel	TCP 3	| SC 2	| SecureChannel closed
+[1601-01-01 00:00:00.000 (UTC+0000)] info/network	TCP 3	| Socket closed

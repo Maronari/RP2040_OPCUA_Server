@@ -1,0 +1,235 @@
+{
+  "schemaVersion": 1,
+  "benchmark": "opcua-read-rtt",
+  "state": "measured",
+  "createdUtc": "2026-11-01T14:58:22.969606+00:00",
+  "endpoint": "opc.tcp://169.254.34.100:4840",
+  "platform": "RP2350B",
+  "hardwareState": "measured",
+  "security": "None",
+  "clients": 4,
+  "loadMode": "open-loop",
+  "configurationLabel": "minimal",
+  "profile": "minimal_opcua",
+  "targetReadRateHz": 100.0,
+  "durationSeconds": 60.0,
+  "warmupSeconds": 10.0,
+  "repetition": 2,
+  "maxInFlightPerClient": 16,
+  "percentileMethod": "nearest-rank (ceil(p*n)-1, zero based); p50 is arithmetic median",
+  "windowPolicy": "Only Good responses observed before window end enter RTT and throughput; later Good responses are lateResponses, not errors.",
+  "drainPolicy": "No dispatch after window end; drain for at most one operation timeout. Operation-timeout responses are timedOut, including observed late completions.",
+  "client": {
+    "asyncua": "2.0.1",
+    "python": "3.12.0",
+    "hostPlatform": "Windows-11-10.0.26200-SP0",
+    "monotonicClockResolutionSeconds": 1e-07,
+    "commit": "64c604da9dbfb0deb44230049f13804bebed9f74",
+    "dirty": true
+  },
+  "firmware": {
+    "revision": "0.6.0",
+    "profile": "unknown",
+    "buildType": "Debug",
+    "compiler": "arm-none-eabi-gcc-13.3.1",
+    "sourceCommit": "64c604da9dbfb0deb44230049f13804bebed9f74",
+    "observedRevision": "0.6.0"
+  },
+  "board": {
+    "revision": "waveshare_core2350b_16mb_psram8mb",
+    "network": "direct100Mbps-PC169.254.34.198-W5500-SPI5MHz-CPU150MHz-single-core"
+  },
+  "diagnostics": {
+    "before": {
+      "uptime_s": "unavailable: BadNodeIdUnknown",
+      "free_heap": "unavailable: BadNodeIdUnknown",
+      "min_free_heap": "unavailable: BadNodeIdUnknown",
+      "psram_used": "unavailable: BadNodeIdUnknown",
+      "psram_free": "unavailable: BadNodeIdUnknown",
+      "psram_largest": "unavailable: BadNodeIdUnknown",
+      "cpu_load_approx": "unavailable: BadNodeIdUnknown",
+      "opcuaResources": {
+        "ns=1;s=Device.Diagnostics.OpcUa.Sessions.Current": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.Sessions.Peak": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.Sessions.Capacity": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.SecureChannels.Current": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.SecureChannels.Peak": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.SecureChannels.Capacity": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.Subscriptions.Current": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.Subscriptions.Peak": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.Subscriptions.Capacity": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.MonitoredItems.Current": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.MonitoredItems.Peak": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.MonitoredItems.Capacity": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.PublishRequests.Current": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.PublishRequests.Peak": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.PublishRequests.Capacity": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.EventQueue.Current": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.EventQueue.Peak": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.EventQueue.Capacity": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.RejectedRequests": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.RejectedRequestsWrapCount": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.EventQueueDrops": "unavailable: completed",
+        "ns=1;s=Device.Diagnostics.OpcUa.EventQueueDropsWrapCount": "unavailable: completed"
+      }
+    },
+    "after": "unavailable: a client was fenced"
+  },
+  "nodeId": "ns=1;s=Benchmark.Value",
+  "valueType": "UInt32",
+  "errors": [
+    {
+      "client": 3,
+      "phase": "read-timeout",
+      "error": "operation exceeded timeout"
+    },
+    {
+      "client": 3,
+      "phase": "read-exception",
+      "error": "Exception"
+    },
+    {
+      "client": 3,
+      "phase": "read-exception",
+      "error": "Exception"
+    },
+    {
+      "client": 3,
+      "phase": "read-timeout",
+      "error": "operation exceeded timeout"
+    },
+    {
+      "client": 3,
+      "phase": "read-exception",
+      "error": "Exception"
+    },
+    {
+      "client": 3,
+      "phase": "read-timeout",
+      "error": "operation exceeded timeout"
+    },
+    {
+      "client": 3,
+      "phase": "read-timeout",
+      "error": "operation exceeded timeout"
+    },
+    {
+      "client": 3,
+      "phase": "read-exception",
+      "error": "Exception"
+    },
+    {
+      "client": 3,
+      "phase": "read-timeout",
+      "error": "operation exceeded timeout"
+    },
+    {
+      "client": 3,
+      "phase": "read-timeout",
+      "error": "operation exceeded timeout"
+    },
+    {
+      "client": 3,
+      "phase": "read-timeout",
+      "error": "operation exceeded timeout"
+    },
+    {
+      "client": 3,
+      "phase": "read-exception",
+      "error": "Exception"
+    },
+    {
+      "client": 3,
+      "phase": "read-exception",
+      "error": "Exception"
+    },
+    {
+      "client": 3,
+      "phase": "read-timeout",
+      "error": "operation exceeded timeout"
+    },
+    {
+      "client": 3,
+      "phase": "read-timeout",
+      "error": "operation exceeded timeout"
+    },
+    {
+      "client": 3,
+      "phase": "read-exception",
+      "error": "Exception"
+    }
+  ],
+  "measurementWindowMonotonicSeconds": {
+    "start": 695841.5233258,
+    "end": 695901.5233258
+  },
+  "scheduled": 24000,
+  "attempted": 10602,
+  "completed": 10544,
+  "failed": 7,
+  "timedOut": 9,
+  "missedDeadlines": 13398,
+  "outstandingAtWindowEnd": 58,
+  "maximumInFlight": 64,
+  "lateResponses": 42,
+  "rttMs": {
+    "count": 10544,
+    "mean": 270.890989595147,
+    "p50": 138.56739999027923,
+    "p95": 933.9690000051633,
+    "p99": 2187.6289999345317,
+    "max": 4660.254699992947,
+    "stddev": 397.46030397093966
+  },
+  "perClientCounters": [
+    {
+      "scheduled": 6000,
+      "attempted": 2722,
+      "completed": 2712,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 3278,
+      "outstandingAtWindowEnd": 10,
+      "maximumInFlight": 16,
+      "lateResponses": 10
+    },
+    {
+      "scheduled": 6000,
+      "attempted": 2678,
+      "completed": 2662,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 3322,
+      "outstandingAtWindowEnd": 16,
+      "maximumInFlight": 16,
+      "lateResponses": 16
+    },
+    {
+      "scheduled": 6000,
+      "attempted": 3018,
+      "completed": 3002,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 2982,
+      "outstandingAtWindowEnd": 16,
+      "maximumInFlight": 16,
+      "lateResponses": 16
+    },
+    {
+      "scheduled": 6000,
+      "attempted": 2184,
+      "completed": 2168,
+      "failed": 7,
+      "timedOut": 9,
+      "missedDeadlines": 3816,
+      "outstandingAtWindowEnd": 16,
+      "maximumInFlight": 16,
+      "lateResponses": 0
+    }
+  ],
+  "achievedReadRateHz": 175.73333333333332,
+  "errorRate": 0.0015091492171288435,
+  "completionRatio": 0.43933333333333335,
+  "operationsCsv": "operations.csv",
+  "errorsCsv": "errors.csv"
+}

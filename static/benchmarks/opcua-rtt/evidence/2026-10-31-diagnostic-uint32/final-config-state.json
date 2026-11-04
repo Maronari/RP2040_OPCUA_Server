@@ -1,0 +1,23 @@
+{
+  "runningRevision": 92,
+  "stagedRevision": 92,
+  "rebootRequired": false,
+  "stagedDiffers": false,
+  "persistedActive": true,
+  "activeSlot": 1,
+  "generation": 92,
+  "payloadFormat": 0,
+  "schemaVersion": 1,
+  "payloadSize": 5616,
+  "payloadCrc32": "0x622f511f",
+  "importSessionActive": false,
+  "importExpectedSize": 0,
+  "importExpectedCrc32": "0x00000000",
+  "importSchemaVersion": 0,
+  "importBytesWritten": 0,
+  "importRemainingBytes": 0,
+  "importPayloadComplete": false,
+  "importPayloadCrc32Matches": false,
+  "importLastResult": "NONE",
+  "importMaxChunkBytes": 4096
+}

@@ -1,0 +1,74 @@
+[OPC UA]	Periodic runtime, free heap=281376, min ever free=273352
+[ALLOC]		Periodic runtime: psram=ready mode=psram-first total=8388608 free=3125256 largest=3122792
+[OTA_MEASURE] phase=main_enter t_us=147 state=ok
+[OTA_MEASURE] phase=console_ready t_us=1320882 state=ok
+[PSRAM]		init ok cs=47 id=0x5d eid=0x53 size=8388608 base=0x11[OTA_MEASURE] phase=scheduler_running t_us=1825144 state=ok
+[OTA_MEASURE] phase=flash_coordinator t_us=1825492 state=ok
+[OTA_MEASURE] phase=config_init t_us=1861842 state=ok
+[OTA_MEASURE] phase=channel_init t_us=1864773 state=ok
+[APP]		After services init, free heap=362328, min ever free=362328
+[W5x00]]		Reset pin not connected, relying on power-on reset
+[W5x00]]		Software reset skipped, VERSIONR=0x00
+[LWIP]		Netif link status changed up
+[LWIP]		Netif status changed 0.0.0.0
+[NET]		DHCP state: Selecting
+[OTA_MEASURE] phase=network_init t_us=2121420 state=ok
+[APP]		Sensor manager init failed
+[OTA_MEASURE] phase=history_init t_us=2264887 state=ok
+[APP]		Device identity already matches provisioned build assets
+[OTA_MEASURE] phase=security_init t_us=2273355 state=ok
+[APP]		Running FW=0.6.0 Build=2026-10-28T19:08:37Z Git=2a0bcd8027b3
+[APP]		Watchdog enabled, requested=80000 ms effective=16000 ms
+[APP]		Created task NetworkTask, stack=1024, free heap=352376
+[APP]		Created task SensorTask, stack=512, free heap=350168
+[APP]		Created task TimeTask, stack=512, free heap=347960
+[APP]		Created task AlarmTask, stack=512, free heap=345752
+[APP]		Created task OpcUaTask, stack=16384, free heap=280056
+[APP]		Init task complete, free heap=278872, min ever free=278872
+[OTA_MEASURE] phase=init_stack t_us=2279517 state=ok stack_hwm_bytes=5000
+[OTA_MEASURE] phase=init_complete t_us=2279695 state=ok
+[OTA_MEASURE] phase=opcua_task t_us=2282561 state=ok
+[OPC UA]	Task started, free heap=278872, min ever free=278872
+[OTA_MEASURE] phase=waiting_ipv4 t_us=2283370 state=unavailable
+[ALLOC]		open62541 allocator bound: psram=ready mode=psram-first total=8388608 free=8169792 largest=8169792
+[open62541/warn]	No function defined to initialize the network interface.Initialization must be performed externally
+[open62541/warn]	AccessControl: Unconfigured AccessControl. Users have all permissions.
+[open62541/info]	AccessControl: Anonymous login is enabled
+[open62541/warn]	x509 Certificate Authentication configured, but no encrypting SecurityPolicy. This can leak credentials on the network.
+[OPC UA]	Network layer configured, free heap=277496, min ever free=276808
+[OPC UA]	No IPv4 address at server creation; using wildcard endpoint
+[OPC UA]	Commissioning mode enabled: using AcceptAll client certificate verification
+[open62541/warn]	AccessControl: Unconfigured AccessControl. Users have all permissions.
+[open62541/info]	AccessControl: Anonymous login is enabled
+[open62541/warn]	x509 Certificate Authentication configured, but no encrypting SecurityPolicy. This can leak credentials on the network.
+[open62541/warn]	Username/Password Authentication configured, but no encrypting SecurityPolicy. This can leak credentials on the network.
+[OPC UA]	Security mode: Commissioning
+[OPC UA]	Secure policies and access control configured, free heap=275760, min ever free=274032
+[OPC UA]	Historizing configured, free heap=275760, min ever free=274032
+[OPC UA]	Creating server with configured namespace
+[open62541/nodesets]	DI subset ns=2, AMB subset ns=3
+[OTA_MEASURE] phase=server_created t_us=17584172 state=ok
+[OPC UA]	UA_Server_newWithConfig completed, free heap=275760, min ever free=274032
+[ALLOC]		UA_Server_newWithConfig completed: psram=ready mode=psram-first total=8388608 free=4173640 largest=3986216
+[OPC UA]	AMB Asset Discovery ready, namespace=3
+[OPC UA]	AMB Capabilities and Requirements ready
+[OPC UA]	Device.Compatibility ready (5 supported drivers)
+[OPC UA]	AMB Locations ready, hierarchical='' operational=''
+[OPC UA]	DeviceHealth model ready, DI namespace=2
+[open62541/info]	TCP 0	| SC 0	| Session "Administrator"	| WriteRequest returned status code BadWriteNotSupported
+[OTA_MEASURE] phase=address_space t_us=20068975 state=ok
+[OPC UA]	Address space ready, free heap=275760, min ever free=274032
+[ALLOC]		Address space ready: psram=ready mode=psram-first total=8388608 free=3160592 largest=3160560
+[OPC UA]	Starting server on port 4840
+[open62541/warn]	The ApplicationUri urn:rp2-opcua:C3F9822180D224D1 in the server's ApplicationDescription does not match the URI specified in the certificate for the SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256
+[open62541/warn]	The ApplicationUri urn:rp2-opcua:C3F9822180D224D1 in the server's ApplicationDescription does not match the URI specified in the certificate for the SecurityPolicy http://opcfoundation.org/UA/SecurityPolicy#None
+[open62541/info]	TCP	| Listening on all interfaces
+[open62541/info]	TCP 0	| Creating listen socket for "0.0.0.0" (with local hostname "lwip-default-host") on port 4840
+[open62541/info]	New DiscoveryUrl added: opc.tcp://lwip-default-host:4840
+[OTA_MEASURE] phase=server_startup t_us=20617531 state=ok
+[OTA_MEASURE] phase=opcua_stack t_us=20618492 state=ok stack_hwm_bytes=31208
+[OPC UA]	Server startup complete, free heap=275072, min ever free=274032
+[ALLOC]		Server startup complete: psram=ready mode=psram-first total=8388608 free=3159432 largest=3159432
+[ALLOC]		Runtime allocation mode: psram=ready mode=psram-first total=8388608 free=3159432 largest=3159432
+[OPC UA]	CertificateExpiry: unknown
+[OTA_MEASURE] phase=server_iterate t_us=20636524 state=ok

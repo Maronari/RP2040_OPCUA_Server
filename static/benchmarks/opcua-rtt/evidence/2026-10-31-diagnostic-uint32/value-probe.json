@@ -1,0 +1,25 @@
+{
+  "channel.temperature.1": {
+    "nodeId": "ns=4;s=Device.Channels.c_6368616E6E656C2E74656D70657261747572652E31.Value",
+    "status": "BadNodeIdUnknown",
+    "type": "Null",
+    "value": null
+  },
+  "channel.gpio_output.1": {
+    "nodeId": "ns=4;s=Device.Channels.c_6368616E6E656C2E6770696F5F6F75747075742E31.Value",
+    "status": "BadNodeIdUnknown",
+    "type": "Null",
+    "value": null
+  },
+  "benchmark.synthetic.1": {
+    "nodeId": "ns=4;s=Device.Channels.c_62656E63686D61726B2E73796E7468657469632E31.Value",
+    "status": "BadNodeIdUnknown",
+    "type": "Null",
+    "value": null
+  },
+  "ns=1;s=Device.Diagnostics.UptimeSec": {
+    "status": "Good",
+    "type": "UInt32",
+    "value": 219
+  }
+}

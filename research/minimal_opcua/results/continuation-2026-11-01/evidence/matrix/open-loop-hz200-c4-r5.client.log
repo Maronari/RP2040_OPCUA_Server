@@ -1,0 +1,22 @@
+close_session raised during disconnect; continuing teardown
+Traceback (most recent call last):
+  File "C:\Users\Ivan Korsunov\AppData\Roaming\Python\Python312\site-packages\asyncua\client\client.py", line 545, in disconnect
+    await self.close_session()
+  File "C:\Users\Ivan Korsunov\AppData\Roaming\Python\Python312\site-packages\asyncua\client\client.py", line 1211, in close_session
+    return await self.uaclient.close_session(True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Ivan Korsunov\AppData\Roaming\Python\Python312\site-packages\asyncua\client\ua_client.py", line 616, in close_session
+    await self.session.close_session(delete_subscriptions)
+  File "C:\Users\Ivan Korsunov\AppData\Roaming\Python\Python312\site-packages\asyncua\client\ua_session.py", line 156, in close_session
+    data = await self._send_request(request)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Ivan Korsunov\AppData\Roaming\Python\Python312\site-packages\asyncua\client\ua_session.py", line 95, in _send_request
+    return await self._client._send_request(request, timeout, message_type)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Ivan Korsunov\AppData\Roaming\Python\Python312\site-packages\asyncua\client\ua_client.py", line 590, in _send_request
+    return await self.protocol.send_request(request, timeout, message_type)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Ivan Korsunov\AppData\Roaming\Python\Python312\site-packages\asyncua\client\ua_client.py", line 220, in send_request
+    raise ConnectionError("Connection is closed") from None
+ConnectionError: Connection is closed
+close_secure_channel was called but connection is closed

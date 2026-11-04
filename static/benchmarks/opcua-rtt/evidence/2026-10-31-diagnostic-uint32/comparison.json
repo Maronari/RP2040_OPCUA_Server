@@ -1,0 +1,104 @@
+{
+  "aggregation": "median of three independent run statistics, not pooled percentiles",
+  "cases": [
+    {
+      "mode": "closed-loop",
+      "offeredPerClient": null,
+      "clients": 1,
+      "throughputMedian": 9.4,
+      "throughputMin": 9.4,
+      "throughputMax": 9.5,
+      "meanRttMedian": 105.2169905178935,
+      "p95Median": 117.22649994771928,
+      "missedFractionMedian": 0.0
+    },
+    {
+      "mode": "open-loop",
+      "offeredPerClient": 10.0,
+      "clients": 1,
+      "throughputMedian": 10.0,
+      "throughputMin": 9.9,
+      "throughputMax": 10.0,
+      "meanRttMedian": 65.47860303338655,
+      "p95Median": 113.31490008160472,
+      "missedFractionMedian": 0.0
+    },
+    {
+      "mode": "open-loop",
+      "offeredPerClient": 50.0,
+      "clients": 1,
+      "throughputMedian": 49.4,
+      "throughputMin": 48.8,
+      "throughputMax": 49.4,
+      "meanRttMedian": 110.00436044905953,
+      "p95Median": 160.61360004823655,
+      "missedFractionMedian": 0.0
+    },
+    {
+      "mode": "open-loop",
+      "offeredPerClient": 100.0,
+      "clients": 1,
+      "throughputMedian": 64.9,
+      "throughputMin": 63.6,
+      "throughputMax": 67.7,
+      "meanRttMedian": 204.52230492982014,
+      "p95Median": 298.58790000434965,
+      "missedFractionMedian": 0.339
+    },
+    {
+      "mode": "open-loop",
+      "offeredPerClient": 200.0,
+      "clients": 1,
+      "throughputMedian": 67.8,
+      "throughputMin": 66.5,
+      "throughputMax": 68.2,
+      "meanRttMedian": 224.14826932153733,
+      "p95Median": 318.6926000053063,
+      "missedFractionMedian": 0.6535
+    },
+    {
+      "mode": "open-loop",
+      "offeredPerClient": 500.0,
+      "clients": 1,
+      "throughputMedian": 66.8,
+      "throughputMin": 66.6,
+      "throughputMax": 68.4,
+      "meanRttMedian": 228.2042441601045,
+      "p95Median": 321.23340002726763,
+      "missedFractionMedian": 0.8632
+    },
+    {
+      "mode": "open-loop",
+      "offeredPerClient": 1000.0,
+      "clients": 1,
+      "throughputMedian": 66.4,
+      "throughputMin": 64.8,
+      "throughputMax": 67.0,
+      "meanRttMedian": 232.1749530090594,
+      "p95Median": 324.2868999950588,
+      "missedFractionMedian": 0.932
+    },
+    {
+      "mode": "open-loop",
+      "offeredPerClient": 200.0,
+      "clients": 2,
+      "throughputMedian": 74.0,
+      "throughputMin": 65.9,
+      "throughputMax": 74.1,
+      "meanRttMedian": 415.31481324094096,
+      "p95Median": 1457.502800039947,
+      "missedFractionMedian": 0.80725
+    },
+    {
+      "mode": "open-loop",
+      "offeredPerClient": 200.0,
+      "clients": 4,
+      "throughputMedian": 75.2,
+      "throughputMin": 73.3,
+      "throughputMax": 81.5,
+      "meanRttMedian": 647.449790959883,
+      "p95Median": 2693.7434000428766,
+      "missedFractionMedian": 0.898125
+    }
+  ]
+}

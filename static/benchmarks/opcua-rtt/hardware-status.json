@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "benchmark": "opcua-read-rtt",
+  "state": "not-run",
+  "hardwareState": "not-run",
+  "platform": "RP2350B + W5500",
+  "reason": "The planned synthetic Minimal/Industrial benchmark remains not-run: current firmware logs Sensor manager init failed, channel Value nodes are absent and ApplyImportedConfig rejected a validated synthetic configuration. A separate authenticated diagnostic UInt32 experiment completed 27 runs; see diagnosticExperiment below.",
+  "achievedReadRateHz": null,
+  "rttMs": {
+    "mean": null,
+    "p50": null,
+    "p95": null,
+    "p99": null,
+    "max": null,
+    "stddev": null
+  },
+  "endpoint": "opc.tcp://169.254.34.100:4840",
+  "serialPort": "COM6",
+  "endpointDiscovery": "passed",
+  "authenticatedRead": "passed",
+  "observedBootFirmware": "0.6.0",
+  "observedBootBuild": "2026-10-28T19:08:37Z",
+  "flashedBenchmarkProfile": "non-synthetic-current-firmware",
+  "diagnosticExperiment": {
+    "state": "measured",
+    "report": "REPORT-2026-10-31.md",
+    "evidence": "evidence/2026-10-31-diagnostic-uint32/experiment.json",
+    "nodeId": "ns=1;s=Device.Diagnostics.UptimeSec",
+    "valueType": "UInt32",
+    "security": "Basic256Sha256/SignAndEncrypt",
+    "serverSecurityState": "Commissioning",
+    "runs": 27,
+    "durationSeconds": 10,
+    "repetitions": 3,
+    "successfulInWindowReads": 14485,
+    "readErrors": 0,
+    "timeouts": 0,
+    "originalConfigRestoredAndVerified": true
+  }
+}

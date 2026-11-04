@@ -1,0 +1,810 @@
+{
+  "schemaVersion": 1,
+  "benchmark": "minimal-opcua-read-rtt-matrix",
+  "protocol": "inventory-continuation",
+  "state": "complete-with-incidents",
+  "startedUtc": "2026-11-01T20:06:09.092180+00:00",
+  "endpoint": "opc.tcp://169.254.34.100:4840",
+  "inventorySource": "E:\\Projects\\RP2040_OPCUA_Server\\research\\minimal_opcua\\results\\2026-11-01\\matrix-inventory.csv",
+  "inventorySha256": "72ced8b483dee5b141bb4b43e77970c3c62de03b359dd2f8ee3199f6938ca0e2",
+  "skippedMeasured": [],
+  "clientSourceSha256": "001a3b0da39c5115567f51e57b18b0ffba542b59026f62cbc4affbad366fbc44",
+  "matrixSourceSha256": "c101a1c05d39369a5a670f4a3d24889aa0f975b8dad797b814ec9dd033a320a6",
+  "firmware": {
+    "sha": "64c604da9dbfb0deb44230049f13804bebed9f74",
+    "binSha256": "7e7fee25ffb685a91c7e819f5724891ae1d046d29e456e6829feda3d959de0dd",
+    "revision": "0.6.0",
+    "profile": "minimal_opcua"
+  },
+  "parameters": {
+    "ratesHz": [
+      200,
+      500,
+      1000
+    ],
+    "clients": [
+      1,
+      4
+    ],
+    "repetitions": 5,
+    "warmupSeconds": 10.0,
+    "durationSeconds": 60.0,
+    "timeoutSeconds": 15.0,
+    "maxInFlightPerClient": 16
+  },
+  "plannedRuns": 30,
+  "runs": [
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 200,
+        "clients": 1,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz200-c1-r1",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:06:10.583442+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11716,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 282,
+      "achievedReadRateHz": 195.26666666666668,
+      "finishedUtc": "2026-11-01T20:07:22.807992+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 200,
+        "clients": 1,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz200-c1-r2",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:07:22.809995+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11775,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 223,
+      "achievedReadRateHz": 196.25,
+      "finishedUtc": "2026-11-01T20:08:34.761327+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 200,
+        "clients": 1,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz200-c1-r3",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:08:34.764290+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11772,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 226,
+      "achievedReadRateHz": 196.2,
+      "finishedUtc": "2026-11-01T20:09:46.625264+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 200,
+        "clients": 1,
+        "repetition": 4
+      },
+      "directory": "open-loop-hz200-c1-r4",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:09:46.628261+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11743,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 256,
+      "achievedReadRateHz": 195.71666666666667,
+      "finishedUtc": "2026-11-01T20:10:58.463189+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 200,
+        "clients": 1,
+        "repetition": 5
+      },
+      "directory": "open-loop-hz200-c1-r5",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:10:58.465185+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11724,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 275,
+      "achievedReadRateHz": 195.4,
+      "finishedUtc": "2026-11-01T20:12:10.367341+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 500,
+        "clients": 1,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz500-c1-r1",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:12:10.370304+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 10696,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 19289,
+      "achievedReadRateHz": 178.26666666666668,
+      "finishedUtc": "2026-11-01T20:13:22.490442+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 500,
+        "clients": 1,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz500-c1-r2",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:13:22.492440+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 10994,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 18991,
+      "achievedReadRateHz": 183.23333333333332,
+      "finishedUtc": "2026-11-01T20:14:34.647612+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 500,
+        "clients": 1,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz500-c1-r3",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:14:34.652620+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11601,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 18385,
+      "achievedReadRateHz": 193.35,
+      "finishedUtc": "2026-11-01T20:15:47.228716+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 500,
+        "clients": 1,
+        "repetition": 4
+      },
+      "directory": "open-loop-hz500-c1-r4",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:15:47.232714+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 10700,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 19285,
+      "achievedReadRateHz": 178.33333333333334,
+      "finishedUtc": "2026-11-01T20:16:59.313742+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 500,
+        "clients": 1,
+        "repetition": 5
+      },
+      "directory": "open-loop-hz500-c1-r5",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:16:59.316706+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11399,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 18586,
+      "achievedReadRateHz": 189.98333333333332,
+      "finishedUtc": "2026-11-01T20:18:11.444853+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 1000,
+        "clients": 1,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz1000-c1-r1",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:18:11.446856+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 10012,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 49973,
+      "achievedReadRateHz": 166.86666666666667,
+      "finishedUtc": "2026-11-01T20:19:23.395948+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 1000,
+        "clients": 1,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz1000-c1-r2",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:19:23.399948+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 10396,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 49589,
+      "achievedReadRateHz": 173.26666666666668,
+      "finishedUtc": "2026-11-01T20:20:35.325966+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 1000,
+        "clients": 1,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz1000-c1-r3",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:20:35.329107+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 10118,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 49866,
+      "achievedReadRateHz": 168.63333333333333,
+      "finishedUtc": "2026-11-01T20:21:47.576416+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 1000,
+        "clients": 1,
+        "repetition": 4
+      },
+      "directory": "open-loop-hz1000-c1-r4",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:21:47.579417+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 9738,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 50246,
+      "achievedReadRateHz": 162.3,
+      "finishedUtc": "2026-11-01T20:22:59.691603+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 1000,
+        "clients": 1,
+        "repetition": 5
+      },
+      "directory": "open-loop-hz1000-c1-r5",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:22:59.694605+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 10414,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 49571,
+      "achievedReadRateHz": 173.56666666666666,
+      "finishedUtc": "2026-11-01T20:24:11.825833+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 200,
+        "clients": 4,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz200-c4-r1",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:24:11.828834+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11381,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 36563,
+      "achievedReadRateHz": 189.68333333333334,
+      "finishedUtc": "2026-11-01T20:25:26.342916+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 200,
+        "clients": 4,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz200-c4-r2",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:25:26.346915+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11159,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 36781,
+      "achievedReadRateHz": 185.98333333333332,
+      "finishedUtc": "2026-11-01T20:26:40.538432+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 200,
+        "clients": 4,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz200-c4-r3",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:26:40.542428+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11117,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 36823,
+      "achievedReadRateHz": 185.28333333333333,
+      "finishedUtc": "2026-11-01T20:27:54.745582+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 200,
+        "clients": 4,
+        "repetition": 4
+      },
+      "directory": "open-loop-hz200-c4-r4",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:27:54.749587+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 10864,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 37073,
+      "achievedReadRateHz": 181.06666666666666,
+      "finishedUtc": "2026-11-01T20:29:08.343792+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 200,
+        "clients": 4,
+        "repetition": 5
+      },
+      "directory": "open-loop-hz200-c4-r5",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:29:08.348834+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11188,
+      "failed": 11,
+      "timedOut": 5,
+      "missedDeadlines": 36763,
+      "achievedReadRateHz": 186.46666666666667,
+      "finishedUtc": "2026-11-01T20:30:26.533165+00:00",
+      "incident": true,
+      "recovery": {
+        "startedUtc": "2026-11-01T20:30:26.536169+00:00",
+        "reason": "open-loop-hz200-c4-r5: read-errors-or-timeouts",
+        "command": [
+          "E:\\Projects\\RP2040_OPCUA_Server\\build\\host-picotool-usb\\picotool.exe",
+          "reboot",
+          "-f"
+        ],
+        "endpointReady": true,
+        "returnCode": 0,
+        "output": "The device was asked to reboot into application mode.\r\n",
+        "lastPreflightError": "ConnectionRefusedError",
+        "identity": {
+          "nodeId": "ns=1;s=Benchmark.Value",
+          "valueType": "UInt32",
+          "benchmarkObjectNodeId": "ns=1;s=Benchmark",
+          "benchmarkObjectBrowseName": "Benchmark"
+        },
+        "finishedUtc": "2026-11-01T20:30:44.134322+00:00"
+      }
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 500,
+        "clients": 4,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz500-c4-r1",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:30:44.137332+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11893,
+      "failed": 8,
+      "timedOut": 8,
+      "missedDeadlines": 108044,
+      "achievedReadRateHz": 198.21666666666667,
+      "finishedUtc": "2026-11-01T20:31:57.327883+00:00",
+      "incident": true,
+      "recovery": {
+        "startedUtc": "2026-11-01T20:31:57.330879+00:00",
+        "reason": "open-loop-hz500-c4-r1: read-errors-or-timeouts",
+        "command": [
+          "E:\\Projects\\RP2040_OPCUA_Server\\build\\host-picotool-usb\\picotool.exe",
+          "reboot",
+          "-f"
+        ],
+        "endpointReady": true,
+        "returnCode": 0,
+        "output": "The device was asked to reboot into application mode.\r\n",
+        "lastPreflightError": "ConnectionRefusedError",
+        "identity": {
+          "nodeId": "ns=1;s=Benchmark.Value",
+          "valueType": "UInt32",
+          "benchmarkObjectNodeId": "ns=1;s=Benchmark",
+          "benchmarkObjectBrowseName": "Benchmark"
+        },
+        "finishedUtc": "2026-11-01T20:32:14.798909+00:00"
+      }
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 500,
+        "clients": 4,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz500-c4-r2",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:32:14.801873+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11960,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 107977,
+      "achievedReadRateHz": 199.33333333333334,
+      "finishedUtc": "2026-11-01T20:33:28.278958+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 500,
+        "clients": 4,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz500-c4-r3",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:33:28.281957+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11496,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 108440,
+      "achievedReadRateHz": 191.6,
+      "finishedUtc": "2026-11-01T20:34:41.714287+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 500,
+        "clients": 4,
+        "repetition": 4
+      },
+      "directory": "open-loop-hz500-c4-r4",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:34:41.718264+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11934,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 108003,
+      "achievedReadRateHz": 198.9,
+      "finishedUtc": "2026-11-01T20:35:58.043984+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 500,
+        "clients": 4,
+        "repetition": 5
+      },
+      "directory": "open-loop-hz500-c4-r5",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:35:58.046950+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11620,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 108319,
+      "achievedReadRateHz": 193.66666666666666,
+      "finishedUtc": "2026-11-01T20:37:11.703211+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 1000,
+        "clients": 4,
+        "repetition": 1
+      },
+      "directory": "open-loop-hz1000-c4-r1",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:37:11.706679+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11672,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 228264,
+      "achievedReadRateHz": 194.53333333333333,
+      "finishedUtc": "2026-11-01T20:38:25.970112+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 1000,
+        "clients": 4,
+        "repetition": 2
+      },
+      "directory": "open-loop-hz1000-c4-r2",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:38:25.974112+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11879,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 228057,
+      "achievedReadRateHz": 197.98333333333332,
+      "finishedUtc": "2026-11-01T20:39:39.608881+00:00",
+      "incident": false
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 1000,
+        "clients": 4,
+        "repetition": 3
+      },
+      "directory": "open-loop-hz1000-c4-r3",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:39:39.611843+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11036,
+      "failed": 7,
+      "timedOut": 9,
+      "missedDeadlines": 228901,
+      "achievedReadRateHz": 183.93333333333334,
+      "finishedUtc": "2026-11-01T20:40:57.356261+00:00",
+      "incident": true,
+      "recovery": {
+        "startedUtc": "2026-11-01T20:40:57.359294+00:00",
+        "reason": "open-loop-hz1000-c4-r3: read-errors-or-timeouts",
+        "command": [
+          "E:\\Projects\\RP2040_OPCUA_Server\\build\\host-picotool-usb\\picotool.exe",
+          "reboot",
+          "-f"
+        ],
+        "endpointReady": true,
+        "returnCode": 0,
+        "output": "The device was asked to reboot into application mode.\r\n",
+        "lastPreflightError": "ConnectionRefusedError",
+        "identity": {
+          "nodeId": "ns=1;s=Benchmark.Value",
+          "valueType": "UInt32",
+          "benchmarkObjectNodeId": "ns=1;s=Benchmark",
+          "benchmarkObjectBrowseName": "Benchmark"
+        },
+        "finishedUtc": "2026-11-01T20:41:14.871189+00:00"
+      }
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 1000,
+        "clients": 4,
+        "repetition": 4
+      },
+      "directory": "open-loop-hz1000-c4-r4",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:41:14.875174+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11782,
+      "failed": 8,
+      "timedOut": 8,
+      "missedDeadlines": 228154,
+      "achievedReadRateHz": 196.36666666666667,
+      "finishedUtc": "2026-11-01T20:42:28.139044+00:00",
+      "incident": true,
+      "recovery": {
+        "startedUtc": "2026-11-01T20:42:28.142044+00:00",
+        "reason": "open-loop-hz1000-c4-r4: read-errors-or-timeouts",
+        "command": [
+          "E:\\Projects\\RP2040_OPCUA_Server\\build\\host-picotool-usb\\picotool.exe",
+          "reboot",
+          "-f"
+        ],
+        "endpointReady": true,
+        "returnCode": 0,
+        "output": "The device was asked to reboot into application mode.\r\n",
+        "lastPreflightError": "ConnectionRefusedError",
+        "identity": {
+          "nodeId": "ns=1;s=Benchmark.Value",
+          "valueType": "UInt32",
+          "benchmarkObjectNodeId": "ns=1;s=Benchmark",
+          "benchmarkObjectBrowseName": "Benchmark"
+        },
+        "finishedUtc": "2026-11-01T20:42:45.621418+00:00"
+      }
+    },
+    {
+      "cell": {
+        "mode": "open-loop",
+        "rate_hz": 1000,
+        "clients": 4,
+        "repetition": 5
+      },
+      "directory": "open-loop-hz1000-c4-r5",
+      "state": "measured",
+      "startedUtc": "2026-11-01T20:42:45.624416+00:00",
+      "returnCode": 0,
+      "summary": "summary.json",
+      "completed": 11982,
+      "failed": 0,
+      "timedOut": 0,
+      "missedDeadlines": 227954,
+      "achievedReadRateHz": 199.7,
+      "finishedUtc": "2026-11-01T20:43:59.104226+00:00",
+      "incident": false
+    }
+  ],
+  "recoveries": [
+    {
+      "startedUtc": "2026-11-01T20:30:26.536169+00:00",
+      "reason": "open-loop-hz200-c4-r5: read-errors-or-timeouts",
+      "command": [
+        "E:\\Projects\\RP2040_OPCUA_Server\\build\\host-picotool-usb\\picotool.exe",
+        "reboot",
+        "-f"
+      ],
+      "endpointReady": true,
+      "returnCode": 0,
+      "output": "The device was asked to reboot into application mode.\r\n",
+      "lastPreflightError": "ConnectionRefusedError",
+      "identity": {
+        "nodeId": "ns=1;s=Benchmark.Value",
+        "valueType": "UInt32",
+        "benchmarkObjectNodeId": "ns=1;s=Benchmark",
+        "benchmarkObjectBrowseName": "Benchmark"
+      },
+      "finishedUtc": "2026-11-01T20:30:44.134322+00:00"
+    },
+    {
+      "startedUtc": "2026-11-01T20:31:57.330879+00:00",
+      "reason": "open-loop-hz500-c4-r1: read-errors-or-timeouts",
+      "command": [
+        "E:\\Projects\\RP2040_OPCUA_Server\\build\\host-picotool-usb\\picotool.exe",
+        "reboot",
+        "-f"
+      ],
+      "endpointReady": true,
+      "returnCode": 0,
+      "output": "The device was asked to reboot into application mode.\r\n",
+      "lastPreflightError": "ConnectionRefusedError",
+      "identity": {
+        "nodeId": "ns=1;s=Benchmark.Value",
+        "valueType": "UInt32",
+        "benchmarkObjectNodeId": "ns=1;s=Benchmark",
+        "benchmarkObjectBrowseName": "Benchmark"
+      },
+      "finishedUtc": "2026-11-01T20:32:14.798909+00:00"
+    },
+    {
+      "startedUtc": "2026-11-01T20:40:57.359294+00:00",
+      "reason": "open-loop-hz1000-c4-r3: read-errors-or-timeouts",
+      "command": [
+        "E:\\Projects\\RP2040_OPCUA_Server\\build\\host-picotool-usb\\picotool.exe",
+        "reboot",
+        "-f"
+      ],
+      "endpointReady": true,
+      "returnCode": 0,
+      "output": "The device was asked to reboot into application mode.\r\n",
+      "lastPreflightError": "ConnectionRefusedError",
+      "identity": {
+        "nodeId": "ns=1;s=Benchmark.Value",
+        "valueType": "UInt32",
+        "benchmarkObjectNodeId": "ns=1;s=Benchmark",
+        "benchmarkObjectBrowseName": "Benchmark"
+      },
+      "finishedUtc": "2026-11-01T20:41:14.871189+00:00"
+    },
+    {
+      "startedUtc": "2026-11-01T20:42:28.142044+00:00",
+      "reason": "open-loop-hz1000-c4-r4: read-errors-or-timeouts",
+      "command": [
+        "E:\\Projects\\RP2040_OPCUA_Server\\build\\host-picotool-usb\\picotool.exe",
+        "reboot",
+        "-f"
+      ],
+      "endpointReady": true,
+      "returnCode": 0,
+      "output": "The device was asked to reboot into application mode.\r\n",
+      "lastPreflightError": "ConnectionRefusedError",
+      "identity": {
+        "nodeId": "ns=1;s=Benchmark.Value",
+        "valueType": "UInt32",
+        "benchmarkObjectNodeId": "ns=1;s=Benchmark",
+        "benchmarkObjectBrowseName": "Benchmark"
+      },
+      "finishedUtc": "2026-11-01T20:42:45.621418+00:00"
+    }
+  ],
+  "incidents": 4,
+  "completedRuns": 30,
+  "remainingRuns": 0,
+  "updatedUtc": "2026-11-01T20:43:59.108227+00:00",
+  "identity": {
+    "nodeId": "ns=1;s=Benchmark.Value",
+    "valueType": "UInt32",
+    "benchmarkObjectNodeId": "ns=1;s=Benchmark",
+    "benchmarkObjectBrowseName": "Benchmark"
+  }
+}
