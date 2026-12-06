@@ -407,6 +407,7 @@ jobs:
           python3 static/tools/check_board_profile.py --build-dir build
           python3 static/tools/benchmark_profiles.py \
             --profile-id ${{ matrix.profile_id }} \
+            --source-dir . \
             --verify-export build/config_export.json \
             --verify-metadata build/benchmark_profile.json \
             --output build/reports/profile-verification.json
