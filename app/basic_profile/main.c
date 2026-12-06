@@ -15,7 +15,7 @@
  *   security, time, alarms), arms the watchdog, initializes the OPC UA
  *   model configuration, creates the remaining worker tasks
  *   (`NetworkTask`/`SensorTask`/`TimeTask`/`AlarmTask`/`OpcUaTask`/
- *   `WatchdogTask`), acknowledges a pending OTA boot, then deletes itself.
+ *   `WatchdogTask` on a confirmed boot), then deletes itself.
  * - Static device profile configuration (`g_basic_profile`): the
  *   compile-time default configuration seeded into `config_service_init()`.
  * - FreeRTOS hook implementations required by `FreeRTOSConfig.h`
@@ -46,10 +46,7 @@
  * `vApplicationMallocFailedHook`) may run from arbitrary task or exception
  * context and never return — see `docs/code/startup-flow.md` and
  * `docs/code/freertos.md` for the full task table and ordering notes,
- * including the documented gap that the watchdog is armed
- * (`watchdog_driver_init()`) before any worker task exists to feed it, and
- * that OTA boot acknowledgement is not a health check (see
- * `docs/code/ota-bootloader.md#health-confirmation-and-rollback--current-gap`).
+ * including the inherited watchdog during an OTA candidate boot.
  */
 
 #include <stdio.h>
@@ -60,6 +57,9 @@
 
 #include "hardware/exception.h"
 #include "hardware/structs/timer.h"
+#if defined(OTA_BOOT_POLICY_TEST_ONLY)
+#include "hardware/structs/watchdog.h"
+#endif
 #include "pico/stdio.h"
 #include "pico/stdio_usb.h"
 #include "pico/stdlib.h"
@@ -86,6 +86,9 @@
 #include "services/benchmark_timing.h"
 #include "services/resource_exhaustion_test.h"
 #include "services/network_manager.h"
+#include "services/ota_boot_window.h"
+#include "services/maintenance_service.h"
+#include "services/ota_measurement.h"
 #ifndef W5X00_DIAGNOSTIC_NO_OPCUA
 #include "services/security_identity_import_service.h"
 #include "services/security_service.h"
@@ -106,6 +109,7 @@
 #define TIME_TASK_STACK_SIZE STACK_DEPTH_BYTES(2u * 1024u)
 #define ALARM_TASK_STACK_SIZE STACK_DEPTH_BYTES(2u * 1024u)
 #define WATCHDOG_TASK_STACK_SIZE STACK_DEPTH_BYTES(1u * 1024u)
+#define OTA_BOOT_WINDOW_STACK_SIZE STACK_DEPTH_BYTES(7u * 1024u)
 #define INIT_TASK_STACK_SIZE STACK_DEPTH_BYTES(6u * 1024u)
 #ifndef W5X00_DIAGNOSTIC_NO_OPCUA
 #define OPCUA_TASK_STACK_SIZE STACK_DEPTH_BYTES(64u * 1024u)
@@ -120,6 +124,7 @@
 #define TIME_TASK_PRIORITY 3
 #define ALARM_TASK_PRIORITY 3
 #define WATCHDOG_TASK_PRIORITY 3
+#define OTA_BOOT_WINDOW_TASK_PRIORITY (INIT_TASK_PRIORITY + 1)
 #ifndef W5X00_DIAGNOSTIC_NO_OPCUA
 #define OPCUA_TASK_PRIORITY 1
 #endif
@@ -209,6 +214,10 @@ static const device_profile_config_t g_basic_profile = {
  * `watchdog_task` to compute its kick interval. Written once during
  * startup, read-only afterward — no synchronization needed. */
 static uint32_t g_watchdog_timeout_ms_resolved = 0u;
+static uint64_t g_ota_handoff_generation;
+static uint64_t g_ota_handoff_sample_us;
+static uint32_t g_ota_handoff_elapsed_us;
+static uint32_t g_ota_handoff_image_crc32;
 /** Gate for `watchdog_task`'s periodic `watchdog_driver_kick()` calls.
  * Set false by `app_stop_watchdog_kicks()` from any fault path (HardFault,
  * assert, malloc failure, stack overflow) so the hardware watchdog is
@@ -538,8 +547,7 @@ static void print_heap_usage(const char *stage)
  * @brief Reads and logs the current OTA state record for diagnostics, once
  *        early in `main()`.
  *
- * Read-only: does not modify or acknowledge the OTA state (see
- * `app_acknowledge_ota_boot_if_needed()` for that).
+ * Read-only diagnostic for legacy state.
  */
 static void app_log_ota_state(void)
 {
@@ -565,39 +573,62 @@ static void app_log_ota_state(void)
     fflush(stdout);
 }
 
-/**
- * @brief If the OTA state record is `READY_TO_BOOT`, unconditionally resets
- *        it to `IDLE`, marking the just-applied update as successfully
- *        booted.
- *
- * Called once from `app_init_task()`, after every worker task has already
- * been created and is running concurrently, immediately before `InitTask`
- * deletes itself. **This is not a health check**: it does not verify that
- * networking, OPC UA, or any other subsystem is actually functional — it
- * only records that boot reached this point in `InitTask` without a
- * watchdog reset having occurred first. See
- * `docs/code/ota-bootloader.md#health-confirmation-and-rollback--current-gap`
- * for the documented gap this represents relative to the `v0.6.0` roadmap
- * goal.
- *
- * @note Silently no-ops if the record cannot be read, is not
- *       `READY_TO_BOOT`, or the Flash write fails; no error is surfaced to
- *       the caller in any case.
- */
-static void app_acknowledge_ota_boot_if_needed(void)
+static void app_ota_trace(uint32_t checkpoint)
 {
-    ota_state_record_t record;
-    ota_flash_status_t status;
-
-    if (!ota_flash_read_state(&record) || record.state != OTA_IMAGE_STATE_READY_TO_BOOT)
+#if defined(OTA_BOOT_POLICY_TEST_ONLY)
+    if (watchdog_hw->scratch[0] == UINT32_C(0x3641544f))
     {
-        return;
+        watchdog_hw->scratch[1] = UINT32_C(0x54330000) | checkpoint;
     }
+#else
+    (void)checkpoint;
+#endif
+}
 
-    status = ota_flash_reset_state();
-    if (status != OTA_FLASH_STATUS_OK)
+static void app_ota_reset(void)
+{
+    watchdog_driver_reset_ota();
+    while (true)
     {
-        return;
+        tight_loop_contents();
+    }
+}
+
+static bool app_capture_ota_handoff(void)
+{
+    uint32_t remaining_us;
+    g_ota_handoff_sample_us = time_us_64();
+    if (!watchdog_driver_read_ota_handoff(&g_ota_handoff_generation, &remaining_us,
+                                          &g_ota_handoff_image_crc32))
+    {
+        return false;
+    }
+    if (remaining_us > WATCHDOG_DRIVER_OTA_PERIOD_US ||
+        remaining_us < WATCHDOG_DRIVER_OTA_PERIOD_US - WATCHDOG_DRIVER_OTA_ADOPTION_US)
+    {
+        app_ota_trace(1u);
+        app_ota_reset();
+    }
+    g_ota_handoff_elapsed_us = WATCHDOG_DRIVER_OTA_PERIOD_US - remaining_us;
+    ota_boot_window_enter();
+    app_ota_trace(2u);
+    return true;
+}
+
+static uint64_t app_ota_elapsed_us(uint64_t now_us)
+{
+    return now_us >= g_ota_handoff_sample_us
+               ? now_us - g_ota_handoff_sample_us + g_ota_handoff_elapsed_us
+               : UINT64_MAX;
+}
+
+static void app_reject_missing_ota_handoff(void)
+{
+    ota_boot_state_v2_record_t state;
+    if (ota_flash_read_boot_state_v2(&state) &&
+        state.phase == OTA_BOOT_STATE_V2_PHASE_LAUNCH_CONSUMED)
+    {
+        app_ota_reset();
     }
 }
 
@@ -839,6 +870,142 @@ static void watchdog_task(void *argument)
     }
 }
 
+static void app_start_watchdog_task(void)
+{
+    TaskHandle_t handle;
+    if (watchdog_driver_is_enabled())
+    {
+        create_task(watchdog_task, "WatchdogTask", WATCHDOG_TASK_STACK_SIZE,
+                    WATCHDOG_TASK_PRIORITY, &handle);
+    }
+}
+
+struct app_ota_commit_checkpoint {
+    uint64_t deadline_us;
+    uint32_t step;
+};
+
+static bool app_ota_commit_can_continue(void *context)
+{
+    struct app_ota_commit_checkpoint *checkpoint = context;
+    app_ota_trace(0x9000u | ++checkpoint->step);
+    return time_us_64() < checkpoint->deadline_us;
+}
+
+static bool app_confirm_ota(const ota_boot_state_v2_record_t *current)
+{
+    app_ota_trace(0x9101u);
+    const uint8_t *const version = current->candidate + 28u;
+    ota_boot_state_v2_record_t confirmed = {
+        .generation = current->generation + 1u,
+        .phase = OTA_BOOT_STATE_V2_PHASE_CONFIRMED,
+        .confirmed_version_floor = (uint32_t)version[0] | ((uint32_t)version[1] << 8u) |
+                                   ((uint32_t)version[2] << 16u) | ((uint32_t)version[3] << 24u),
+        .policy_id = current->policy_id,
+        .presence_bits = OTA_BOOT_STATE_V2_PRESENCE_CONFIRMED,
+    };
+    memcpy(confirmed.confirmed, current->candidate, sizeof(confirmed.confirmed));
+    const uint64_t start_us = time_us_64();
+    struct app_ota_commit_checkpoint checkpoint = {
+        .deadline_us = start_us + OTA_BOOT_WINDOW_COMMIT_BUDGET_US,
+    };
+    if (app_ota_elapsed_us(start_us) >=
+            OTA_BOOT_WINDOW_CUTOFF_US - OTA_BOOT_WINDOW_COMMIT_BUDGET_US ||
+        !watchdog_driver_feed_ota(OTA_BOOT_WINDOW_COMMIT_BUDGET_US))
+    {
+        app_ota_trace(0x9100u);
+        return false;
+    }
+    const ota_flash_status_t status = ota_flash_write_boot_state_v2_checked(
+        current, &confirmed, app_ota_commit_can_continue, &checkpoint);
+    app_ota_trace(0x9200u | (uint32_t)status);
+    return status == OTA_FLASH_STATUS_OK;
+}
+
+static void app_ota_boot_window_task(void *argument)
+{
+    (void)argument;
+    app_ota_trace(3u);
+    ota_boot_state_v2_record_t current;
+    ota_boot_window_progress_t progress = {0};
+    TickType_t wake = xTaskGetTickCount();
+    uint64_t last_sample_us = g_ota_handoff_sample_us;
+    uint64_t generation;
+    uint32_t remaining_us;
+
+    if (!ota_flash_read_boot_state_v2(&current) ||
+        current.phase != OTA_BOOT_STATE_V2_PHASE_LAUNCH_CONSUMED ||
+        current.policy_id != OTA_BOOT_STATE_V2_POLICY_ID ||
+        current.generation != g_ota_handoff_generation ||
+        !watchdog_driver_read_ota_handoff(&generation, &remaining_us, NULL) ||
+        generation != g_ota_handoff_generation ||
+        remaining_us > WATCHDOG_DRIVER_OTA_PERIOD_US - g_ota_handoff_elapsed_us ||
+        remaining_us < WATCHDOG_DRIVER_OTA_PERIOD_US - WATCHDOG_DRIVER_OTA_ADOPTION_US ||
+        app_ota_elapsed_us(time_us_64()) > WATCHDOG_DRIVER_OTA_ADOPTION_US)
+    {
+        app_ota_trace(4u);
+        app_ota_reset();
+    }
+
+    for (;;)
+    {
+        ota_boot_health_snapshot_t owners[OTA_BOOT_HEALTH_OWNER_COUNT];
+        uint64_t now_us = time_us_64();
+        if (!g_watchdog_kick_enabled || now_us <= last_sample_us)
+        {
+            app_ota_trace(5u);
+            app_ota_reset();
+        }
+        last_sample_us = now_us;
+        ota_boot_window_publish(OTA_BOOT_HEALTH_SCHEDULER, OTA_BOOT_HEALTH_READY, 0u);
+        ota_boot_window_snapshot(owners);
+        now_us = time_us_64();
+        const ota_boot_window_decision_t decision =
+            ota_boot_window_evaluate(&progress, now_us, app_ota_elapsed_us(now_us), owners);
+        uint32_t health = 0u;
+        for (unsigned owner = 0; owner < OTA_BOOT_HEALTH_OWNER_COUNT; ++owner)
+        {
+            health |= (uint32_t)owners[owner].state << (owner * 2u);
+        }
+        app_ota_trace(0x8000u | ((uint32_t)decision << 10u) | health);
+        if (decision == OTA_BOOT_WINDOW_CONFIRM && app_confirm_ota(&current))
+        {
+#if defined(OTA_BOOT_POLICY_TEST_ONLY)
+            const uint64_t confirmed_us = app_ota_elapsed_us(time_us_64());
+            const unsigned stack_free_bytes =
+                (unsigned)(uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t));
+            psram_allocator_stats_t psram_stats;
+            const bool psram_valid = psram_allocator_get_stats(&psram_stats);
+#endif
+            watchdog_driver_init(g_watchdog_timeout_ms_resolved);
+            watchdog_driver_clear_ota_handoff();
+            ota_boot_window_release();
+            app_start_watchdog_task();
+            /* Until the commit, USB output is disabled so a host cannot stall
+             * the candidate or participate in its readiness decision. */
+            stdio_init_all();
+#if defined(OTA_BOOT_POLICY_TEST_ONLY)
+            printf("[OTA] confirmed_us=%llu ready_us=%llu boot_window_stack_free_bytes=%u\n",
+                   (unsigned long long)confirmed_us,
+                   (unsigned long long)progress.ready_since_us, stack_free_bytes);
+            if (psram_valid)
+            {
+                printf("[OTA] psram_peak_used_bytes=%u\n", (unsigned)psram_stats.peak_used_bytes);
+            }
+#endif
+            vTaskDelete(NULL);
+            return;
+        }
+        if (decision != OTA_BOOT_WINDOW_WAIT ||
+            app_ota_elapsed_us(time_us_64()) >= OTA_BOOT_WINDOW_CUTOFF_US ||
+            !watchdog_driver_feed_ota(WATCHDOG_DRIVER_OTA_PERIOD_US))
+        {
+            app_ota_reset();
+        }
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(OTA_BOOT_WINDOW_SAMPLE_MS));
+    }
+}
+
 /**
  * @brief FreeRTOS task entry point `"InitTask"`: the actual application
  *        bootstrap sequence, running after the scheduler has started.
@@ -874,9 +1041,8 @@ static void watchdog_task(void *argument)
  *     `TimeTask`, `AlarmTask` always; `OpcUaTask` (OPC UA builds only);
  *     `WatchdogTask` directly via `xTaskCreate()` if
  *     `watchdog_driver_is_enabled()`.
- * 12. `app_acknowledge_ota_boot_if_needed()` — runs **after** every worker
- *     task above is already created and running concurrently; not a health
- *     check (see that function's documentation).
+ * 12. On a candidate boot, OtaBootWindow confirms only after all owners
+ *     publish sustained health and the new boot state is committed.
  * 13. `vTaskDelete(NULL)` — this task ceases to exist.
  *
  * @param argument Unused (task created with `pvParameters = NULL`).
@@ -888,12 +1054,18 @@ static void watchdog_task(void *argument)
 static void app_init_task(void *argument)
 {
     TaskHandle_t task_handle = NULL;
-    TaskHandle_t watchdog_handle = NULL;
 #ifndef W5X00_DIAGNOSTIC_NO_OPCUA
     opcua_model_config_t model_config;
 #endif
     const device_profile_config_t *config = NULL;
     (void)argument;
+    const bool unconfirmed = ota_boot_window_is_unconfirmed();
+    if (!unconfirmed)
+    {
+        app_reject_missing_ota_handoff();
+    }
+
+    OTA_MEASUREMENT_EVENT("scheduler_running", "ok");
 
 #if RP2_RESOURCE_EXHAUSTION_TEST_ENABLED
     {
@@ -924,10 +1096,13 @@ static void app_init_task(void *argument)
 
     if (!flash_operation_coordinator_init())
     {
+        ota_boot_window_publish(OTA_BOOT_HEALTH_STORAGE, OTA_BOOT_HEALTH_FAILED, 1u);
+        OTA_MEASUREMENT_EVENT("flash_coordinator", "failed");
         printf("[APP]\t\tFlash operation coordinator init failed\n");
         fflush(stdout);
         app_fault_loop(true, 250u);
     }
+    OTA_MEASUREMENT_EVENT("flash_coordinator", "ok");
 
     /* The industrial pack seeds every AI/AO/DI/DO/UIC channel the board
      * provides; the reference pack seeds the single internal-temperature
@@ -939,11 +1114,15 @@ static void app_init_task(void *argument)
     if (!config_service_init(&g_basic_profile))
 #endif
     {
+        ota_boot_window_publish(OTA_BOOT_HEALTH_CONFIGURATION, OTA_BOOT_HEALTH_FAILED, 1u);
+        OTA_MEASUREMENT_EVENT("config_init", "failed");
         printf("[APP]\t\tConfiguration state allocation failed\n");
         fflush(stdout);
         app_fault_loop(true, 250u);
     }
+    OTA_MEASUREMENT_EVENT("config_init", "ok");
     config = config_service_get();
+    ota_boot_window_publish(OTA_BOOT_HEALTH_CONFIGURATION, OTA_BOOT_HEALTH_READY, 0u);
 
 #if RP2_BENCHMARK_PROFILE_ENABLED
     printf("[BENCHMARK]\tTEST-ONLY profile=%s channels=%u rateHz=%u clients=%u events=%u history=%u securityNone=%u\n",
@@ -957,16 +1136,23 @@ static void app_init_task(void *argument)
     diag_service_init();
     config_import_service_init();
     firmware_update_service_init();
+    if (unconfirmed)
+    {
+        firmware_update_service_set_boot_diagnostic(g_ota_handoff_generation,
+                                                      g_ota_handoff_image_crc32);
+    }
 #ifndef W5X00_DIAGNOSTIC_NO_OPCUA
     security_identity_import_service_init();
     security_trust_import_service_init();
 #endif
     if (!channel_manager_init())
     {
+        OTA_MEASUREMENT_EVENT("channel_init", "failed");
         printf("[APP]\t\tChannel registry PSRAM allocation failed\n");
         fflush(stdout);
         app_fault_loop(true, 250u);
     }
+    OTA_MEASUREMENT_EVENT("channel_init", "ok");
 #if RP2_BENCHMARK_PROFILE_ENABLED
     benchmark_timing_set_control(app_benchmark_timing_control_poll, NULL);
     benchmark_timing_set_output(app_benchmark_timing_output, NULL);
@@ -976,7 +1162,12 @@ static void app_init_task(void *argument)
 
     if (!network_manager_init())
     {
+        OTA_MEASUREMENT_EVENT("network_init", "failed");
         printf("[APP]\t\tNetwork manager init failed\n");
+    }
+    else
+    {
+        OTA_MEASUREMENT_EVENT("network_init", "ok");
     }
 
     /* Must precede sensor_manager_init(): that call activates the running
@@ -996,23 +1187,43 @@ static void app_init_task(void *argument)
 
     if (!history_service_init())
     {
+        ota_boot_window_publish(OTA_BOOT_HEALTH_STORAGE, OTA_BOOT_HEALTH_FAILED, 2u);
+        OTA_MEASUREMENT_EVENT("history_init", "failed");
         printf("[APP]\t\tHistory service PSRAM allocation failed\n");
         fflush(stdout);
         app_fault_loop(true, 250u);
     }
+    OTA_MEASUREMENT_EVENT("history_init", "ok");
 
 #ifndef W5X00_DIAGNOSTIC_NO_OPCUA
     if (!security_service_init())
     {
+        ota_boot_window_publish(OTA_BOOT_HEALTH_STORAGE, OTA_BOOT_HEALTH_FAILED, 3u);
+        if (unconfirmed)
+        {
+            app_ota_reset();
+        }
+        OTA_MEASUREMENT_EVENT("security_init", "failed");
         printf("[APP]\t\tSecurity service init failed\n");
     }
-    else if (!provision_device_identity_if_configured())
+    else if (!unconfirmed && !provision_device_identity_if_configured())
     {
+        OTA_MEASUREMENT_EVENT("security_init", "failed");
         printf("[APP]\t\tProvisioned device identity could not be stored\n");
     }
-    else if (!provision_trust_list_if_configured())
+    else if (!unconfirmed && !provision_trust_list_if_configured())
     {
+        OTA_MEASUREMENT_EVENT("security_init", "failed");
         printf("[APP]\t\tProvisioned trust list could not be stored\n");
+    }
+    else
+    {
+        OTA_MEASUREMENT_EVENT("security_init", "ok");
+    }
+    if (unconfirmed && maintenance_service_init() != MAINTENANCE_SERVICE_RESULT_OK)
+    {
+        ota_boot_window_publish(OTA_BOOT_HEALTH_STORAGE, OTA_BOOT_HEALTH_FAILED, 4u);
+        app_ota_reset();
     }
 #endif
 
@@ -1027,8 +1238,11 @@ static void app_init_task(void *argument)
     }
 
     g_watchdog_timeout_ms_resolved = app_resolve_watchdog_timeout_ms(config);
-    g_watchdog_kick_enabled = true;
-    watchdog_driver_init(g_watchdog_timeout_ms_resolved);
+    if (!unconfirmed)
+    {
+        watchdog_driver_init(g_watchdog_timeout_ms_resolved);
+    }
+    ota_boot_window_publish(OTA_BOOT_HEALTH_STORAGE, OTA_BOOT_HEALTH_READY, 0u);
     printf("[APP]\t\tRunning FW=%s Build=%s Git=%s\n",
            DEVICE_PROFILE_FW_REVISION,
            DEVICE_PROFILE_BUILD_TIME,
@@ -1052,6 +1266,10 @@ static void app_init_task(void *argument)
     model_config.mqtt_topic_root = config->mqtt_topic_root;
     if (!opcua_model_init(&model_config))
     {
+        if (unconfirmed)
+        {
+            app_ota_reset();
+        }
         printf("[APP]\t\tOPC UA model init failed\n");
         fflush(stdout);
     }
@@ -1073,29 +1291,16 @@ static void app_init_task(void *argument)
     create_task(opcua_model_task, "OpcUaTask", OPCUA_TASK_STACK_SIZE, OPCUA_TASK_PRIORITY, &task_handle);
 #endif
 
-    if (watchdog_driver_is_enabled())
+    if (!unconfirmed)
     {
-        if (xTaskCreate(watchdog_task,
-                        "WatchdogTask",
-                        WATCHDOG_TASK_STACK_SIZE,
-                        (void *)&g_watchdog_timeout_ms_resolved,
-                        WATCHDOG_TASK_PRIORITY,
-                        &watchdog_handle) == pdPASS)
-        {
-            diag_service_register_task("WatchdogTask", watchdog_handle);
-        }
-        else
-        {
-            diag_service_set_last_fault_code(DIAG_FAULT_CODE_MALLOC_FAILED);
-            printf("[APP]\t\tFailed to create task WatchdogTask\n");
-            fflush(stdout);
-            app_stop_watchdog_kicks("required task creation failed");
-            app_fault_loop(true, 250u);
-        }
+        app_start_watchdog_task();
     }
 
     print_heap_usage("Init task complete");
-    app_acknowledge_ota_boot_if_needed();
+    OTA_MEASUREMENT_STACK_EVENT("init_stack",
+                                (uint64_t)uxTaskGetStackHighWaterMark(NULL) *
+                                    sizeof(StackType_t));
+    OTA_MEASUREMENT_EVENT("init_complete", "ok");
     vTaskDelete(NULL);
 }
 
@@ -1122,13 +1327,22 @@ static void app_init_task(void *argument)
  */
 int main(void)
 {
+    const bool unconfirmed = app_capture_ota_handoff();
     TaskHandle_t init_task_handle = NULL;
+#if FIRMWARE_OTA_MEASUREMENT
+    const uint64_t main_enter_us = time_us_64();
+#endif
 
     benchmark_timing_note_boot_started();
     platform_clock_init();
     led_driver_init(DEVICE_PROFILE_LED_PIN);
-    stdio_init_all();
-    app_wait_for_usb_console();
+    if (!unconfirmed)
+    {
+        stdio_init_all();
+        app_wait_for_usb_console();
+    }
+    OTA_MEASUREMENT_EVENT_AT("main_enter", "ok", main_enter_us);
+    OTA_MEASUREMENT_EVENT("console_ready", "ok");
     app_init_psram_allocator();
     app_install_exception_handlers();
 #if !RP2_RESOURCE_EXHAUSTION_TEST_ENABLED
@@ -1149,6 +1363,13 @@ int main(void)
 #endif
     fflush(stdout);
     app_log_ota_state();
+
+    if (unconfirmed &&
+        xTaskCreate(app_ota_boot_window_task, "OtaBootWindow", OTA_BOOT_WINDOW_STACK_SIZE,
+                    NULL, OTA_BOOT_WINDOW_TASK_PRIORITY, NULL) != pdPASS)
+    {
+        app_ota_reset();
+    }
 
     if (xTaskCreate(app_init_task,
                     "InitTask",

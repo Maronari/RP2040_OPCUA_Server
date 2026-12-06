@@ -3,15 +3,10 @@
  * @brief Service-layer coordinator for a chunked OTA firmware update
  *        session, wrapping `ota/ota_flash.h`'s `ota_flash_writer_t`.
  *
- * Owns one global session flag (`session_active`) plus one
- * `ota_flash_writer_t`, enforcing exactly one firmware-update session at a
- * time (see docs/code/ota-bootloader.md, "Обёртка на уровне сервиса"). All
- * five API calls (begin/write_chunk/finalize/abort/get_status) are invoked
- * from OPC UA method callbacks in `opcua_model/src/model_ota.c` and are
- * expected to run on that single call context; no internal locking is
- * performed. Any failure at any step other than `get_status()` clears the
- * session (firmware_update_service_clear_session() in the `.c` file),
- * requiring the caller to `begin()` a new one.
+ * Owns one bounded runtime snapshot with a Slot C writer and authenticated
+ * manifest. Mutating operations are serialized by an internal single-entry
+ * guard, so an overlapping request receives BUSY without changing the active
+ * transfer or boot transaction.
  */
 #ifndef SERVICES_FIRMWARE_UPDATE_SERVICE_H
 #define SERVICES_FIRMWARE_UPDATE_SERVICE_H
@@ -21,6 +16,7 @@
 #include <stdint.h>
 
 #include "ota/ota_state.h"
+#include "ota/ota_state_v2.h"
 
 /** @brief Maximum bytes accepted by a single firmware_update_service_write_chunk() call. */
 #define FIRMWARE_UPDATE_SERVICE_MAX_CHUNK_BYTES 4096u
@@ -37,6 +33,7 @@ typedef enum
     FIRMWARE_UPDATE_RESULT_FLASH_ERROR = 6,
     FIRMWARE_UPDATE_RESULT_VERIFY_FAILED = 7,
     FIRMWARE_UPDATE_RESULT_INTERNAL_ERROR = 8,
+    FIRMWARE_UPDATE_RESULT_CONFIG_MISMATCH = 9,
 } firmware_update_service_result_t;
 
 /**
@@ -44,9 +41,9 @@ typedef enum
  *
  * `expected_image_size`/`bytes_written` are read directly from the
  * embedded `ota_flash_writer_t`, not duplicated service-side state.
- * `ota_state`/`ota_state_valid` reflect the persisted `ota_state_record_t`
- * (see docs/code/ota-bootloader.md), read fresh from Flash on every
- * firmware_update_service_get_status() call.
+ * `ota_state` retains the historic status shape by projecting the durable v2
+ * boot state. `boot_state` carries the exact v2 snapshot for internal model
+ * adapters.
  */
 typedef struct
 {
@@ -59,6 +56,12 @@ typedef struct
     firmware_update_service_result_t last_result;
     bool ota_state_valid;
     ota_state_record_t ota_state;
+    bool boot_state_valid;
+    ota_boot_state_v2_record_t boot_state;
+    bool manifest_attached;
+    bool candidate_verified;
+    bool verify_reason_valid;
+    uint8_t verify_reason;
 } firmware_update_service_status_t;
 
 /**
@@ -68,6 +71,9 @@ typedef struct
  * call. Not safe to call while a session may be concurrently in use.
  */
 void firmware_update_service_init(void);
+
+/* Startup only, after validating the loader handoff and before OPC UA starts. */
+void firmware_update_service_set_boot_diagnostic(uint64_t generation, uint32_t image_crc32);
 
 /**
  * @brief Starts a new OTA update session for an image of @p image_size
@@ -82,7 +88,7 @@ void firmware_update_service_init(void);
  *         (session left untouched); FIRMWARE_UPDATE_RESULT_INVALID_ARGUMENT
  *         if @p image_size is 0; otherwise a flash-writer error mapped
  *         from `ota_flash_status_t`, and the (failed) session is cleared.
- * @note Begins writing to the OTA staging Flash bank via
+ * @note Begins writing to signed Slot C via
  *       `ota_flash_writer_begin()`.
  */
 firmware_update_service_result_t firmware_update_service_begin(uint32_t image_size,
@@ -107,8 +113,17 @@ firmware_update_service_result_t firmware_update_service_begin(uint32_t image_si
 firmware_update_service_result_t firmware_update_service_write_chunk(const uint8_t *data, size_t size);
 
 /**
+ * Attaches exactly one authenticated v0.6.0 manifest to an active transfer.
+ * A byte-identical retry succeeds. A changed manifest leaves the first
+ * accepted manifest in place and returns INVALID_ARGUMENT.
+ */
+firmware_update_service_result_t firmware_update_service_attach_manifest(
+    const uint8_t *manifest, size_t manifest_size);
+
+/**
  * @brief Finishes the current session: verifies the written image against
- *        the expected size/CRC and records it in OTA state.
+ *        the expected size/CRC, authenticates the attached manifest and
+ *        records a durable v2 VERIFIED candidate.
  *
  * Always clears the session on return, whether verification succeeds or
  * fails.
@@ -118,20 +133,29 @@ firmware_update_service_result_t firmware_update_service_write_chunk(const uint8
  *         FIRMWARE_UPDATE_RESULT_VERIFY_FAILED if the written image fails
  *         CRC/size verification; otherwise a flash-writer error mapped
  *         from `ota_flash_status_t`.
- * @note Writes the persisted `ota_state_record_t` via `ota_flash_writer_finish()`.
+ * @note Writes the Slot C manifest and a v2 successor state only after full
+ * image verification succeeds.
  */
 firmware_update_service_result_t firmware_update_service_finalize(void);
 
 /**
- * @brief Aborts any in-progress session and resets the underlying OTA flash state.
+ * Atomically advances a durable verified Slot C candidate to BACKUP so the
+ * bootloader can perform its one explicit launch attempt. This API never
+ * resets or schedules a reboot.
+ */
+firmware_update_service_result_t firmware_update_service_activate(void);
+
+/**
+ * @brief Aborts an in-progress session or discards a durable VERIFIED candidate.
  *
- * Unlike the other lifecycle calls, this does not require a session to be
- * active - it is always safe to call as a reset/cleanup operation.
+ * A candidate already in BACKUP, INSTALL, LAUNCH_CONSUMED or RESTORE cannot
+ * be discarded because the boot transaction owns that recovery state.
  *
  * @return FIRMWARE_UPDATE_RESULT_OK on success; otherwise a flash-writer
  *         error mapped from `ota_flash_status_t`. The session is cleared
  *         regardless of the result.
- * @note Calls `ota_flash_reset_state()`, which may modify persisted OTA state.
+ * @note A durable VERIFIED candidate is replaced by a successor CONFIRMED
+ * record. Partial uploads have no durable state and only clear RAM state.
  */
 firmware_update_service_result_t firmware_update_service_abort(void);
 
@@ -139,8 +163,8 @@ firmware_update_service_result_t firmware_update_service_abort(void);
  * @brief Copies the current session/OTA-state snapshot to @p out_status.
  *
  * @param out_status Destination; no-op if NULL.
- * @note Reads the persisted OTA state record from Flash
- *       (`ota_flash_read_state()`) on every call.
+ * @note Reads the persisted v2 boot state on every call and projects it to
+ * the legacy status record required by existing callers.
  */
 void firmware_update_service_get_status(firmware_update_service_status_t *out_status);
 

@@ -23,6 +23,7 @@
  * they need no separate lock.
  */
 #include "services/network_manager.h"
+#include "services/ota_boot_window.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -281,6 +282,11 @@ void network_manager_task(void *argument)
         {
             w5x00_ethernet_driver_poll(&g_driver);
             network_manager_update_status();
+            ota_boot_window_publish(OTA_BOOT_HEALTH_NETWORK, OTA_BOOT_HEALTH_READY, 0u);
+        }
+        else
+        {
+            ota_boot_window_publish(OTA_BOOT_HEALTH_NETWORK, OTA_BOOT_HEALTH_FAILED, 1u);
         }
 
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(10));

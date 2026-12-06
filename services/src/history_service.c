@@ -26,6 +26,7 @@
  * description of this locking discipline.
  */
 #include "services/history_service.h"
+#include "services/ota_boot_window.h"
 
 #include <string.h>
 
@@ -556,7 +557,7 @@ bool history_service_record_channel_sample(const char *channel_id,
     history_service_unlock();
 
 #if defined(PICO_ON_DEVICE)
-    if (recorded && g_flash_ready)
+    if (recorded && g_flash_ready && !ota_boot_window_is_unconfirmed())
     {
         memcpy(&flash_record.value, value, sizeof(flash_record.value));
         flash_record.value_type = value_type;
@@ -884,7 +885,8 @@ bool history_service_clear_channel(const char *channel_id)
     size_t ring_index;
     bool found = false;
 
-    if (!g_initialized || !history_service_channel_id_is_bounded(channel_id))
+    if (ota_boot_window_is_unconfirmed() || !g_initialized ||
+        !history_service_channel_id_is_bounded(channel_id))
     {
         return false;
     }

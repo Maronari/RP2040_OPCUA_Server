@@ -27,6 +27,7 @@
 #include "ota_layout.h"
 #include "pico/rand.h"
 #include "services/login_backoff.h"
+#include "services/ota_boot_window.h"
 #include "services/security_state_service.h"
 #include "pico/sha256.h"
 #include "pico/stdio.h"
@@ -782,6 +783,13 @@ bool security_service_init(void)
         g_security_store_ready = true;
         if (security_service_count_enabled_admins(flash_store) > 0u)
         {
+            if (ota_boot_window_is_unconfirmed())
+            {
+                return security_state_service_init(
+                    flash_store->trust_list_length == 0u ||
+                        security_service_get_commissioning_flag(flash_store),
+                    flash_store->trust_list_version);
+            }
             return security_service_sync_state_store(flash_store);
         }
 
@@ -844,12 +852,17 @@ bool security_service_seed_device_identity_if_missing(const uint8_t *certificate
     const security_service_store_t *store = security_service_store();
     security_service_store_t *image = NULL;
 
+    if (ota_boot_window_is_unconfirmed())
+    {
+        return false;
+    }
+
     if (security_service_has_device_identity())
     {
         return true;
     }
 
-    if (store == NULL ||
+    if (ota_boot_window_is_unconfirmed() || store == NULL ||
         certificate == NULL || private_key == NULL ||
         certificate_length == 0u || certificate_length > SECURITY_SERVICE_CERT_MAX_LEN ||
         private_key_length == 0u || private_key_length > SECURITY_SERVICE_KEY_MAX_LEN)
@@ -977,7 +990,8 @@ bool security_service_set_trust_list(const uint8_t *trust_list, size_t trust_lis
         ((trust_list_length == 0u) ||
          (trust_list != NULL && memcmp(store->trust_list, trust_list, trust_list_length) == 0));
 
-    if (store == NULL || trust_list_length > SECURITY_SERVICE_TRUST_LIST_MAX_LEN)
+    if (ota_boot_window_is_unconfirmed() || store == NULL ||
+        trust_list_length > SECURITY_SERVICE_TRUST_LIST_MAX_LEN)
     {
         return false;
     }
@@ -1078,7 +1092,7 @@ bool security_service_set_commissioning_mode(bool enabled)
     const security_service_store_t *store = security_service_store();
     security_service_store_t *image = NULL;
 
-    if (store == NULL)
+    if (ota_boot_window_is_unconfirmed() || store == NULL)
     {
         return false;
     }
@@ -1365,7 +1379,7 @@ bool security_service_add_user(const char *username,
     security_service_user_record_t *record = NULL;
     int index;
 
-    if (store == NULL ||
+    if (ota_boot_window_is_unconfirmed() || store == NULL ||
         !security_service_username_is_valid(username) ||
         !security_service_password_is_valid(password, password_length) ||
         role < SECURITY_ROLE_VIEWER || role > SECURITY_ROLE_ADMIN)
@@ -1414,7 +1428,8 @@ bool security_service_change_password(const char *username,
     security_service_store_t *image = NULL;
     int index;
 
-    if (store == NULL || !security_service_password_is_valid(new_password, new_password_length))
+    if (ota_boot_window_is_unconfirmed() || store == NULL ||
+        !security_service_password_is_valid(new_password, new_password_length))
     {
         return false;
     }
@@ -1458,7 +1473,8 @@ bool security_service_set_role(const char *username, security_user_role_t role)
     int index;
     const security_service_user_record_t *current_record;
 
-    if (store == NULL || role < SECURITY_ROLE_VIEWER || role > SECURITY_ROLE_ADMIN)
+    if (ota_boot_window_is_unconfirmed() || store == NULL ||
+        role < SECURITY_ROLE_VIEWER || role > SECURITY_ROLE_ADMIN)
     {
         return false;
     }
@@ -1507,7 +1523,7 @@ bool security_service_disable_user(const char *username)
     int index;
     const security_service_user_record_t *current_record;
 
-    if (store == NULL)
+    if (ota_boot_window_is_unconfirmed() || store == NULL)
     {
         return false;
     }
@@ -1555,7 +1571,7 @@ bool security_service_delete_user(const char *username)
     int index;
     const security_service_user_record_t *current_record;
 
-    if (store == NULL)
+    if (ota_boot_window_is_unconfirmed() || store == NULL)
     {
         return false;
     }

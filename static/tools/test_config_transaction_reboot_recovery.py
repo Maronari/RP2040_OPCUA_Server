@@ -24,6 +24,7 @@ def main() -> int:
             f"-I{root / 'drivers' / 'include'}", f"-I{root / 'port' / 'psram'}",
             str(root / "services" / "src" / "config_service.c"),
             str(root / "services" / "src" / "config_compat.c"),
+            str(root / "static" / "tests" / "ota_boot_window_stub.c"),
             str(root / "services" / "src" / "config_store_service.c"),
             str(root / "services" / "src" / "channel_manager.c"),
             str(root / "services" / "src" / "sensor_manager.c"),

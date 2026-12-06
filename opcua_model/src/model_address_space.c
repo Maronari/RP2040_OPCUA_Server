@@ -1367,6 +1367,35 @@ UA_StatusCode model_add_abort_firmware_update_method_node(UA_Server *server,
                                          model_abort_firmware_update);
 }
 
+UA_StatusCode model_add_set_firmware_manifest_method_node(UA_Server *server,
+                                                                  UA_NodeId maintenance_folder_id)
+{
+    UA_Argument input_argument;
+
+    model_fill_bytestring_argument(&input_argument,
+                                   "Manifest",
+                                   "Fixed 320-byte authenticated firmware manifest for the active OTA transfer.");
+    return model_add_method_node_with_boolean_result(server,
+                                                     maintenance_folder_id,
+                                                     MODEL_METHOD_SET_FIRMWARE_MANIFEST,
+                                                     "SetFirmwareManifest",
+                                                     "Authenticates and attaches the signed manifest to the active firmware transfer.",
+                                                     model_set_firmware_manifest,
+                                                     1u,
+                                                     &input_argument);
+}
+
+UA_StatusCode model_add_activate_firmware_update_method_node(UA_Server *server,
+                                                                     UA_NodeId maintenance_folder_id)
+{
+    return model_add_boolean_method_node(server,
+                                         maintenance_folder_id,
+                                         MODEL_METHOD_ACTIVATE_FIRMWARE_UPDATE,
+                                         "ActivateFirmwareUpdate",
+                                         "Commits a verified firmware candidate for one launch attempt and schedules a reboot.",
+                                         model_activate_firmware_update);
+}
+
 UA_StatusCode model_add_self_test_method_node(UA_Server *server, UA_NodeId maintenance_folder_id)
 {
     return model_add_boolean_method_node(server,
@@ -4030,6 +4059,18 @@ UA_StatusCode model_build_address_space(UA_Server *server)
         }
 
         status = model_add_abort_firmware_update_method_node(server, maintenance_firmware_id);
+        if (status != UA_STATUSCODE_GOOD)
+        {
+            return status;
+        }
+
+        status = model_add_set_firmware_manifest_method_node(server, maintenance_firmware_id);
+        if (status != UA_STATUSCODE_GOOD)
+        {
+            return status;
+        }
+
+        status = model_add_activate_firmware_update_method_node(server, maintenance_firmware_id);
         if (status != UA_STATUSCODE_GOOD)
         {
             return status;

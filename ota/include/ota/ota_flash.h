@@ -4,9 +4,9 @@
  *        Flash writer.
  *
  * Responsibilities:
- * - Read/write/reset the single on-Flash `ota_state_record_t` (see
- *   `ota/ota_state.h`).
- * - Erase, program, and CRC32-verify the Bank B staging region.
+ * - Read the legacy on-Flash `ota_state_record_t` (see `ota/ota_state.h`).
+ * - Preserve the legacy mutation signatures as deterministic rejected calls
+ *   while signed recovery state owns the state sectors and Bank B fallback.
  * - Provide a stateful, chunked `ota_flash_writer_t` that a caller (the
  *   application's `services/firmware_update_service.c`, driven by the
  *   `BeginFirmwareUpdate`/`WriteFirmwareChunk`/`FinalizeFirmwareUpdate` OPC
@@ -36,6 +36,7 @@
 #include <stdint.h>
 
 #include "ota/ota_state.h"
+#include "ota/ota_state_v2.h"
 
 /** Size in bytes of `ota_flash_writer_t::page_buffer`. Must equal the
  * target's Flash program-page size (`OTA_LAYOUT_FLASH_PROGRAM_SIZE_BYTES`,
@@ -111,16 +112,56 @@ typedef struct {
 bool ota_flash_read_state(ota_state_record_t *out_record);
 
 /**
- * @brief Persists @p record as the new OTA state, replacing whatever was
- *        there before.
+ * Reads both v0.6.0 boot-state sectors and returns the newest committed
+ * record.  An equal-generation conflict is never selected.
  *
- * Finalizes a local copy of @p record (recomputing `record_crc32` via
- * `ota_state_finalize()`), then erases the entire OTA state Flash sector
- * and reprograms it with the new record. This is an erase-then-program
- * sequence with **no atomicity/rollback**: if power is lost or a fault
- * occurs between the erase and the program completing, the state region is
- * left erased (read back as invalid by `ota_flash_read_state()`) rather
- * than reverted to the previous record.
+ * @param out_record receives the selected record when the return value is
+ * true.  It is zeroed for absent, invalid, or conflicting state.
+ * @return true only when exactly one deterministic committed record exists.
+ */
+bool ota_flash_read_boot_state_v2(ota_boot_state_v2_record_t *out_record);
+
+/**
+ * Returns the immediately preceding committed v2 record retained in the
+ * other state sector.  It is available only while the newest record has a
+ * generation predecessor.  Boot recovery uses this to prove the transition
+ * that led to BACKUP or INSTALL before acting on a partial copy.
+ */
+bool ota_flash_read_boot_state_v2_predecessor(
+    const ota_boot_state_v2_record_t *current,
+    ota_boot_state_v2_record_t *out_predecessor);
+
+/**
+ * Commits a v0.6.0 state successor into the inactive state sector.
+ *
+ * The record is written as four ordinary program pages, read back and
+ * decoded, then committed by its separate final page and read back again.
+ * The currently selected sector remains untouched until this succeeds.
+ * `current_or_null` must match the selected committed state, or be NULL when
+ * both sectors are blank.  This prevents a stale caller from replacing newer
+ * recovery state.
+ */
+ota_flash_status_t ota_flash_write_boot_state_v2(
+    const ota_boot_state_v2_record_t *current_or_null,
+    const ota_boot_state_v2_record_t *next);
+
+/**
+ * Commits a v2 state successor while checking a caller-owned deadline before
+ * every erase, program and readback boundary.  A false checkpoint result
+ * performs no subsequent Flash operation and leaves the previously selected
+ * committed sector available for recovery.
+ */
+ota_flash_status_t ota_flash_write_boot_state_v2_checked(
+    const ota_boot_state_v2_record_t *current_or_null,
+    const ota_boot_state_v2_record_t *next,
+    bool (*can_continue)(void *context), void *context);
+
+/**
+ * @brief Legacy v1 mutation entry point.
+ *
+ * The v0.6.0 signed recovery layout reserves the legacy v1 sector for the
+ * dual committed transaction.  This call rejects a non-NULL record with
+ * `OTA_FLASH_STATUS_WRITER_STATE_ERROR` and performs no Flash operation.
  *
  * @param record Record to persist. Must not be NULL; its `record_crc32` is
  *        recomputed internally so callers do not need to call
@@ -134,8 +175,7 @@ bool ota_flash_read_state(ota_state_record_t *out_record);
 ota_flash_status_t ota_flash_write_state(const ota_state_record_t *record);
 
 /**
- * @brief Resets the OTA state record to `OTA_IMAGE_STATE_IDLE` and persists
- *        it.
+ * @brief Legacy v1 reset entry point, rejected without mutating Flash.
  *
  * Convenience wrapper: builds an in-memory record via
  * `ota_state_reset_record()` and writes it out via `ota_flash_write_state()`.
@@ -148,7 +188,7 @@ ota_flash_status_t ota_flash_write_state(const ota_state_record_t *record);
 ota_flash_status_t ota_flash_reset_state(void);
 
 /**
- * @brief Erases enough of Bank B to hold an image of @p image_size bytes.
+ * @brief Legacy Bank B staging entry point, rejected without mutating Flash.
  *
  * Rounds @p image_size up to the Flash erase-block size and erases that
  * many bytes starting at the beginning of Bank B. Any previously staged
@@ -165,8 +205,8 @@ ota_flash_status_t ota_flash_reset_state(void);
 ota_flash_status_t ota_flash_prepare_bank_b(uint32_t image_size);
 
 /**
- * @brief Programs a page-aligned chunk of data into Bank B at a given image
- *        offset.
+ * @brief Legacy Bank B programming entry point, rejected without mutating
+ *        Flash.
  *
  * @param image_offset Offset within Bank B, in bytes. Must be a multiple of
  *        the Flash program-page size.
@@ -184,6 +224,36 @@ ota_flash_status_t ota_flash_prepare_bank_b(uint32_t image_size);
 ota_flash_status_t ota_flash_program_bank_b(uint32_t image_offset,
                                             const void *data,
                                             size_t size);
+
+/**
+ * @brief Copies exactly one erased Flash sector between OTA image slots.
+ *
+ * The caller supplies the only page buffer, which must have at least one
+ * Flash program page.  The function erases the destination sector, programs
+ * its sixteen pages from the XIP-mapped source sector, then compares the
+ * complete source and destination sectors.  A reset or an I/O failure may
+ * leave only the destination sector incomplete.  Callers must keep an
+ * authenticated source slot intact until their durable transaction allows it
+ * to be released.
+ *
+ * This is deliberately a sector-sized primitive.  The boot transaction owns
+ * phase changes, source/destination selection and watchdog feeding between
+ * calls.  It does not allocate or retain the supplied buffer.
+ *
+ * @param source_offset Source Flash-sector offset relative to XIP base.
+ * @param destination_offset Destination Flash-sector offset relative to XIP
+ *        base.
+ * @param page_buffer Caller-owned page buffer with at least
+ *        `OTA_LAYOUT_FLASH_PROGRAM_SIZE_BYTES` bytes.
+ * @param page_buffer_bytes Size of @p page_buffer.
+ * @return `OTA_FLASH_STATUS_OK` only after complete sector readback matches.
+ *         Invalid alignment, overlapping source/destination or ranges outside
+ *         device Flash return `OTA_FLASH_STATUS_INVALID_ARGUMENT`.
+ */
+ota_flash_status_t ota_flash_copy_sector(uint32_t source_offset,
+                                         uint32_t destination_offset,
+                                         uint8_t *page_buffer,
+                                         size_t page_buffer_bytes);
 
 /**
  * @brief Verifies the CRC32 of the first @p image_size bytes of Bank B
@@ -204,6 +274,16 @@ ota_flash_status_t ota_flash_program_bank_b(uint32_t image_offset,
  */
 ota_flash_status_t ota_flash_verify_bank_b(uint32_t image_size, uint32_t expected_crc32);
 
+/** Reads staged Slot C image bytes through the XIP mapping. */
+bool ota_flash_read_slot_c(void *context, uint32_t offset, uint8_t *destination, size_t size);
+
+/**
+ * Programs the authenticated manifest into the dedicated Slot C manifest
+ * sector only after image verification.  The full sector is erased first and
+ * the fixed-size manifest is written as whole Flash pages.
+ */
+ota_flash_status_t ota_flash_write_slot_c_manifest(const uint8_t manifest[OTA_MANIFEST_BYTES]);
+
 /**
  * @brief Zero-initializes @p writer, leaving it inactive.
  *
@@ -215,24 +295,9 @@ ota_flash_status_t ota_flash_verify_bank_b(uint32_t image_size, uint32_t expecte
  */
 void ota_flash_writer_init(ota_flash_writer_t *writer);
 
-/**
- * @brief Begins a new Bank B staging session.
- *
- * Resets @p writer, resets the OTA state record to `IDLE` (discarding any
- * previous in-progress or failed session's persisted state), erases Bank B
- * for @p image_size bytes, then marks the writer active. On any failure
- * partway through, @p writer is left in its reset (inactive) state.
- *
- * @param writer Writer to start. Must not be NULL.
- * @param image_size Total size of the image to be staged, in bytes; must be
- *        non-zero and fit within Bank B.
- * @return `OTA_FLASH_STATUS_OK` on success; `OTA_FLASH_STATUS_INVALID_ARGUMENT`
- *         if @p writer is NULL or @p image_size is invalid; propagates
- *         `ota_flash_reset_state()`/`ota_flash_prepare_bank_b()` failures
- *         otherwise.
- * @pre No other write session should be active concurrently on Bank B.
- * @note Performs a full Flash-sector erase pass over Bank B; this is the
- *       expensive step of an OTA session.
+/** Starts one bounded Slot C transfer without erasing Flash.
+ * The service must hold exclusive ownership of an unpinned Slot C.
+ * Each payload sector is erased immediately before its first page is written.
  */
 ota_flash_status_t ota_flash_writer_begin(ota_flash_writer_t *writer, uint32_t image_size);
 
@@ -241,7 +306,7 @@ ota_flash_status_t ota_flash_writer_begin(ota_flash_writer_t *writer, uint32_t i
  *        staging session.
  *
  * Buffers data in `writer->page_buffer`, flushing a full Flash program page
- * to Bank B each time the buffer fills, regardless of the caller's chunk
+ * to Slot C each time the buffer fills, regardless of the caller's chunk
  * boundaries. On any Flash-program failure, @p writer is marked inactive
  * (`active = false`) and further writes/finish calls will fail until a new
  * `ota_flash_writer_begin()`.
@@ -260,34 +325,9 @@ ota_flash_status_t ota_flash_writer_write(ota_flash_writer_t *writer,
                                           const void *data,
                                           size_t size);
 
-/**
- * @brief Completes a staging session: flushes any buffered partial page,
- *        verifies the full image CRC32, and records the image as
- *        `STAGED_IN_BANK_B` in the OTA state.
- *
- * Requires that exactly `writer->image_size` bytes were written via
- * `ota_flash_writer_write()`. Flushes a short final page (padded with
- * `0xFF`), verifies the whole Bank B image against @p expected_crc32 via
- * `ota_flash_verify_bank_b()`, and — only if that passes — writes a new OTA
- * state record with `state = OTA_IMAGE_STATE_STAGED_IN_BANK_B`,
- * `image_size`/`image_crc32`/`staged_bank_offset`/`staged_bank_size` set,
- * `version_number = version_number`, and `boot_attempts = 0`. The writer is
- * marked inactive in all cases (success or failure) once this returns.
- *
- * @param writer Active writer with all image bytes already written.
- * @param expected_crc32 CRC32 the completed image must match.
- * @param version_number Opaque version identifier to persist into the OTA
- *        state record (informational only; see `ota_state_record_t::version_number`).
- * @return `OTA_FLASH_STATUS_OK` only if the flush, CRC32 verification, and
- *         state-record write all succeed;
- *         `OTA_FLASH_STATUS_INVALID_ARGUMENT` if @p writer is NULL/inactive;
- *         `OTA_FLASH_STATUS_WRITER_STATE_ERROR` if fewer than
- *         `writer->image_size` bytes were written;
- *         `OTA_FLASH_STATUS_VERIFY_FAILED` on a CRC32 mismatch (no state
- *         transition occurs — the record is left as-is);
- *         other Flash-related statuses on I/O failure.
- * @post On success, the OTA state record is `STAGED_IN_BANK_B` and the
- *       bootloader will attempt to copy Bank B to Bank A on the next boot.
+/** Flushes the final Slot C page and checks the transfer CRC32.
+ * The service separately authenticates the image and commits VERIFIED.
+ * The version argument is reserved for compatibility with native callers.
  */
 ota_flash_status_t ota_flash_writer_finish(ota_flash_writer_t *writer,
                                            uint32_t expected_crc32,

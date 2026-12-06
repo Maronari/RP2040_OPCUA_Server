@@ -529,16 +529,128 @@ UA_StatusCode model_apply_imported_config(UA_Server *server,
     return UA_STATUSCODE_GOOD;
 }
 
-/* Emits one of two JSON shapes depending on `status.ota_state_valid`: a
- * short form (session/chunk counters only) when the underlying `ota/`
- * state machine has no valid persisted state yet, or the short form plus
- * nested OTA state fields (state name, image size/CRC, staged bank
- * offset/size, boot attempts, last error) once it does. Callers must not
- * assume the `otaState*`/`otaBootAttempts`/`otaLastError` fields are present
- * unless `otaStateValid` is true. */
+static const char *model_firmware_status_optional_number(bool valid,
+                                                         uint32_t value,
+                                                         uint32_t maximum,
+                                                         char *buffer,
+                                                         size_t buffer_size)
+{
+    if (!valid || value > maximum || buffer == NULL || buffer_size == 0u)
+    {
+        return "null";
+    }
+
+    (void)snprintf(buffer, buffer_size, "%lu", (unsigned long)value);
+    return buffer;
+}
+
+static const char *model_firmware_status_attempt_used(const firmware_update_service_status_t *status)
+{
+    if (status == NULL || !status->boot_state_valid)
+    {
+        return "null";
+    }
+
+    switch ((ota_boot_state_v2_phase_t)status->boot_state.phase)
+    {
+    case OTA_BOOT_STATE_V2_PHASE_VERIFIED:
+    case OTA_BOOT_STATE_V2_PHASE_BACKUP:
+    case OTA_BOOT_STATE_V2_PHASE_INSTALL:
+        return "false";
+    case OTA_BOOT_STATE_V2_PHASE_LAUNCH_CONSUMED:
+    case OTA_BOOT_STATE_V2_PHASE_RESTORE:
+        return "true";
+    case OTA_BOOT_STATE_V2_PHASE_CONFIRMED:
+    default:
+        return "null";
+    }
+}
+
+static const char *model_firmware_status_progress(const firmware_update_service_status_t *status,
+                                                  char *buffer,
+                                                  size_t buffer_size)
+{
+    uint32_t progress;
+
+    if (status == NULL || buffer == NULL || buffer_size == 0u)
+    {
+        return "null";
+    }
+
+    if (status->session_active && status->expected_image_size > 0u)
+    {
+        progress = (uint32_t)(((uint64_t)status->bytes_written * 100u) /
+                              status->expected_image_size);
+        if (progress > 100u)
+        {
+            progress = 100u;
+        }
+        (void)snprintf(buffer, buffer_size, "%lu", (unsigned long)progress);
+        return buffer;
+    }
+
+    if (status->boot_state_valid &&
+        status->boot_state.phase >= OTA_BOOT_STATE_V2_PHASE_VERIFIED &&
+        status->boot_state.phase <= OTA_BOOT_STATE_V2_PHASE_RESTORE)
+    {
+        return "100";
+    }
+
+    return "null";
+}
+
+static void model_firmware_status_append_json_field(char *buffer,
+                                                    size_t buffer_size,
+                                                    size_t *used,
+                                                    const char *name,
+                                                    const char *value)
+{
+    int written;
+
+    if (buffer == NULL || used == NULL || name == NULL || value == NULL ||
+        *used >= buffer_size)
+    {
+        return;
+    }
+
+    written = snprintf(buffer + *used,
+                       buffer_size - *used,
+                       ",\"%s\":%s",
+                       name,
+                       value);
+    if (written < 0 || (size_t)written >= buffer_size - *used)
+    {
+        buffer[buffer_size - 1u] = '\0';
+        *used = buffer_size;
+        return;
+    }
+
+    *used += (size_t)written;
+}
+
+/* Emits one of two legacy-compatible JSON shapes depending on
+ * `status.ota_state_valid`. The five v0.6.0 diagnostics are additive only:
+ * unavailable phase/reason fields are omitted; only `attemptUsed` and
+ * `progress` use `null` when unavailable. This formatter uses no dynamic
+ * allocation and fits the frozen 512 B method-output buffer (the longest
+ * valid shape is 508 B including NUL). */
 void model_format_firmware_update_status_json(char *buffer, size_t buffer_size)
 {
     firmware_update_service_status_t status = {0};
+    char phase[4] = {0};
+    char verify[4] = {0};
+    char rollback[4] = {0};
+    char progress[4] = {0};
+    const char *phase_value;
+    const char *verify_value;
+    const char *rollback_value;
+    const char *attempt_used;
+    const char *progress_value;
+    bool phase_valid;
+    bool verify_valid;
+    bool rollback_valid;
+    char additive[96] = {0};
+    size_t additive_used = 0u;
 
     if (buffer == NULL || buffer_size == 0u)
     {
@@ -546,11 +658,53 @@ void model_format_firmware_update_status_json(char *buffer, size_t buffer_size)
     }
 
     firmware_update_service_get_status(&status);
+    phase_valid = status.boot_state_valid &&
+                  status.boot_state.phase <= OTA_BOOT_STATE_V2_PHASE_RESTORE;
+    verify_valid = status.verify_reason_valid &&
+                   status.verify_reason <= OTA_BOOT_STATE_V2_REASON_RECOVERY_REQUIRED;
+    rollback_valid = status.boot_state_valid &&
+                     status.boot_state.failure_reason <= OTA_BOOT_STATE_V2_REASON_RECOVERY_REQUIRED;
+    phase_value = model_firmware_status_optional_number(phase_valid,
+                                                        status.boot_state.phase,
+                                                        OTA_BOOT_STATE_V2_PHASE_RESTORE,
+                                                        phase,
+                                                        sizeof(phase));
+    verify_value = model_firmware_status_optional_number(verify_valid,
+                                                         status.verify_reason,
+                                                         OTA_BOOT_STATE_V2_REASON_RECOVERY_REQUIRED,
+                                                         verify,
+                                                         sizeof(verify));
+    rollback_value = model_firmware_status_optional_number(rollback_valid,
+                                                           status.boot_state.failure_reason,
+                                                           OTA_BOOT_STATE_V2_REASON_RECOVERY_REQUIRED,
+                                                           rollback,
+                                                           sizeof(rollback));
+    attempt_used = model_firmware_status_attempt_used(&status);
+    progress_value = model_firmware_status_progress(&status, progress, sizeof(progress));
+    if (phase_valid)
+    {
+        model_firmware_status_append_json_field(additive, sizeof(additive), &additive_used,
+                                                "phase", phase_value);
+    }
+    if (verify_valid)
+    {
+        model_firmware_status_append_json_field(additive, sizeof(additive), &additive_used,
+                                                "verify", verify_value);
+    }
+    model_firmware_status_append_json_field(additive, sizeof(additive), &additive_used,
+                                            "attemptUsed", attempt_used);
+    if (rollback_valid)
+    {
+        model_firmware_status_append_json_field(additive, sizeof(additive), &additive_used,
+                                                "rollback", rollback_value);
+    }
+    model_firmware_status_append_json_field(additive, sizeof(additive), &additive_used,
+                                            "progress", progress_value);
     if (!status.ota_state_valid)
     {
         (void)snprintf(buffer,
                        buffer_size,
-                       "{\"sessionActive\":%s,\"bytesWritten\":%lu,\"expectedImageSize\":%lu,\"remainingBytes\":%lu,\"expectedImageCrc32\":\"0x%08lx\",\"versionNumber\":%lu,\"lastResult\":\"%s\",\"maxChunkBytes\":%u,\"otaStateValid\":false}",
+                       "{\"sessionActive\":%s,\"bytesWritten\":%lu,\"expectedImageSize\":%lu,\"remainingBytes\":%lu,\"expectedImageCrc32\":\"0x%08lx\",\"versionNumber\":%lu,\"lastResult\":\"%s\",\"maxChunkBytes\":%u,\"otaStateValid\":false%s}",
                        status.session_active ? "true" : "false",
                        (unsigned long)status.bytes_written,
                        (unsigned long)status.expected_image_size,
@@ -558,13 +712,14 @@ void model_format_firmware_update_status_json(char *buffer, size_t buffer_size)
                        (unsigned long)status.expected_image_crc32,
                        (unsigned long)status.version_number,
                        firmware_update_service_result_to_string(status.last_result),
-                       (unsigned)FIRMWARE_UPDATE_SERVICE_MAX_CHUNK_BYTES);
+                       (unsigned)FIRMWARE_UPDATE_SERVICE_MAX_CHUNK_BYTES,
+                       additive);
         return;
     }
 
     (void)snprintf(buffer,
                    buffer_size,
-                   "{\"sessionActive\":%s,\"bytesWritten\":%lu,\"expectedImageSize\":%lu,\"remainingBytes\":%lu,\"expectedImageCrc32\":\"0x%08lx\",\"versionNumber\":%lu,\"lastResult\":\"%s\",\"maxChunkBytes\":%u,\"otaStateValid\":true,\"otaState\":\"%s\",\"otaImageSize\":%lu,\"otaImageCrc32\":\"0x%08lx\",\"otaStagedOffset\":\"0x%08lx\",\"otaStagedSize\":\"0x%08lx\",\"otaBootAttempts\":%lu,\"otaLastError\":\"%s\"}",
+                   "{\"sessionActive\":%s,\"bytesWritten\":%lu,\"expectedImageSize\":%lu,\"remainingBytes\":%lu,\"expectedImageCrc32\":\"0x%08lx\",\"versionNumber\":%lu,\"lastResult\":\"%s\",\"maxChunkBytes\":%u,\"otaStateValid\":true,\"otaState\":\"%s\",\"otaImageSize\":%lu,\"otaImageCrc32\":\"0x%08lx\",\"otaStagedOffset\":\"0x%08lx\",\"otaStagedSize\":\"0x%08lx\",\"otaBootAttempts\":%lu,\"otaLastError\":\"%s\"%s}",
                    status.session_active ? "true" : "false",
                    (unsigned long)status.bytes_written,
                    (unsigned long)status.expected_image_size,
@@ -579,7 +734,8 @@ void model_format_firmware_update_status_json(char *buffer, size_t buffer_size)
                    (unsigned long)status.ota_state.staged_bank_offset,
                    (unsigned long)status.ota_state.staged_bank_size,
                    (unsigned long)status.ota_state.boot_attempts,
-                   ota_error_to_string(status.ota_state.last_error));
+                   ota_error_to_string(status.ota_state.last_error),
+                   additive);
 }
 
 UA_StatusCode model_get_firmware_update_status(UA_Server *server,
@@ -750,6 +906,15 @@ UA_StatusCode model_finalize_firmware_update(UA_Server *server,
 
     service_result = firmware_update_service_finalize();
     result = (service_result == FIRMWARE_UPDATE_RESULT_OK) ? UA_TRUE : UA_FALSE;
+#ifdef UA_ENABLE_SUBSCRIPTIONS_EVENTS
+    {
+        char actor[SECURITY_SERVICE_USERNAME_MAX_LEN];
+        (void)model_emit_maintenance_event(
+            server, "Firmware verification completed", result ? 300u : 700u,
+            "FirmwareVerification", (UA_UInt32)service_result,
+            model_session_actor_name(session_context, actor, sizeof(actor)));
+    }
+#endif
     printf("[OPC UA]\tFinalizeFirmwareUpdate %s\n",
            result == UA_TRUE ? "succeeded" : firmware_update_service_result_to_string(service_result));
     fflush(stdout);
@@ -792,6 +957,172 @@ UA_StatusCode model_abort_firmware_update(UA_Server *server,
            result == UA_TRUE ? "succeeded" : firmware_update_service_result_to_string(service_result));
     fflush(stdout);
     model_set_boolean_method_output(output_size, output, result);
+    return UA_STATUSCODE_GOOD;
+}
+
+static UA_StatusCode model_firmware_update_additive_result_status(
+    firmware_update_service_result_t service_result)
+{
+    switch (service_result)
+    {
+    case FIRMWARE_UPDATE_RESULT_OK:
+        return UA_STATUSCODE_GOOD;
+    case FIRMWARE_UPDATE_RESULT_BUSY:
+        return UA_STATUSCODE_BADRESOURCEUNAVAILABLE;
+    case FIRMWARE_UPDATE_RESULT_NOT_ACTIVE:
+    case FIRMWARE_UPDATE_RESULT_INVALID_ARGUMENT:
+        return UA_STATUSCODE_BADINVALIDSTATE;
+    case FIRMWARE_UPDATE_RESULT_VERIFY_FAILED:
+        return UA_STATUSCODE_BADSECURITYCHECKSFAILED;
+    case FIRMWARE_UPDATE_RESULT_CONFIG_MISMATCH:
+        return UA_STATUSCODE_BADCONFIGURATIONERROR;
+    case FIRMWARE_UPDATE_RESULT_FLASH_ERROR:
+    case FIRMWARE_UPDATE_RESULT_INTERNAL_ERROR:
+    case FIRMWARE_UPDATE_RESULT_CHUNK_TOO_LARGE:
+    case FIRMWARE_UPDATE_RESULT_NONE:
+    default:
+        return UA_STATUSCODE_BADUNEXPECTEDERROR;
+    }
+}
+
+UA_StatusCode model_set_firmware_manifest(UA_Server *server,
+                                                 const UA_NodeId *session_id,
+                                                 void *session_context,
+                                                 const UA_NodeId *method_id,
+                                                 void *method_context,
+                                                 const UA_NodeId *object_id,
+                                                 void *object_context,
+                                                 size_t input_size,
+                                                 const UA_Variant *input,
+                                                 size_t output_size,
+                                                 UA_Variant *output)
+{
+    const UA_ByteString *manifest = NULL;
+    firmware_update_service_result_t service_result;
+    UA_StatusCode status_code;
+    (void)session_id;
+    (void)method_context;
+    (void)object_id;
+    (void)object_context;
+
+    /* The centralized NodeId policy makes this method Admin-only and enforces
+     * a secure session before any client ByteString is inspected. */
+    status_code = model_require_method_role(session_context, method_id, output_size, output);
+    if (status_code != UA_STATUSCODE_GOOD)
+    {
+        return status_code;
+    }
+
+    if (input_size != 1u || input == NULL ||
+        !model_get_input_ua_bytestring(&input[0], &manifest) ||
+        manifest->data == NULL || manifest->length != OTA_MANIFEST_BYTES)
+    {
+        model_set_boolean_method_output(output_size, output, false);
+        return UA_STATUSCODE_BADINVALIDARGUMENT;
+    }
+
+    service_result = firmware_update_service_attach_manifest(manifest->data, manifest->length);
+    status_code = model_firmware_update_additive_result_status(service_result);
+    if (status_code != UA_STATUSCODE_GOOD)
+    {
+        model_set_boolean_method_output(output_size, output, false);
+        printf("[OPC UA]\tSetFirmwareManifest rejected: %s\n",
+               firmware_update_service_result_to_string(service_result));
+        fflush(stdout);
+        return status_code;
+    }
+
+    model_audit_session_event(session_context,
+                              "firmware-manifest",
+                              "firmware-update",
+                              true,
+                              "authenticated manifest attached");
+#ifdef UA_ENABLE_SUBSCRIPTIONS_EVENTS
+    {
+        char actor[SECURITY_SERVICE_USERNAME_MAX_LEN];
+        (void)model_emit_maintenance_event(server,
+                                           "Firmware manifest attached",
+                                           300u,
+                                           "FirmwareManifest",
+                                           0u,
+                                           model_session_actor_name(session_context,
+                                                                    actor,
+                                                                    sizeof(actor)));
+    }
+#else
+    (void)server;
+#endif
+    model_set_boolean_method_output(output_size, output, true);
+    return UA_STATUSCODE_GOOD;
+}
+
+UA_StatusCode model_activate_firmware_update(UA_Server *server,
+                                                     const UA_NodeId *session_id,
+                                                     void *session_context,
+                                                     const UA_NodeId *method_id,
+                                                     void *method_context,
+                                                     const UA_NodeId *object_id,
+                                                     void *object_context,
+                                                     size_t input_size,
+                                                     const UA_Variant *input,
+                                                     size_t output_size,
+                                                     UA_Variant *output)
+{
+    firmware_update_service_result_t service_result;
+    UA_StatusCode status_code;
+    (void)session_id;
+    (void)method_context;
+    (void)object_id;
+    (void)object_context;
+    (void)input;
+
+    status_code = model_require_method_role(session_context, method_id, output_size, output);
+    if (status_code != UA_STATUSCODE_GOOD)
+    {
+        return status_code;
+    }
+
+    if (input_size != 0u)
+    {
+        model_set_boolean_method_output(output_size, output, false);
+        return UA_STATUSCODE_BADINVALIDARGUMENT;
+    }
+
+    service_result = firmware_update_service_activate();
+    status_code = model_firmware_update_additive_result_status(service_result);
+    if (status_code != UA_STATUSCODE_GOOD)
+    {
+        model_set_boolean_method_output(output_size, output, false);
+        printf("[OPC UA]\tActivateFirmwareUpdate rejected: %s\n",
+               firmware_update_service_result_to_string(service_result));
+        fflush(stdout);
+        return status_code;
+    }
+
+    model_audit_session_event(session_context,
+                              "firmware-activate",
+                              "firmware-update",
+                              true,
+                              "verified candidate activation committed; reboot scheduled");
+#ifdef UA_ENABLE_SUBSCRIPTIONS_EVENTS
+    {
+        char actor[SECURITY_SERVICE_USERNAME_MAX_LEN];
+        (void)model_emit_maintenance_event(server,
+                                           "Firmware update activation committed; reboot scheduled",
+                                           300u,
+                                           "FirmwareActivation",
+                                           0u,
+                                           model_session_actor_name(session_context,
+                                                                    actor,
+                                                                    sizeof(actor)));
+    }
+#else
+    (void)server;
+#endif
+    model_set_boolean_method_output(output_size, output, true);
+    /* The deferred action is consumed only after this Call callback returns,
+     * so a durable success result and its response/event can leave first. */
+    model_schedule_reboot(1500u);
     return UA_STATUSCODE_GOOD;
 }
 

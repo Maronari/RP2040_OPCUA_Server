@@ -53,8 +53,13 @@
 #include "hardware/structs/scb.h"
 #include "hardware/structs/systick.h"
 #include "hardware/watchdog.h"
+#include "hardware/structs/watchdog.h"
+#include "pico/bootrom.h"
 #include "ota/ota_flash.h"
 #include "ota/ota_state.h"
+#include "ota/ota_state_v2.h"
+#include "ota/ota_verifier.h"
+#include "ota_boot_policy.h"
 #include "ota_flash_backend.h"
 #include "pico/flash.h"
 #include "pico/multicore.h"
@@ -95,6 +100,33 @@ typedef struct {
  * programming it into Bank A. Not reentrant; safe only because the
  * bootloader is single-threaded. */
 static uint8_t g_bootloader_copy_page[OTA_LAYOUT_FLASH_PROGRAM_SIZE_BYTES];
+
+enum {
+    BOOTLOADER_WATCHDOG_MS = 4000u,
+    BOOTLOADER_SECTOR_BUDGET_US = 150000u,
+    BOOTLOADER_TRANSACTION_BUDGET_US = 650000000u,
+    BOOTLOADER_VERIFY_LIMIT = 8u,
+};
+
+#if defined(OTA_BOOT_POLICY_TEST_ONLY)
+/* The reference fixture measured a 1.585 s final hash/verification gap. This
+ * narrow Debug-only allowance exists to exercise T2 hardware recovery. It is
+ * never compiled into a provisioned production loader. */
+#define BOOTLOADER_VERIFY_CHECKPOINT_US UINT64_C(2000000)
+#else
+#define BOOTLOADER_VERIFY_CHECKPOINT_US UINT64_C(1000000)
+#endif
+
+typedef struct {
+    bool active;
+    uint64_t started_us;
+    uint64_t last_checkpoint_us;
+    uint32_t verification_count;
+} bootloader_transaction_watchdog_t;
+
+static bootloader_transaction_watchdog_t g_bootloader_transaction_watchdog;
+static uint32_t g_bootloader_launch_candidate_crc32;
+static bool g_bootloader_launch_candidate_crc32_valid;
 
 /** Function-pointer type for an application's reset handler, invoked by
  * `bootloader_jump_to_bank_a()` to transfer control. The target address is
@@ -946,6 +978,388 @@ static void __attribute__((noreturn)) bootloader_jump_to_bank_a(uint32_t stack_p
     }
 }
 
+typedef struct {
+    uintptr_t slot_origin;
+} bootloader_slot_reader_t;
+
+static bool bootloader_transaction_within_budget(void)
+{
+    return g_bootloader_transaction_watchdog.active &&
+           time_us_64() - g_bootloader_transaction_watchdog.started_us <=
+               BOOTLOADER_TRANSACTION_BUDGET_US;
+}
+
+static bool bootloader_watchdog_checkpoint(void)
+{
+    const uint64_t now = time_us_64();
+
+    if (!bootloader_transaction_within_budget() ||
+        now - g_bootloader_transaction_watchdog.last_checkpoint_us >
+            BOOTLOADER_VERIFY_CHECKPOINT_US)
+    {
+        return false;
+    }
+    watchdog_update();
+    g_bootloader_transaction_watchdog.last_checkpoint_us = now;
+    return true;
+}
+
+static bool bootloader_begin_verification(void)
+{
+    if (!bootloader_transaction_within_budget() ||
+        g_bootloader_transaction_watchdog.verification_count >= BOOTLOADER_VERIFY_LIMIT)
+    {
+        return false;
+    }
+    ++g_bootloader_transaction_watchdog.verification_count;
+    return true;
+}
+
+static bool bootloader_arm_transaction_watchdog(void)
+{
+    const uint64_t now = time_us_64();
+
+    memset(&g_bootloader_transaction_watchdog, 0, sizeof(g_bootloader_transaction_watchdog));
+    g_bootloader_launch_candidate_crc32 = 0u;
+    g_bootloader_launch_candidate_crc32_valid = false;
+    watchdog_enable(BOOTLOADER_WATCHDOG_MS, false);
+    g_bootloader_transaction_watchdog.active = true;
+    g_bootloader_transaction_watchdog.started_us = now;
+    g_bootloader_transaction_watchdog.last_checkpoint_us = now;
+    return true;
+}
+
+static uint32_t bootloader_read_le32(const uint8_t *bytes)
+{
+    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8u) |
+           ((uint32_t)bytes[2] << 16u) | ((uint32_t)bytes[3] << 24u);
+}
+
+static bool bootloader_slot_reader(void *context, uint32_t offset,
+                                   uint8_t *destination, size_t length)
+{
+    const bootloader_slot_reader_t *reader = (const bootloader_slot_reader_t *)context;
+
+    if (reader == NULL || destination == NULL || offset > OTA_LAYOUT_BANK_PAYLOAD_SIZE_BYTES ||
+        length > OTA_LAYOUT_BANK_PAYLOAD_SIZE_BYTES - offset)
+    {
+        return false;
+    }
+    memcpy(destination, (const void *)(reader->slot_origin + offset), length);
+    return bootloader_watchdog_checkpoint();
+}
+
+static bool bootloader_verify_slot(const ota_verifier_policy_t *base_policy,
+                                   uintptr_t slot_origin, uint32_t manifest_offset,
+                                   const uint8_t expected_manifest[OTA_MANIFEST_BYTES],
+                                   ota_verified_candidate_snapshot_t *out_verified)
+{
+    bootloader_slot_reader_t reader = {.slot_origin = slot_origin};
+
+    if (!bootloader_begin_verification() || base_policy == NULL || expected_manifest == NULL || out_verified == NULL ||
+        memcmp((const void *)(OTA_LAYOUT_FLASH_XIP_BASE + manifest_offset), expected_manifest,
+               OTA_MANIFEST_BYTES) != 0)
+    {
+        return false;
+    }
+#if defined(OTA_BOOT_POLICY_TEST_ONLY)
+    const uint64_t started = time_us_64();
+#endif
+    const ota_verify_result_t result = ota_verify_candidate(base_policy, expected_manifest, OTA_MANIFEST_BYTES,
+                                bootloader_slot_reader, &reader,
+                                bootloader_read_le32(expected_manifest + 24u),
+                                out_verified);
+#if defined(OTA_BOOT_POLICY_TEST_ONLY)
+    printf("[T2] verify origin=%08lx result=%u us=%lu\n", (unsigned long)slot_origin,
+           (unsigned)result, (unsigned long)(time_us_64() - started));
+#endif
+    return result == OTA_VERIFY_OK && bootloader_watchdog_checkpoint();
+}
+
+static bool bootloader_copy_slot_image(uint32_t source_offset, uint32_t destination_offset,
+                                       const uint8_t manifest[OTA_MANIFEST_BYTES])
+{
+    const uint32_t image_size = bootloader_read_le32(manifest + 24u);
+    const uint32_t sector_count =
+        (image_size + OTA_LAYOUT_FLASH_ERASE_SIZE_BYTES - 1u) / OTA_LAYOUT_FLASH_ERASE_SIZE_BYTES;
+#if defined(OTA_BOOT_POLICY_TEST_ONLY)
+    const uint64_t started = time_us_64();
+#endif
+
+    if (image_size == 0u || image_size > OTA_LAYOUT_BANK_PAYLOAD_SIZE_BYTES)
+    {
+        return false;
+    }
+    for (uint32_t sector = 0u; sector < sector_count; ++sector)
+    {
+        const uint64_t sector_started = time_us_64();
+        if (!bootloader_transaction_within_budget() ||
+            ota_flash_copy_sector(source_offset + sector * OTA_LAYOUT_FLASH_ERASE_SIZE_BYTES,
+                                  destination_offset + sector * OTA_LAYOUT_FLASH_ERASE_SIZE_BYTES,
+                                  g_bootloader_copy_page, sizeof(g_bootloader_copy_page)) != OTA_FLASH_STATUS_OK ||
+            time_us_64() - sector_started > BOOTLOADER_SECTOR_BUDGET_US ||
+            !bootloader_watchdog_checkpoint())
+        {
+            return false;
+        }
+    }
+    const uint64_t manifest_sector_started = time_us_64();
+    const bool copied = bootloader_transaction_within_budget() &&
+                        ota_flash_copy_sector(source_offset + OTA_LAYOUT_BANK_PAYLOAD_SIZE_BYTES,
+                                              destination_offset + OTA_LAYOUT_BANK_PAYLOAD_SIZE_BYTES,
+                                              g_bootloader_copy_page, sizeof(g_bootloader_copy_page)) ==
+                            OTA_FLASH_STATUS_OK &&
+                        time_us_64() - manifest_sector_started <= BOOTLOADER_SECTOR_BUDGET_US &&
+                        bootloader_watchdog_checkpoint();
+#if defined(OTA_BOOT_POLICY_TEST_ONLY)
+    printf("[T2] copy from=%08lx to=%08lx bytes=%lu ok=%u us=%lu\n",
+           (unsigned long)source_offset, (unsigned long)destination_offset,
+           (unsigned long)image_size, (unsigned)copied,
+           (unsigned long)(time_us_64() - started));
+#endif
+    return copied;
+}
+
+static bool bootloader_commit_v2(ota_boot_state_v2_record_t *current,
+                                 ota_boot_state_v2_record_t *next)
+{
+    if (current == NULL || next == NULL || current->generation == UINT64_MAX)
+    {
+        return false;
+    }
+    next->generation = current->generation + 1u;
+    if (!bootloader_transaction_within_budget() ||
+        ota_flash_write_boot_state_v2(current, next) != OTA_FLASH_STATUS_OK)
+    {
+        return false;
+    }
+    *current = *next;
+    /* The durable readback is complete at this point. A late timing failure
+     * cannot make the in-memory owner pretend the older generation survived. */
+    return bootloader_watchdog_checkpoint();
+}
+
+static bool bootloader_mark_recovery_required(ota_boot_state_v2_record_t *state)
+{
+    ota_boot_state_v2_record_t next;
+
+    if (state == NULL || state->phase != OTA_BOOT_STATE_V2_PHASE_RESTORE ||
+        state->failure_reason == OTA_BOOT_STATE_V2_REASON_RECOVERY_REQUIRED)
+    {
+        return false;
+    }
+    next = *state;
+    next.failure_reason = OTA_BOOT_STATE_V2_REASON_RECOVERY_REQUIRED;
+    return bootloader_commit_v2(state, &next);
+}
+
+static bool bootloader_restore_confirmed(ota_boot_state_v2_record_t *state,
+                                         const ota_verifier_policy_t *policy)
+{
+    ota_verifier_policy_t effective_policy = *policy;
+    ota_verified_candidate_snapshot_t backup;
+    ota_verified_candidate_snapshot_t restored;
+    ota_boot_state_v2_record_t next;
+
+    if (state->phase != OTA_BOOT_STATE_V2_PHASE_RESTORE)
+    {
+        next = *state;
+        next.phase = OTA_BOOT_STATE_V2_PHASE_RESTORE;
+        next.failure_reason = state->phase == OTA_BOOT_STATE_V2_PHASE_LAUNCH_CONSUMED
+                                  ? OTA_BOOT_STATE_V2_REASON_HEALTH_FAILED
+                                  : OTA_BOOT_STATE_V2_REASON_CANDIDATE_INVALID;
+        if (!bootloader_commit_v2(state, &next))
+            return false;
+    }
+
+    effective_policy.confirmed_version_floor = 0u;
+    memset(effective_policy.confirmed_content_identity, 0,
+           sizeof(effective_policy.confirmed_content_identity));
+    if (!bootloader_verify_slot(&effective_policy, OTA_LAYOUT_BANK_B_ORIGIN,
+                                OTA_LAYOUT_BANK_B_MANIFEST_OFFSET_BYTES, state->backup, &backup))
+    {
+        (void)bootloader_mark_recovery_required(state);
+        return false;
+    }
+    effective_policy.confirmed_version_floor = state->confirmed_version_floor;
+    memcpy(effective_policy.confirmed_content_identity, backup.authenticated.content_identity,
+           sizeof(effective_policy.confirmed_content_identity));
+    if (!bootloader_copy_slot_image(OTA_LAYOUT_BANK_B_OFFSET_BYTES, OTA_LAYOUT_BANK_A_OFFSET_BYTES,
+                                    state->backup) ||
+        !bootloader_verify_slot(&effective_policy, OTA_LAYOUT_BANK_A_ORIGIN,
+                                OTA_LAYOUT_BANK_A_MANIFEST_OFFSET_BYTES, state->backup, &restored))
+    {
+        (void)bootloader_mark_recovery_required(state);
+        return false;
+    }
+
+    memset(&next, 0, sizeof(next));
+    next.phase = OTA_BOOT_STATE_V2_PHASE_CONFIRMED;
+    next.confirmed_version_floor = state->confirmed_version_floor;
+    next.failure_reason = state->failure_reason;
+    next.policy_id = state->policy_id;
+    next.presence_bits = OTA_BOOT_STATE_V2_PRESENCE_CONFIRMED;
+    memcpy(next.confirmed, state->backup, sizeof(next.confirmed));
+    if (!bootloader_commit_v2(state, &next))
+    {
+        (void)bootloader_mark_recovery_required(state);
+        return false;
+    }
+    return true;
+}
+
+static bool bootloader_abort_backup(ota_boot_state_v2_record_t *state)
+{
+    ota_boot_state_v2_record_t next;
+
+    memset(&next, 0, sizeof(next));
+    next.phase = OTA_BOOT_STATE_V2_PHASE_CONFIRMED;
+    next.confirmed_version_floor = state->confirmed_version_floor;
+    next.failure_reason = OTA_BOOT_STATE_V2_REASON_STORAGE_ERROR;
+    next.policy_id = state->policy_id;
+    next.presence_bits = OTA_BOOT_STATE_V2_PRESENCE_CONFIRMED;
+    memcpy(next.confirmed, state->confirmed, sizeof(next.confirmed));
+    return bootloader_commit_v2(state, &next);
+}
+
+static bool bootloader_install_candidate(ota_boot_state_v2_record_t *state,
+                                         const ota_verifier_policy_t *policy)
+{
+    ota_verifier_policy_t confirmed_policy = *policy;
+    ota_verified_candidate_snapshot_t backup;
+    ota_verified_candidate_snapshot_t candidate;
+    ota_boot_state_v2_record_t next;
+
+    confirmed_policy.confirmed_version_floor = 0u;
+    memset(confirmed_policy.confirmed_content_identity, 0,
+           sizeof(confirmed_policy.confirmed_content_identity));
+    if (!bootloader_verify_slot(&confirmed_policy, OTA_LAYOUT_BANK_B_ORIGIN,
+                                OTA_LAYOUT_BANK_B_MANIFEST_OFFSET_BYTES, state->backup, &backup))
+    {
+        return bootloader_restore_confirmed(state, policy);
+    }
+    confirmed_policy.confirmed_version_floor = state->confirmed_version_floor;
+    memcpy(confirmed_policy.confirmed_content_identity, backup.authenticated.content_identity,
+           sizeof(confirmed_policy.confirmed_content_identity));
+    if (!bootloader_verify_slot(&confirmed_policy, OTA_LAYOUT_BANK_C_ORIGIN,
+                                OTA_LAYOUT_BANK_C_MANIFEST_OFFSET_BYTES, state->candidate, &candidate) ||
+        !bootloader_copy_slot_image(OTA_LAYOUT_BANK_C_OFFSET_BYTES, OTA_LAYOUT_BANK_A_OFFSET_BYTES,
+                                    state->candidate) ||
+        !bootloader_verify_slot(&confirmed_policy, OTA_LAYOUT_BANK_A_ORIGIN,
+                                OTA_LAYOUT_BANK_A_MANIFEST_OFFSET_BYTES, state->candidate,
+                                &candidate))
+    {
+        return bootloader_restore_confirmed(state, policy);
+    }
+    next = *state;
+    next.phase = OTA_BOOT_STATE_V2_PHASE_LAUNCH_CONSUMED;
+    if (!bootloader_commit_v2(state, &next))
+    {
+        return false;
+    }
+    g_bootloader_launch_candidate_crc32 = candidate.image_crc32;
+    g_bootloader_launch_candidate_crc32_valid = true;
+    return true;
+}
+
+static bool bootloader_process_v2(ota_boot_state_v2_record_t *state,
+                                  const ota_verifier_policy_t *policy)
+{
+    ota_verifier_policy_t confirmed_policy = *policy;
+    ota_verified_candidate_snapshot_t confirmed;
+    ota_verified_candidate_snapshot_t candidate;
+    /* The loader is single-threaded. Keep the outer transaction buffers
+     * off the handoff stack while install/restore commits a successor. */
+    static ota_boot_state_v2_record_t next;
+    static ota_boot_state_v2_record_t predecessor;
+
+    if (state->phase == OTA_BOOT_STATE_V2_PHASE_CONFIRMED ||
+        state->phase == OTA_BOOT_STATE_V2_PHASE_VERIFIED ||
+        state->phase == OTA_BOOT_STATE_V2_PHASE_BACKUP)
+    {
+        /* A confirmed image is checked from a floor of zero first.  Its
+         * signed identity then pins all candidate/backup checks below. */
+        confirmed_policy.confirmed_version_floor = 0u;
+        memset(confirmed_policy.confirmed_content_identity, 0,
+               sizeof(confirmed_policy.confirmed_content_identity));
+        if (!bootloader_verify_slot(&confirmed_policy, OTA_LAYOUT_BANK_A_ORIGIN,
+                                    OTA_LAYOUT_BANK_A_MANIFEST_OFFSET_BYTES,
+                                    state->confirmed, &confirmed))
+        {
+            return false;
+        }
+        confirmed_policy.confirmed_version_floor = state->confirmed_version_floor;
+        memcpy(confirmed_policy.confirmed_content_identity, confirmed.authenticated.content_identity,
+               sizeof(confirmed_policy.confirmed_content_identity));
+    }
+
+    switch ((ota_boot_state_v2_phase_t)state->phase)
+    {
+    case OTA_BOOT_STATE_V2_PHASE_CONFIRMED:
+        return true;
+    case OTA_BOOT_STATE_V2_PHASE_VERIFIED:
+        if (bootloader_verify_slot(&confirmed_policy, OTA_LAYOUT_BANK_C_ORIGIN,
+                                   OTA_LAYOUT_BANK_C_MANIFEST_OFFSET_BYTES,
+                                   state->candidate, &candidate))
+        {
+            return true;
+        }
+        return bootloader_abort_backup(state);
+    case OTA_BOOT_STATE_V2_PHASE_BACKUP:
+        if (!ota_flash_read_boot_state_v2_predecessor(state, &predecessor))
+        {
+            return bootloader_abort_backup(state);
+        }
+        if (predecessor.phase == OTA_BOOT_STATE_V2_PHASE_VERIFIED)
+        {
+            if (!bootloader_verify_slot(&confirmed_policy, OTA_LAYOUT_BANK_C_ORIGIN,
+                                        OTA_LAYOUT_BANK_C_MANIFEST_OFFSET_BYTES,
+                                        state->candidate, &candidate))
+            {
+                return bootloader_abort_backup(state);
+            }
+            /* Stamp that destructive backup work has begun. A reset after
+             * this commit sees BACKUP as its predecessor and aborts below. */
+            next = *state;
+            if (!bootloader_commit_v2(state, &next) ||
+                !bootloader_copy_slot_image(OTA_LAYOUT_BANK_A_OFFSET_BYTES,
+                                            OTA_LAYOUT_BANK_B_OFFSET_BYTES, state->confirmed) ||
+                !bootloader_verify_slot(&confirmed_policy, OTA_LAYOUT_BANK_B_ORIGIN,
+                                        OTA_LAYOUT_BANK_B_MANIFEST_OFFSET_BYTES,
+                                        state->confirmed, &confirmed))
+            {
+                return bootloader_abort_backup(state);
+            }
+            next = *state;
+            next.phase = OTA_BOOT_STATE_V2_PHASE_INSTALL;
+            next.presence_bits |= OTA_BOOT_STATE_V2_PRESENCE_BACKUP;
+            memcpy(next.backup, next.confirmed, sizeof(next.backup));
+            return bootloader_commit_v2(state, &next) && bootloader_install_candidate(state, policy);
+        }
+        if (predecessor.phase != OTA_BOOT_STATE_V2_PHASE_BACKUP)
+        {
+            return bootloader_abort_backup(state);
+        }
+        memset(&next, 0, sizeof(next));
+        next.phase = OTA_BOOT_STATE_V2_PHASE_VERIFIED;
+        next.confirmed_version_floor = state->confirmed_version_floor;
+        next.failure_reason = OTA_BOOT_STATE_V2_REASON_STORAGE_ERROR;
+        next.policy_id = state->policy_id;
+        next.presence_bits = OTA_BOOT_STATE_V2_PRESENCE_CONFIRMED |
+                             OTA_BOOT_STATE_V2_PRESENCE_CANDIDATE;
+        memcpy(next.confirmed, state->confirmed, sizeof(next.confirmed));
+        memcpy(next.candidate, state->candidate, sizeof(next.candidate));
+        return bootloader_commit_v2(state, &next);
+    case OTA_BOOT_STATE_V2_PHASE_INSTALL:
+        return bootloader_restore_confirmed(state, policy);
+    case OTA_BOOT_STATE_V2_PHASE_LAUNCH_CONSUMED:
+    case OTA_BOOT_STATE_V2_PHASE_RESTORE:
+        return bootloader_restore_confirmed(state, &confirmed_policy);
+    default:
+        return false;
+    }
+}
+
 /**
  * @brief Bootloader entry point. Runs once per device reset before any
  *        application code; either jumps into Bank A or hangs blinking the
@@ -973,14 +1387,26 @@ static void __attribute__((noreturn)) bootloader_jump_to_bank_a(uint32_t stack_p
  */
 int main(void)
 {
-    ota_state_record_t ota_record;
-    bool has_ota_record = false;
-    bool has_valid_bank_a = false;
+    ota_boot_state_v2_record_t boot_state;
+    ota_verifier_policy_t boot_policy;
+    bool bootable = false;
     uint32_t stack_pointer = 0u;
     uint32_t reset_handler = 0u;
     const bool watchdog_reboot = watchdog_caused_reboot();
+#if defined(OTA_BOOT_POLICY_TEST_ONLY)
+    const uint32_t candidate_trace = watchdog_hw->scratch[1];
+#endif
 
+    /* A previous candidate watchdog must not reset the test delay, console
+     * setup, or recovery blink loop. The transaction guard is armed only
+     * after state and immutable policy are available. */
+    watchdog_disable();
     stdio_init_all();
+#if defined(OTA_BOOT_POLICY_TEST_ONLY)
+    sleep_ms(3000);
+    printf("[T2] watchdog_reset=%u\n", (unsigned)watchdog_reboot);
+    printf("[T3] candidate_trace=%08lx\n", (unsigned long)candidate_trace);
+#endif
     sleep_ms(250);
     multicore_reset_core1();
 
@@ -995,28 +1421,80 @@ int main(void)
     }
 
     bootloader_print_banner();
-    bootloader_print_ota_state();
-
-    has_ota_record = ota_flash_read_state(&ota_record);
-    if (has_ota_record)
+    if (ota_boot_policy_get(&boot_policy) && ota_flash_read_boot_state_v2(&boot_state) &&
+        bootloader_arm_transaction_watchdog())
     {
-        (void)bootloader_record_pending_boot_failure(&ota_record, watchdog_reboot);
-        (void)bootloader_apply_pending_update(&ota_record);
-        (void)bootloader_prepare_ready_state_for_boot(&ota_record);
+        if (boot_state.phase == OTA_BOOT_STATE_V2_PHASE_RESTORE &&
+            boot_state.failure_reason == OTA_BOOT_STATE_V2_REASON_RECOVERY_REQUIRED)
+        {
+            bootable = false;
+        }
+        else if (watchdog_reboot && boot_state.phase == OTA_BOOT_STATE_V2_PHASE_RESTORE)
+        {
+            bootable = bootloader_mark_recovery_required(&boot_state);
+            bootable = false;
+        }
+        else
+        {
+            bootable = bootloader_process_v2(&boot_state, &boot_policy) &&
+                       !(boot_state.phase == OTA_BOOT_STATE_V2_PHASE_RESTORE &&
+                         boot_state.failure_reason == OTA_BOOT_STATE_V2_REASON_RECOVERY_REQUIRED);
+        }
+    }
+    else
+    {
+        printf("[BOOT] signed recovery state or provisioning unavailable\n");
+        fflush(stdout);
     }
 
-    has_valid_bank_a = bootloader_is_valid_bank_a_image(&stack_pointer, &reset_handler);
-
-    if (has_valid_bank_a)
+    if (bootable && bootloader_is_valid_bank_a_image(&stack_pointer, &reset_handler))
     {
-        bootloader_jump_to_bank_a(stack_pointer, reset_handler);
+#if defined(OTA_BOOT_POLICY_TEST_ONLY) && defined(OTA_T2_RETURN_TO_BOOTSEL)
+        if (boot_state.phase == OTA_BOOT_STATE_V2_PHASE_CONFIRMED)
+        {
+            watchdog_disable();
+            printf("[T2] confirmed; returning to BOOTSEL\n");
+            fflush(stdout);
+            sleep_ms(100);
+            reset_usb_boot(0, 0);
+        }
+#endif
+        if (boot_state.phase == OTA_BOOT_STATE_V2_PHASE_LAUNCH_CONSUMED)
+        {
+            if (!g_bootloader_launch_candidate_crc32_valid)
+            {
+                bootable = false;
+            }
+            else
+            {
+            watchdog_hw->scratch[0] = 0x3641544fu;
+            watchdog_hw->scratch[1] = g_bootloader_launch_candidate_crc32;
+            watchdog_hw->scratch[2] = (uint32_t)boot_state.generation;
+            watchdog_hw->scratch[3] = (uint32_t)(boot_state.generation >> 32);
+            watchdog_enable(BOOTLOADER_WATCHDOG_MS, false);
+            }
+        }
+        if (bootable && boot_state.phase != OTA_BOOT_STATE_V2_PHASE_LAUNCH_CONSUMED)
+        {
+            for (unsigned word = 0u; word < 4u; ++word)
+            {
+                watchdog_hw->scratch[word] = 0u;
+            }
+            watchdog_disable();
+        }
+        if (bootable)
+        {
+            bootloader_jump_to_bank_a(stack_pointer, reset_handler);
+        }
     }
 
-    printf("[BOOT] no valid bank A image, staying in bootloader\n");
+    printf("[BOOT] no authenticated bootable image, staying in bootloader\n");
     printf("[BOOT] observed reset=0x%08lx sp=0x%08lx\n",
            (unsigned long)reset_handler,
            (unsigned long)stack_pointer);
     fflush(stdout);
+
+    watchdog_disable();
 
     while (true)
     {

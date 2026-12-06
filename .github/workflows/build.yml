@@ -14,6 +14,9 @@ on:
         default: false
         type: boolean
 
+permissions:
+  contents: read
+
 jobs:
   host:
     runs-on: ubuntu-latest
@@ -34,7 +37,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc python3
-          python3 -m pip install asyncua==2.0.1 pyserial==3.5
+          python3 -m pip install asyncua==2.0.1 pyserial==3.5 cryptography
 
       - name: Run host and static verification suites
         run: python3 static/tools/run_host_tests.py
@@ -45,7 +48,15 @@ jobs:
           python3 static/tools/verify_opcua_public_contract.py \
             --baseline 2881230c2ccbb98b8701730c4de930dc95da30fc \
             --allow-v052-additions \
+            --allow-v060-ota \
             --output build/reports/opcua_public_contract.json
+
+      - name: Verify public OPC UA contract against v0.5.2 source baseline
+        run: |
+          python3 static/tools/verify_opcua_public_contract.py \
+            --baseline 2a0bcd8027b37e176e3264f739ee70cfb105e64b \
+            --allow-v060-ota \
+            --output build/reports/opcua_v052_public_contract.json
 
       - name: Prove host-test failures propagate
         run: |
@@ -92,6 +103,7 @@ jobs:
           name: host-contract-evidence
           path: |
             build/reports/opcua_public_contract.json
+            build/reports/opcua_v052_public_contract.json
             build/reports/v0.5.2-baseline.md
             static/benchmarks/v0.5.2/baseline.json
             static/benchmarks/v0.5.2/thresholds.json
@@ -124,19 +136,28 @@ jobs:
           sudo apt-get install -y cmake ninja-build gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi python3
 
       - name: Configure ${{ matrix.driver_pack }}-pack Debug build
+        env:
+          OTA_PUBLIC_POLICY_JSON: ${{ vars.OTA_PUBLIC_POLICY_JSON }}
+          DRIVER_PACK: ${{ matrix.driver_pack }}
         run: |
           # FIRMWARE_DRIVER_PACK is always passed explicitly, never left to
           # the CMake default. PICO_BOARD and the W5500 pins are not passed:
           # they follow the pack (base -> waveshare_core2350b_16mb_psram8mb,
           # industrial -> rp2350_industrial_mvp_v1 with W5500 on GPIO4..8),
           # and a contradicting -DPICO_BOARD is a configure error.
+          policy=()
+          if [[ "$DRIVER_PACK" == base && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/* ]]; then
+            test -n "$OTA_PUBLIC_POLICY_JSON"
+            printf '%s\n' "$OTA_PUBLIC_POLICY_JSON" > "$RUNNER_TEMP/ota-policy.json"
+            policy=(-DOTA_RELEASE_POLICY="$RUNNER_TEMP/ota-policy.json")
+          fi
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug \
             -DWIZNET_CHIP=W5500 \
             -DFIRMWARE_DRIVER_PACK=${{ matrix.driver_pack }} \
             -DOTA_ROM_PRIMARY_APP=ON \
-            -DOTA_BUILD_BOOTLOADER=OFF \
-            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+            -DOTA_BUILD_BOOTLOADER=ON \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "${policy[@]}"
 
       - name: Verify ${{ matrix.driver_pack }} board profile
         run: |
@@ -230,6 +251,12 @@ jobs:
             build/app/basic_profile/device_profile_basic.elf.map
             build/config_export.json
             build/generated/ota_layout/ota_layout.json
+            build/app/basic_profile/device_profile_basic_bank_a.elf
+            build/app/basic_profile/device_profile_basic_bank_a.bin
+            build/app/basic_profile/device_profile_basic_bank_a.uf2
+            build/bootloader/ota_bootloader.elf
+            build/bootloader/ota_bootloader.bin
+            build/bootloader/ota_bootloader.uf2
             build/reports/size.txt
             build/reports/sections.txt
             build/reports/static_size_report.json
@@ -241,6 +268,82 @@ jobs:
           # driver_qualification_status.json exists only for industrial; a
           # missing path among others is skipped, and "error" still fails an
           # upload that finds nothing at all.
+          if-no-files-found: error
+
+      - name: Validate OTA build outputs and record provenance
+        run: |
+          options=()
+          if [[ "${{ matrix.driver_pack }}" == base && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/* ]]; then
+            options=(--require-policy)
+          fi
+          python3 static/tools/ota_release_inputs.py --build-dir build \
+            --commit "$GITHUB_SHA" --output build/reports/ota-inputs.json "${options[@]}"
+
+      - name: Upload signing inputs from this workflow run
+        if: matrix.driver_pack == 'base' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v7
+        with:
+          name: ota-release-inputs
+          if-no-files-found: error
+          path: |
+            build/reports/ota-inputs.json
+            build/generated/ota_layout/ota_layout.json
+            build/generated/ota_layout/ota_policy.json
+            build/config_export.json
+            build/app/basic_profile/device_profile_basic_bank_a.elf
+            build/app/basic_profile/device_profile_basic_bank_a.bin
+            build/app/basic_profile/device_profile_basic_bank_a.uf2
+            build/bootloader/ota_bootloader.elf
+            build/bootloader/ota_bootloader.bin
+            build/bootloader/ota_bootloader.uf2
+
+  authorize_ota_signing:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: [host, firmware, benchmark_firmware, resource_exhaustion_firmware, analysis]
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Verify live repository protections and commit ancestry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OTA_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: python3 static/tools/check_ota_release_ref.py
+
+  sign_ota:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.ref_protected
+    needs: authorize_ota_signing
+    permissions:
+      contents: read
+      actions: read
+    environment: ota-release-signing
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: ota-release-inputs
+          path: build
+      - name: Install packaging dependency
+        run: sudo apt-get update && sudo apt-get install -y python3-cryptography binutils-arm-none-eabi
+      - name: Sign the verified build from this run
+        env:
+          OTA_SIGNING_PRIVATE_KEY_PEM: ${{ secrets.OTA_SIGNING_PRIVATE_KEY_PEM }}
+        run: |
+          python3 ota/tools/package_signed_ota.py --build-dir build \
+            --policy build/generated/ota_layout/ota_policy.json \
+            --provenance build/reports/ota-inputs.json \
+            --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" --output-dir signed-ota
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-ota-${{ github.ref_name }}
+          path: signed-ota/
           if-no-files-found: error
 
   benchmark_firmware:
@@ -304,6 +407,7 @@ jobs:
           python3 static/tools/check_board_profile.py --build-dir build
           python3 static/tools/benchmark_profiles.py \
             --profile-id ${{ matrix.profile_id }} \
+            --source-dir . \
             --verify-export build/config_export.json \
             --verify-metadata build/benchmark_profile.json \
             --output build/reports/profile-verification.json

@@ -4,6 +4,19 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+enum {
+    WATCHDOG_DRIVER_OTA_PERIOD_US = 4000000u,
+    WATCHDOG_DRIVER_OTA_ADOPTION_US = 1000000u,
+};
+
+/* Read the loader's handoff before changing clocks or feeding the watchdog.
+ * A present marker with zero remaining time is an invalid handoff. */
+bool watchdog_driver_read_ota_handoff(uint64_t *generation, uint32_t *remaining_us,
+                                      uint32_t *image_crc32);
+bool watchdog_driver_feed_ota(uint32_t period_us);
+void watchdog_driver_clear_ota_handoff(void);
+void watchdog_driver_reset_ota(void);
+
 /**
  * @brief Enable the RP2350 hardware watchdog with the given timeout.
  *

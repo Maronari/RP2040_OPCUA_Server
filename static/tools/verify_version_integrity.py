@@ -151,7 +151,7 @@ def main() -> int:
     }
     ota_payload_path = build_dir / "ota_artifacts" / "ota_payload.json"
     ota_payload_summary: dict[str, Any] | None = None
-    if ota_artifacts_enabled:
+    if ota_payload_path.exists():
         ota_payload = load_json(ota_payload_path)
         require_equal("OTA payload manifest firmware_version", ota_payload["firmware_version"], version)
         require_equal("OTA payload manifest version_number", int(ota_payload["version_number"]), packed)
