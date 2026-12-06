@@ -1,0 +1,32 @@
+#include "ota_boot_policy.h"
+#include "ota_layout.h"
+
+/* Preserve the exact SEC1 bytes in the linked image for provenance checks. */
+static const volatile uint8_t release_public_key[65] = {@OTA_POLICY_PUBLIC_C_BYTES@};
+
+bool ota_boot_policy_get(ota_verifier_policy_t *out_policy)
+{
+    if (out_policy == NULL)
+    {
+        return false;
+    }
+    *out_policy = (ota_verifier_policy_t){
+        .key_id = {@OTA_POLICY_key_id@u},
+        .trusted_key_count = 1u,
+        .hardware_profile_id = "@OTA_POLICY_hardware_profile_id@",
+        .firmware_profile_id = "@OTA_POLICY_firmware_profile_id@",
+        .driver_pack_id = "@OTA_POLICY_driver_pack_id@",
+        .driver_pack_contract_version = @OTA_POLICY_driver_pack_contract_version@u,
+        .board_revision = @OTA_POLICY_board_revision@u,
+        .board_revision_present = true,
+        .recovery_layout_id = 1u,
+        .execution_origin = OTA_LAYOUT_BANK_A_ORIGIN,
+        .policy_id = 0x06000001u,
+        .maximum_image_size = OTA_LAYOUT_BANK_PAYLOAD_SIZE_BYTES,
+    };
+    for (size_t index = 0u; index < sizeof(release_public_key); ++index)
+    {
+        out_policy->public_key_sec1[0][index] = release_public_key[index];
+    }
+    return true;
+}

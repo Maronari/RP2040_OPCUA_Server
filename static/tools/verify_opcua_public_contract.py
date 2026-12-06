@@ -328,6 +328,8 @@ NONCONTRACT_DIAGNOSTIC_FUNCTIONS = (
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--allow-v060-ota", action="store_true",
+                        help="Require the reviewed v0.6.0 signed OTA inventory")
     parser.add_argument("--baseline", default="v0.4.0", help="Immutable Git baseline")
     parser.add_argument(
         "--allow-v042-channel-additions",
@@ -452,6 +454,8 @@ def aggregate_current_source(source_dir: pathlib.Path) -> bytes:
         data = normalized_source((source_dir / path).read_bytes())
         if path == "opcua_model/src/model_core_lifecycle.c":
             data = canonicalize_v060_startup_console(data)
+            # The OTA health observer adds no OPC UA registration or text.
+            data = data.replace(b'#include "services/ota_boot_window.h"\n', b'')
         # Module-local private-header includes are build plumbing, not source
         # inventory. The baseline has the declarations inline in one file.
         data = data.replace(b'#include "opcua_model_internal.h"\n', b'')
@@ -711,6 +715,20 @@ def assert_v043_channel_compatibility(source_dir: pathlib.Path) -> None:
         )
 
 
+def assert_v060_ota_inventory(source_dir: pathlib.Path, inventory: dict) -> None:
+    baseline = public_inventory(aggregate_baseline_source(
+        source_dir, "2a0bcd8027b37e176e3264f739ee70cfb105e64b"))
+    if baseline["sha256"] != EXPECTED_V052_PUBLIC_INVENTORY_SHA256:
+        raise SystemExit("opcua-contract: FAIL: unexpected v0.5.2 baseline inventory")
+    if inventory["sha256"] != EXPECTED_V060_OTA_INVENTORY_SHA256:
+        raise SystemExit("opcua-contract: FAIL: unreviewed v0.6.0 OTA inventory")
+
+
+EXPECTED_V060_OTA_INVENTORY_SHA256 = (
+    "a694a15c985a3243ecc2a1e4f30489c18cf04732b26316e53a6537e111588428"
+)
+
+
 def main() -> int:
     args = parse_args()
     source_dir = args.source_dir.resolve()
@@ -793,7 +811,11 @@ def main() -> int:
                 f"v0.5.1@{EXPECTED_V051_COMMIT}, got {args.baseline}@{baseline_commit}"
             )
         for relative in MODEL_SOURCE_SET:
-            if relative in V052_REVIEWED_MODEL_DRIFT_PATHS:
+            if relative in V052_REVIEWED_MODEL_DRIFT_PATHS or (
+                args.allow_v060_ota and relative in (
+                    "opcua_model/src/model_ota.c",
+                )
+            ):
                 continue
             baseline_data = normalized_source(baseline_bytes(source_dir, args.baseline, relative))
             current_data = normalized_source((source_dir / relative).read_bytes())
@@ -829,6 +851,8 @@ def main() -> int:
     baseline_inventory = public_inventory(aggregate_baseline_source(source_dir, args.baseline))
     assert_closed_registration_coverage(source_dir)
     current_inventory = public_inventory(aggregate_current_source(source_dir))
+    if args.allow_v060_ota:
+        assert_v060_ota_inventory(source_dir, current_inventory)
     inventory_changed = current_inventory != baseline_inventory
     allow_additions = (
         args.allow_v042_channel_additions
@@ -836,8 +860,17 @@ def main() -> int:
         or args.allow_v050_additions
         or args.allow_v051_additions
         or args.allow_v052_additions
+        or args.allow_v060_ota
     )
     missing_baseline = missing_baseline_contract(baseline_inventory, current_inventory)
+    if args.allow_v060_ota:
+        missing_baseline["string_literals"] = [
+            item for item in missing_baseline.get("string_literals", [])
+            if not (item.startswith(r'"{\"sessionActive\"') and
+                    r'\"maxChunkBytes\"' in item and r'\"otaStateValid\"' in item)
+        ]
+        if not missing_baseline["string_literals"]:
+            del missing_baseline["string_literals"]
     if args.allow_v051_additions:
         assert_v051_inventory_delta(baseline_inventory, current_inventory)
         # Exact delta check above permits only the reviewed pack fallback.
@@ -874,7 +907,7 @@ def main() -> int:
             "opcua-contract: FAIL: public inventory is not the reviewed v0.5.1 delta: "
             + str(current_inventory["sha256"])
         )
-    if (args.allow_v052_additions and
+    if (args.allow_v052_additions and not args.allow_v060_ota and
             current_inventory["sha256"] != EXPECTED_V052_PUBLIC_INVENTORY_SHA256):
         raise SystemExit(
             "opcua-contract: FAIL: public inventory is not the reviewed v0.5.2 delta: "

@@ -878,6 +878,8 @@ enum
 #define MODEL_METHOD_WRITE_FIRMWARE_CHUNK "Device.Maintenance.WriteFirmwareChunk"
 #define MODEL_METHOD_FINALIZE_FIRMWARE_UPDATE "Device.Maintenance.FinalizeFirmwareUpdate"
 #define MODEL_METHOD_ABORT_FIRMWARE_UPDATE "Device.Maintenance.AbortFirmwareUpdate"
+#define MODEL_METHOD_SET_FIRMWARE_MANIFEST "Device.Maintenance.SetFirmwareManifest"
+#define MODEL_METHOD_ACTIVATE_FIRMWARE_UPDATE "Device.Maintenance.ActivateFirmwareUpdate"
 #define MODEL_METHOD_ENTER_COMMISSIONING "Device.Security.EnterCommissioningMode"
 #define MODEL_METHOD_EXIT_COMMISSIONING "Device.Security.ExitCommissioningMode"
 #define MODEL_EVENT_TYPE_DEVICE "Types.Events.DeviceEvent"
@@ -2523,6 +2525,12 @@ UA_StatusCode model_begin_firmware_update(UA_Server *server, const UA_NodeId *se
 UA_StatusCode model_write_firmware_chunk(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
 UA_StatusCode model_finalize_firmware_update(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
 UA_StatusCode model_abort_firmware_update(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
+/** @brief `Device.Maintenance.SetFirmwareManifest`: attaches the fixed 320-byte
+ *         signed manifest to the current OTA transfer. Admin-only. */
+UA_StatusCode model_set_firmware_manifest(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
+/** @brief `Device.Maintenance.ActivateFirmwareUpdate`: durably advances a
+ *         VERIFIED candidate, then defers reboot only after success. Admin-only. */
+UA_StatusCode model_activate_firmware_update(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
 /** @} */
 /** @brief `Device.Maintenance.ClearChannelConfig`: removes one channel's
  *         configuration slot via `config_service`, requiring a reboot to
@@ -2818,6 +2826,8 @@ UA_StatusCode model_add_begin_firmware_update_method_node(UA_Server *server, UA_
 UA_StatusCode model_add_write_firmware_chunk_method_node(UA_Server *server, UA_NodeId maintenance_folder_id);
 UA_StatusCode model_add_finalize_firmware_update_method_node(UA_Server *server, UA_NodeId maintenance_folder_id);
 UA_StatusCode model_add_abort_firmware_update_method_node(UA_Server *server, UA_NodeId maintenance_folder_id);
+UA_StatusCode model_add_set_firmware_manifest_method_node(UA_Server *server, UA_NodeId maintenance_folder_id);
+UA_StatusCode model_add_activate_firmware_update_method_node(UA_Server *server, UA_NodeId maintenance_folder_id);
 UA_StatusCode model_add_self_test_method_node(UA_Server *server, UA_NodeId maintenance_folder_id);
 UA_StatusCode model_add_clear_diagnostics_method_node(UA_Server *server, UA_NodeId maintenance_folder_id);
 UA_StatusCode model_add_set_trust_list_method_node(UA_Server *server, UA_NodeId security_folder_id);

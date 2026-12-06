@@ -18,6 +18,7 @@
 
 #include "drivers/flash_operation_coordinator.h"
 #include "ota_layout.h"
+#include "services/ota_boot_window.h"
 #include "services/time_service.h"
 
 #define SECURITY_STATE_SERVICE_STORE_MAGIC 0x53545331u /* "STS1" */
@@ -233,6 +234,11 @@ bool security_state_service_init(bool default_commissioning_mode,
         return true;
     }
 
+    if (ota_boot_window_is_unconfirmed())
+    {
+        return false;
+    }
+
     security_state_service_reset_defaults(&image,
                                           default_commissioning_mode,
                                           default_trust_list_version);
@@ -279,7 +285,7 @@ bool security_state_service_set_commissioning_mode(bool enabled)
     const security_state_store_t *store = security_state_service_store();
     security_state_store_t image;
 
-    if (store == NULL)
+    if (ota_boot_window_is_unconfirmed() || store == NULL)
     {
         return false;
     }
@@ -312,7 +318,7 @@ bool security_state_service_set_trust_list_version(uint32_t version)
     const security_state_store_t *store = security_state_service_store();
     security_state_store_t image;
 
-    if (store == NULL)
+    if (ota_boot_window_is_unconfirmed() || store == NULL)
     {
         return false;
     }
@@ -333,7 +339,7 @@ bool security_state_service_set_trust_generations(uint32_t active_generation,
     const security_state_store_t *store = security_state_service_store();
     security_state_store_t image;
 
-    if (store == NULL)
+    if (ota_boot_window_is_unconfirmed() || store == NULL)
     {
         return false;
     }
@@ -356,7 +362,7 @@ bool security_state_service_set_identity_generations(uint32_t active_generation,
     const security_state_store_t *store = security_state_service_store();
     security_state_store_t image;
 
-    if (store == NULL)
+    if (ota_boot_window_is_unconfirmed() || store == NULL)
     {
         return false;
     }

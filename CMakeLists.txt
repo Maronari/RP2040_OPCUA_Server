@@ -85,6 +85,7 @@ endif()
 
 option(BUILD_LEGACY_EXAMPLES "Build legacy example targets" OFF)
 option(OTA_BUILD_BOOTLOADER "Build the OTA bootloader target" OFF)
+option(OTA_BOOT_HANDOFF_PROBE "Build the Debug-only T2 watchdog-handoff candidate fixture" OFF)
 option(W5X00_DIAGNOSTIC_NO_OPCUA "Build network diagnostics firmware without open62541/opcua model" OFF)
 
 include(${CMAKE_SOURCE_DIR}/cmake/benchmark_profile.cmake)
@@ -241,6 +242,10 @@ endif()
 if(OTA_BUILD_BOOTLOADER AND EXISTS ${CMAKE_SOURCE_DIR}/bootloader/CMakeLists.txt)
     add_subdirectory(bootloader)
     include(${CMAKE_SOURCE_DIR}/ota/cmake/ota_artifacts.cmake)
+endif()
+
+if(OTA_BOOT_HANDOFF_PROBE)
+    include(${CMAKE_SOURCE_DIR}/static/tests/ota_boot_handoff_probe/CMakeLists.txt)
 endif()
 
 if(BUILD_LEGACY_EXAMPLES)

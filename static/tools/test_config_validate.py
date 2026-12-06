@@ -23,6 +23,7 @@ def main() -> int:
             f"-I{root / 'services' / 'src'}", f"-I{root / 'ota' / 'include'}",
             f"-I{root / 'drivers' / 'include'}",
             str(root / "services" / "src" / "config_import_service.c"),
+            str(root / "static" / "tests" / "ota_boot_window_stub.c"),
             str(root / "services" / "src" / "config_compat.c"),
             str(root / "services" / "src" / "config_export_service.c"),
             str(root / "services" / "src" / "config_validate_service.c"),

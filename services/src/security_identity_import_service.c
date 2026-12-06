@@ -15,6 +15,7 @@
 #include "open62541.h"
 #include "ota/ota_state.h"
 #include "services/config_service.h"
+#include "services/ota_boot_window.h"
 #include "services/security_service.h"
 #include "services/security_state_service.h"
 #include "services/time_service.h"
@@ -530,6 +531,12 @@ security_identity_import_service_result_t security_identity_import_service_begin
 {
     uint8_t *payload_buffer = NULL;
 
+    if (ota_boot_window_is_unconfirmed())
+    {
+        g_security_identity_import_runtime.last_result = SECURITY_IDENTITY_IMPORT_RESULT_BUSY;
+        return g_security_identity_import_runtime.last_result;
+    }
+
     if (g_security_identity_import_runtime.session_active)
     {
         g_security_identity_import_runtime.last_result = SECURITY_IDENTITY_IMPORT_RESULT_BUSY;
@@ -569,6 +576,12 @@ security_identity_import_service_result_t security_identity_import_service_begin
 security_identity_import_service_result_t security_identity_import_service_write_chunk(const uint8_t *data,
                                                                                       size_t size)
 {
+    if (ota_boot_window_is_unconfirmed())
+    {
+        g_security_identity_import_runtime.last_result = SECURITY_IDENTITY_IMPORT_RESULT_BUSY;
+        return g_security_identity_import_runtime.last_result;
+    }
+
     if (!g_security_identity_import_runtime.session_active)
     {
         g_security_identity_import_runtime.last_result = SECURITY_IDENTITY_IMPORT_RESULT_NOT_ACTIVE;
@@ -605,6 +618,12 @@ security_identity_import_service_result_t security_identity_import_service_write
 
 security_identity_import_service_result_t security_identity_import_service_abort(void)
 {
+    if (ota_boot_window_is_unconfirmed())
+    {
+        g_security_identity_import_runtime.last_result = SECURITY_IDENTITY_IMPORT_RESULT_BUSY;
+        return g_security_identity_import_runtime.last_result;
+    }
+
     if (!g_security_identity_import_runtime.session_active)
     {
         g_security_identity_import_runtime.last_result = SECURITY_IDENTITY_IMPORT_RESULT_NOT_ACTIVE;
@@ -681,8 +700,21 @@ security_identity_import_service_result_t security_identity_import_service_apply
     security_identity_import_service_report_t report = {0};
     security_identity_import_package_view_t package_view = {0};
     security_state_service_snapshot_t snapshot = {0};
-    security_identity_import_service_result_t result =
-        security_identity_import_service_validate_staged(&report);
+    security_identity_import_service_result_t result;
+
+    if (ota_boot_window_is_unconfirmed())
+    {
+        g_security_identity_import_runtime.last_result = SECURITY_IDENTITY_IMPORT_RESULT_BUSY;
+        report.valid = false;
+        report.result = SECURITY_IDENTITY_IMPORT_RESULT_BUSY;
+        if (out_report != NULL)
+        {
+            *out_report = report;
+        }
+        return report.result;
+    }
+
+    result = security_identity_import_service_validate_staged(&report);
 
     if (result != SECURITY_IDENTITY_IMPORT_RESULT_OK)
     {

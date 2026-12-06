@@ -21,6 +21,7 @@ def main() -> int:
                 f"-I{root / 'drivers' / 'include'}",
                 str(root / "services" / "src" / "history_service.c"),
                 str(root / "services" / "src" / "channel_manager.c"),
+                str(root / "static" / "tests" / "ota_boot_window_stub.c"),
                 str(test_dir / "history_service_test.c"), "-o", str(executable),
             ], check=True)
             subprocess.run([str(executable)], check=True)

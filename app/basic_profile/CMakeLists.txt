@@ -144,14 +144,13 @@ function(add_device_profile_target target_name use_ota_linker)
 
     target_link_libraries(${target_name} PRIVATE
             OTA_SHARED
-            OTA_VERIFIER
             OTA_FLASH_BACKEND_APPLICATION
             FIRMWARE_DRIVERS
             FIRMWARE_SERVICES
+            OTA_VERIFIER
             PSRAM_ALLOCATOR
             )
-    # T1 link proof: retain the native verifier before T3 service integration.
-    target_link_options(${target_name} PRIVATE "LINKER:--undefined=ota_verify_candidate")
+    ota_link_boot_policy(${target_name})
 
     if(NOT W5X00_DIAGNOSTIC_NO_OPCUA)
         target_link_libraries(${target_name} PRIVATE
@@ -172,7 +171,7 @@ function(add_device_profile_target target_name use_ota_linker)
             PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=1000
             PICO_STDIO_USB_POST_CONNECT_WAIT_DELAY_MS=500
             PICO_STDIO_USB_STDOUT_TIMEOUT_US=500000
-            PICO_STDIO_USB_ENABLE_RESET_VIA_VENDOR_INTERFACE=0
+            PICO_STDIO_USB_ENABLE_RESET_VIA_VENDOR_INTERFACE=$<BOOL:${OTA_BOOT_POLICY_TEST_PROVIDER}>
             PICO_STDIO_USB_ENABLE_RESET_VIA_BAUD_RATE=0
             DEVICE_PROFILE_HW_REVISION=\"${PICO_BOARD}/${WIZNET_CHIP}\"
             DEVICE_PROFILE_FW_REVISION=\"${DEVICE_PROFILE_FW_REVISION}\"

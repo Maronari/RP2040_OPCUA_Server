@@ -29,6 +29,7 @@ target_include_directories(v060_ota_verifier_ram_probe PRIVATE
     "${FREERTOS_DIR}/portable/ThirdParty/GCC/RP2350_ARM_NTZ/non_secure"
     "${CMAKE_SOURCE_DIR}/port/FreeRTOS-Kernel/inc")
 target_compile_definitions(v060_ota_verifier_ram_probe PRIVATE
+    OTA_T1_FLASH_RESULT=$<BOOL:${OTA_T1_FLASH_RESULT}>
     OTA_VERIFIER_MEASUREMENT=1
     PICO_STACK_SIZE=4096
     PICO_CORE1_STACK_SIZE=0

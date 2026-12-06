@@ -12,9 +12,10 @@ ROOT = Path(__file__).resolve().parents[2]
 class FlashPrerequisiteTests(unittest.TestCase):
     def test_reference_layout_and_all_pairs(self):
         regions = [
-            ("bootloader", 0x000000, 0x010000),
-            ("bank_a", 0x010000, 0x7A4000),
-            ("bank_b", 0x7B4000, 0x7A4000),
+            ("bootloader", 0x000000, 0x040000),
+            ("bank_a", 0x040000, 0x508000),
+            ("bank_b", 0x548000, 0x508000),
+            ("bank_c", 0xA50000, 0x508000),
             ("maintenance_journal", 0xF58000, 0x008000),
             ("history", 0xF60000, 0x020000),
             ("config_0", 0xF80000, 0x010000),
@@ -41,8 +42,9 @@ class FlashPrerequisiteTests(unittest.TestCase):
         if generated.exists():
             actual = json.loads(generated.read_text(encoding="utf-8"))["regions"]
             expected = {
-                "bank_a": (0x010000, 0x7A4000),
-                "bank_b": (0x7B4000, 0x7A4000),
+                "bank_a": (0x040000, 0x508000),
+                "bank_b": (0x548000, 0x508000),
+                "bank_c": (0xA50000, 0x508000),
                 "maintenance_journal": (0xF58000, 0x8000),
                 "history": (0xF60000, 0x20000),
             }

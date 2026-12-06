@@ -539,6 +539,10 @@ bool model_is_admin_only_method(const UA_NodeId *method_id)
     const UA_NodeId delete_user = UA_NODEID_STRING(1, (char *)MODEL_METHOD_DELETE_USER);
     const UA_NodeId reset_maintenance_journal =
         UA_NODEID_STRING(1, (char *)MODEL_METHOD_RESET_MAINTENANCE_JOURNAL);
+    const UA_NodeId set_firmware_manifest =
+        UA_NODEID_STRING(1, (char *)MODEL_METHOD_SET_FIRMWARE_MANIFEST);
+    const UA_NodeId activate_firmware_update =
+        UA_NODEID_STRING(1, (char *)MODEL_METHOD_ACTIVATE_FIRMWARE_UPDATE);
 
     return method_id != NULL &&
            (UA_NodeId_equal(method_id, &add_user) ||
@@ -546,7 +550,9 @@ bool model_is_admin_only_method(const UA_NodeId *method_id)
             UA_NodeId_equal(method_id, &set_role) ||
             UA_NodeId_equal(method_id, &disable_user) ||
             UA_NodeId_equal(method_id, &delete_user) ||
-            UA_NodeId_equal(method_id, &reset_maintenance_journal));
+            UA_NodeId_equal(method_id, &reset_maintenance_journal) ||
+            UA_NodeId_equal(method_id, &set_firmware_manifest) ||
+            UA_NodeId_equal(method_id, &activate_firmware_update));
 }
 
 bool model_copy_input_string(const UA_Variant *value, char *buffer, size_t buffer_size)

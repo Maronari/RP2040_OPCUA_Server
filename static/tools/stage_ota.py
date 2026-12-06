@@ -1,5 +1,5 @@
 ﻿#!/usr/bin/env python3
-'''Stage an OTA payload into Bank B over OPC UA maintenance methods.'''
+'''Stage and verify a signed OTA package over OPC UA maintenance methods.'''
 
 import argparse
 import asyncio
@@ -27,6 +27,8 @@ except ImportError:
 
 DEFAULT_MANIFEST_PATH = Path('build/ota_artifacts/ota_payload.json')
 DEFAULT_CHUNK_SIZE = 4096
+SIGNED_MANIFEST_BYTES = 320
+SIGNED_MANIFEST_MAGIC = b'RP2OTA06'
 FIRMWARE_NODE_ID = 'ns=1;s=Device.Maintenance.Firmware'
 SYSTEM_NODE_ID = 'ns=1;s=Device.Maintenance.System'
 METHOD_GET_STATUS = 'ns=1;s=Device.Maintenance.GetFirmwareUpdateStatus'
@@ -34,6 +36,8 @@ METHOD_BEGIN = 'ns=1;s=Device.Maintenance.BeginFirmwareUpdate'
 METHOD_WRITE = 'ns=1;s=Device.Maintenance.WriteFirmwareChunk'
 METHOD_FINALIZE = 'ns=1;s=Device.Maintenance.FinalizeFirmwareUpdate'
 METHOD_ABORT = 'ns=1;s=Device.Maintenance.AbortFirmwareUpdate'
+METHOD_SET_MANIFEST = 'ns=1;s=Device.Maintenance.SetFirmwareManifest'
+METHOD_ACTIVATE = 'ns=1;s=Device.Maintenance.ActivateFirmwareUpdate'
 METHOD_REBOOT = 'ns=1;s=Device.Maintenance.Reboot'
 
 
@@ -47,7 +51,7 @@ def require_asyncua():
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description='Stage build/ota_artifacts/ota_payload.bin into Bank B over OPC UA.'
+        description='Stage and verify a signed OTA package over OPC UA.'
     )
     parser.add_argument('server_url', help='OPC UA endpoint, e.g. opc.tcp://192.168.1.100:4840')
     parser.add_argument(
@@ -56,6 +60,13 @@ def parse_args():
         help='Path to ota_payload.json (default: build/ota_artifacts/ota_payload.json)',
     )
     parser.add_argument('--payload', help='Override payload file path')
+    parser.add_argument(
+        '--signed-manifest',
+        help=(
+            'Path to the exact 320-byte signed binary manifest for this payload. '
+            'Required for upload or resume; it is sent unchanged to SetFirmwareManifest.'
+        ),
+    )
     parser.add_argument('--chunk-size', type=int, default=DEFAULT_CHUNK_SIZE)
     parser.add_argument('--version-number', type=int, help='Override manifest version_number')
     parser.add_argument('--username', default=os.getenv('OPCUA_USERNAME'), help='Username')
@@ -81,7 +92,19 @@ def parse_args():
                         help='Read authenticated OTA status without loading or staging a payload')
     parser.add_argument('--reboot-only', action='store_true',
                         help='Request an authenticated reboot without loading or staging a payload')
-    parser.add_argument('--reboot-after-finalize', action='store_true')
+    parser.add_argument(
+        '--activate',
+        action='store_true',
+        help=(
+            'Activate an already verified candidate only. This is a standalone request '
+            'and never uploads, finalizes, or directly reboots a package.'
+        ),
+    )
+    parser.add_argument(
+        '--reboot-after-finalize',
+        action='store_true',
+        help='Deprecated and rejected: upload verification never activates or reboots.',
+    )
     return parser.parse_args()
 
 
@@ -250,7 +273,7 @@ def validate_local_build_manifest(manifest_path, manifest, version_number):
         'board': str(layout['board']),
         'platform': str(layout['platform']),
         'execution_origin': parse_u32(layout['regions']['bank_a']['origin'], 'execution_origin'),
-        'staging_offset': parse_u32(layout['regions']['bank_b']['offset_bytes'], 'staging_offset'),
+        'staging_offset': parse_u32(layout['regions']['bank_c']['offset_bytes'], 'staging_offset'),
     }
 
     actual_fields = {
@@ -310,7 +333,59 @@ def load_manifest(manifest_path, payload_override=None, version_override=None):
         'version_number': version_number,
         'firmware_version': manifest.get('firmware_version', 'unknown'),
         'git_hash': manifest.get('git_hash', 'unknown'),
+        'payload_sha256': payload_sha256,
     }
+
+
+def _read_manifest_u32(manifest, offset, field_name):
+    if offset + 4 > len(manifest):
+        raise ValueError(f'Signed manifest is too short to contain {field_name}')
+    return int.from_bytes(manifest[offset:offset + 4], byteorder='little')
+
+
+def _read_manifest_u16(manifest, offset, field_name):
+    if offset + 2 > len(manifest):
+        raise ValueError(f'Signed manifest is too short to contain {field_name}')
+    return int.from_bytes(manifest[offset:offset + 2], byteorder='little')
+
+
+def load_signed_manifest(signed_manifest_path, payload_info):
+    """Load the frozen binary transport artifact and bind it to the payload.
+
+    Device-side verification remains the authority for signature, compatibility,
+    and downgrade policy. These checks avoid beginning or resuming a transfer
+    with an accidentally mixed host package.
+    """
+    manifest_path = Path(signed_manifest_path).resolve()
+    manifest = manifest_path.read_bytes()
+    if len(manifest) != SIGNED_MANIFEST_BYTES:
+        raise ValueError(
+            f'Signed manifest must be exactly {SIGNED_MANIFEST_BYTES} bytes, got {len(manifest)}'
+        )
+    if manifest[:8] != SIGNED_MANIFEST_MAGIC:
+        raise ValueError('Signed manifest has an invalid magic')
+    if _read_manifest_u16(manifest, 8, 'format') != 1:
+        raise ValueError('Signed manifest has an unsupported format')
+    if _read_manifest_u16(manifest, 10, 'signed-byte count') != 256:
+        raise ValueError('Signed manifest has an invalid signed-byte count')
+    if _read_manifest_u32(manifest, 12, 'manifest length') != SIGNED_MANIFEST_BYTES:
+        raise ValueError('Signed manifest has an invalid encoded length')
+
+    image_size = _read_manifest_u32(manifest, 24, 'image size')
+    version_number = _read_manifest_u32(manifest, 28, 'version number')
+    if image_size != payload_info['image_size']:
+        raise ValueError(
+            f'Signed manifest image size mismatch: manifest={image_size} '
+            f'payload={payload_info["image_size"]}'
+        )
+    if version_number != payload_info['version_number']:
+        raise ValueError(
+            f'Signed manifest version mismatch: manifest={version_number} '
+            f'payload={payload_info["version_number"]}'
+        )
+    if manifest[144:176] != bytes.fromhex(payload_info['payload_sha256']):
+        raise ValueError('Signed manifest image hash does not match the selected payload')
+    return {'manifest_path': manifest_path, 'manifest_bytes': manifest}
 
 
 def unwrap_scalar_result(result):
@@ -334,6 +409,10 @@ async def get_status(maintenance_node):
 async def request_reboot(maintenance_node):
     result = await maintenance_node.call_method(ua.NodeId.from_string(METHOD_REBOOT))
     return bool(unwrap_scalar_result(result))
+
+
+async def activate_firmware_update(firmware_node):
+    return await call_bool_method(firmware_node, METHOD_ACTIVATE)
 
 
 def print_status(prefix, status):
@@ -377,7 +456,7 @@ def resolve_resume_offset(status, payload_info, chunk_size):
 
 async def stage_payload(client, args, payload_info):
     firmware = client.get_node(ua.NodeId.from_string(FIRMWARE_NODE_ID))
-    system = client.get_node(ua.NodeId.from_string(SYSTEM_NODE_ID))
+    signed_manifest = load_signed_manifest(args.signed_manifest, payload_info)
     upload_started = False
     sent_bytes = 0
     status_before = None
@@ -427,6 +506,15 @@ async def stage_payload(client, args, payload_info):
     )
 
     try:
+        manifest_ok = await call_bool_method(
+            firmware,
+            METHOD_SET_MANIFEST,
+            ua.Variant(signed_manifest['manifest_bytes'], ua.VariantType.ByteString),
+        )
+        if not manifest_ok:
+            print_status('Signed manifest rejected', await get_status(firmware))
+            raise RuntimeError('SetFirmwareManifest returned false')
+
         with payload_path.open('rb') as payload_file:
             payload_file.seek(sent_bytes)
             while True:
@@ -473,22 +561,25 @@ async def stage_payload(client, args, payload_info):
         if status_after.get('otaState') != 'STAGED_IN_BANK_B':
             raise RuntimeError('Upload finished but otaState is not STAGED_IN_BANK_B')
 
-    if args.reboot_after_finalize:
-        reboot_ok = await request_reboot(system)
-        if not reboot_ok:
-            raise RuntimeError('Reboot returned false after successful finalize')
-        print('Reboot requested')
-
-
 async def main_async():
     require_asyncua()
     args = parse_args()
     if args.chunk_size <= 0 or args.chunk_size > DEFAULT_CHUNK_SIZE:
         raise ValueError('--chunk-size must be between 1 and 4096 bytes')
+    if args.reboot_after_finalize:
+        raise ValueError(
+            '--reboot-after-finalize is no longer supported: inspect verified status, '
+            'then issue a separate --activate request'
+        )
+    operation_count = sum((args.status_only, args.reboot_only, args.activate))
+    if operation_count > 1:
+        raise ValueError('Use only one of --status-only, --reboot-only, or --activate')
+    if not (args.status_only or args.reboot_only or args.activate) and not args.signed_manifest:
+        raise ValueError('--signed-manifest is required when staging or resuming a signed OTA package')
     if args.username and args.password is None:
         args.password = getpass.getpass(f'Password for {args.username}: ')
 
-    if args.status_only or args.reboot_only:
+    if args.status_only or args.reboot_only or args.activate:
         client = Client(url=args.server_url, timeout=args.timeout)
         await configure_client_security(client, args)
         if args.username:
@@ -504,11 +595,17 @@ async def main_async():
             if args.status_only:
                 firmware = client.get_node(ua.NodeId.from_string(FIRMWARE_NODE_ID))
                 print_status('OTA status', await get_status(firmware))
-            else:
+            elif args.reboot_only:
                 system = client.get_node(ua.NodeId.from_string(SYSTEM_NODE_ID))
                 if not await request_reboot(system):
                     raise RuntimeError('Reboot returned false')
                 print('Reboot requested')
+            else:
+                firmware = client.get_node(ua.NodeId.from_string(FIRMWARE_NODE_ID))
+                if not await activate_firmware_update(firmware):
+                    print_status('Activation rejected', await get_status(firmware))
+                    raise RuntimeError('ActivateFirmwareUpdate returned false')
+                print('Firmware update activated; reboot is scheduled by the device after this response')
         finally:
             if connected:
                 await client.disconnect()

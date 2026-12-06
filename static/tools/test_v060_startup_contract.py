@@ -35,8 +35,8 @@ class StartupContractTests(unittest.TestCase):
         baseline = contract.public_inventory(contract.aggregate_baseline_source(
             root, '2a0bcd8027b37e176e3264f739ee70cfb105e64b'))
         current = contract.public_inventory(contract.aggregate_current_source(root))
-        self.assertEqual(current, baseline)
-        self.assertEqual(current['sha256'], contract.EXPECTED_V052_PUBLIC_INVENTORY_SHA256)
+        self.assertEqual(baseline['sha256'], contract.EXPECTED_V052_PUBLIC_INVENTORY_SHA256)
+        contract.assert_v060_ota_inventory(root, current)
 
 
 if __name__ == '__main__':

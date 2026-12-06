@@ -8,7 +8,7 @@
  * Flash-erase-block aligned; every region's offset is erase-block aligned;
  * every region's computed XIP origin matches `FLASH_XIP_BASE + offset`;
  * regions do not overlap and appear in the expected order (bootloader,
- * Bank A, Bank B, maintenance journal, history, config slots x2, security
+ * Bank A, Bank B, Bank C, maintenance journal, history, config slots x2, security
  * identity slots x2, security trust slots x2, security state, OTA state);
  * the reference target's geometry constants have not silently drifted; the
  * layout exactly covers the configured Flash size with no gap or overrun;
@@ -49,15 +49,25 @@ _Static_assert(OTA_LAYOUT_MAINTENANCE_JOURNAL_ORIGIN ==
                "Maintenance journal origin/offset mismatch");
 _Static_assert(OTA_LAYOUT_HISTORY_ORIGIN == (OTA_LAYOUT_FLASH_XIP_BASE + OTA_LAYOUT_HISTORY_OFFSET_BYTES),
                "History origin/offset mismatch");
-_Static_assert(OTA_LAYOUT_BANK_A_OFFSET_BYTES == 0x010000u &&
-                   OTA_LAYOUT_BANK_A_SIZE_BYTES == 0x7A4000u &&
-                   OTA_LAYOUT_BANK_B_OFFSET_BYTES == 0x7B4000u &&
-                   OTA_LAYOUT_BANK_B_SIZE_BYTES == 0x7A4000u &&
+_Static_assert(OTA_LAYOUT_BANK_A_OFFSET_BYTES == 0x040000u &&
+                   OTA_LAYOUT_BANK_A_SIZE_BYTES == 0x508000u &&
+                   OTA_LAYOUT_BANK_B_OFFSET_BYTES == 0x548000u &&
+                   OTA_LAYOUT_BANK_B_SIZE_BYTES == 0x508000u &&
+                   OTA_LAYOUT_BANK_C_OFFSET_BYTES == 0xA50000u &&
+                   OTA_LAYOUT_BANK_PAYLOAD_SIZE_BYTES == 0x507000u &&
                    OTA_LAYOUT_MAINTENANCE_JOURNAL_OFFSET_BYTES == 0xF58000u &&
                    OTA_LAYOUT_MAINTENANCE_JOURNAL_SIZE_BYTES == 0x8000u &&
                    OTA_LAYOUT_HISTORY_OFFSET_BYTES == 0xF60000u &&
                    OTA_LAYOUT_HISTORY_SIZE_BYTES == 0x20000u,
                "Reference Flash bank/journal/history geometry changed");
+_Static_assert(OTA_LAYOUT_BANK_A_MANIFEST_OFFSET_BYTES == 0x547000u &&
+                   OTA_LAYOUT_BANK_B_MANIFEST_OFFSET_BYTES == 0xA4F000u &&
+                   OTA_LAYOUT_BANK_C_MANIFEST_OFFSET_BYTES == 0xF57000u &&
+                   OTA_LAYOUT_BANK_MANIFEST_SIZE_BYTES == OTA_LAYOUT_FLASH_ERASE_SIZE_BYTES,
+               "Signed manifests must each occupy the last sector of their bank");
+_Static_assert(OTA_LAYOUT_STATE_SECTOR_0_OFFSET_BYTES == 0xFF0000u &&
+                   OTA_LAYOUT_STATE_SECTOR_1_OFFSET_BYTES == 0xFF1000u,
+               "Persistent OTA transaction sectors must stay at their frozen offsets");
 #define OTA_LAYOUT_END(_offset, _size) ((_offset) + (_size))
 #define OTA_LAYOUT_ASSERT_OFFSET_ALIGNED(_name) \
     _Static_assert((_name##_OFFSET_BYTES % OTA_LAYOUT_FLASH_ERASE_SIZE_BYTES) == 0u, \
@@ -81,9 +91,12 @@ _Static_assert(OTA_LAYOUT_END(OTA_LAYOUT_BOOTLOADER_OFFSET_BYTES, OTA_LAYOUT_BOO
 _Static_assert(OTA_LAYOUT_END(OTA_LAYOUT_BANK_A_OFFSET_BYTES, OTA_LAYOUT_BANK_A_SIZE_BYTES) <=
                    OTA_LAYOUT_BANK_B_OFFSET_BYTES,
                "Bank A overlaps Bank B");
-_Static_assert(OTA_LAYOUT_END(OTA_LAYOUT_BANK_B_OFFSET_BYTES, OTA_LAYOUT_BANK_B_SIZE_BYTES) <=
+_Static_assert(OTA_LAYOUT_END(OTA_LAYOUT_BANK_B_OFFSET_BYTES, OTA_LAYOUT_BANK_B_SIZE_BYTES) ==
+                   OTA_LAYOUT_BANK_C_OFFSET_BYTES,
+               "Bank B must end at Bank C");
+_Static_assert(OTA_LAYOUT_END(OTA_LAYOUT_BANK_C_OFFSET_BYTES, OTA_LAYOUT_BANK_C_SIZE_BYTES) ==
                    OTA_LAYOUT_MAINTENANCE_JOURNAL_OFFSET_BYTES,
-               "Bank B overlaps maintenance journal");
+               "Bank C overlaps maintenance journal");
 _Static_assert(OTA_LAYOUT_END(OTA_LAYOUT_MAINTENANCE_JOURNAL_OFFSET_BYTES,
                              OTA_LAYOUT_MAINTENANCE_JOURNAL_SIZE_BYTES) <=
                    OTA_LAYOUT_HISTORY_OFFSET_BYTES,
