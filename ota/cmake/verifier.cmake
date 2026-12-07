@@ -41,4 +41,10 @@ target_link_libraries(OTA_VERIFIER PRIVATE PSRAM_ALLOCATOR)
 
 if(OTA_BUILD_BOOTLOADER)
     ota_add_verifier(OTA_VERIFIER_BOOT)
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        # Keep P-256 authentication within the loader's 1 s progress bound
+        # even when the rest of the firmware is built in Debug.
+        target_compile_options(OTA_VERIFIER_BOOT PRIVATE -O2)
+        target_compile_definitions(OTA_VERIFIER_BOOT PRIVATE MBEDTLS_HAVE_ASM MBEDTLS_ECP_NIST_OPTIM)
+    endif()
 endif()
