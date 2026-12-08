@@ -1,32 +1,26 @@
 # Changelog
 
-This file tracks the firmware release line through owner-confirmed completed
-`v0.5.2`, plus the in-progress `v0.6.0` line. Historical tag SHAs below are resolved from peeled
-Git tags, so annotated tags are reported by their target commit SHA rather than
-the tag-object SHA.
+Annotated tag SHAs are reported as the target commit.
 
-## v0.6.0 (unreleased)
+## v0.6.0 — Signed OTA and Recoverable Boot
 
-- Add the T1 native fixed-format signed-manifest and streamed image verifier
-  with SHA-256/low-S ECDSA P-256, compatibility/version rejection and bounded
-  private PSRAM allocation. Isolate vendored mbedTLS crypto from live TLS and
-  add real-crypto host rejection tests; service/boot integration remains pending.
-- Freeze T0 native/adapter contracts and bounded boot-window, watchdog,
-  recovery-work and resource policies with executable host checks. Preserve
-  legacy OTA Service roles; reserve new manifest/activation methods for Admin.
-  Integrated timing/resources and signed recovery remain implementation gates.
-- Initialize the local OPC UA server without waiting for a DHCP lease. An
-  addressless boot retains the lwIP wildcard listener; actual network-stack
-  initialization failure still stops OPC UA startup. OTA confirmation and
-  rollback remain unimplemented.
-- Add default-off T0 startup/stack measurement builds, bounded host collection
-  and reviewed RAM-probe execution pins. The optional single-sector Flash
-  experiment requires fresh backup/idle/blank guards; hardware execution is
-  not part of measurement-build preparation.
-- Prepare Signed OTA and Recoverable Boot: update roadmap status, contributor
-  scope, release plan and authoritative version source to `0.6.0`.
-- Preserve v0.5.2 evidence, production defaults and public contracts. This
-  preparation adds no signing, rollback or health-confirmation implementation.
+Published 2026-12-08 from `be422b87ef5744a4ed5858191df881605396bd47`.
+[Release notes and signed archive](https://github.com/Maronari/RP2040_OPCUA_Server/releases/tag/v0.6.0).
+
+- Verify signed OTA manifests and images using SHA-256 and ECDSA P-256,
+  with board/profile compatibility checks and anti-rollback.
+- Recover a known-good image using an A/B/C Flash layout, redundant boot
+  state, a bounded confirmation window, and a single candidate launch.
+- Add Admin methods for manifest attachment and explicit activation, plus
+  verification, boot-attempt and rollback diagnostics.
+- Package signed OTA and factory images through protected GitHub Actions
+  signing with manual approval.
+- Verify recovery after physical power interruptions on the Core2350B + W5500
+  reference board. Industrial artifacts remain compile/mock validated.
+
+Migration from CRC-only OTA requires initial provisioning over USB or SWD.
+See the [migration procedure](docs/releases/v0.6.0.md#approved-legacy-client-migration)
+and [reference-board verification](docs/releases/v0.6.0-t6-verification.md).
 
 ## v0.5.2
 
