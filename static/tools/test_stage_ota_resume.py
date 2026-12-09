@@ -74,7 +74,7 @@ def write_local_build_tree(build_dir, *, ota_build_bootloader="ON", layout_overr
         },
         "regions": {
             "bank_a": {"origin": "0x10010000"},
-            "bank_b": {"offset_bytes": 0x7B4000},
+            "bank_c": {"offset_bytes": 0xA50000},
         },
     }
     if layout_overrides:
@@ -100,7 +100,7 @@ def write_local_build_tree(build_dir, *, ota_build_bootloader="ON", layout_overr
         "payload_sha256": payload_sha256,
         "payload_crc32": f"0x{payload_crc32:08x}",
         "execution_origin": layout["regions"]["bank_a"]["origin"],
-        "staging_offset": f"0x{layout['regions']['bank_b']['offset_bytes']:x}",
+        "staging_offset": f"0x{layout['regions']['bank_c']['offset_bytes']:x}",
         "firmware_version": layout["firmware"]["version"],
         "version_number": layout["firmware"]["version_number"],
         "git_hash": "deadbeefcafe",

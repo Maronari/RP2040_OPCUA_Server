@@ -13,8 +13,10 @@ maintenance.
 ## Scope and release discipline
 
 - Work only on the first unreleased roadmap version. The current target is
-  **v0.6.0 — Signed OTA and Recoverable Boot**. Follow
-  `docs/releases/v0.6.0.md`; owner-confirmed completed `v0.5.2` at
+  **v0.6.1 — Security and Provisioning Hardening**. Follow
+  `docs/releases/v0.6.1.md`. The owner confirmed completion of v0.6.0
+  on 2026-12-08; its release SHA is pending because implementation remains
+  partly uncommitted. The last identified committed baseline is `v0.5.2` at
   `2a0bcd8027b37e176e3264f739ee70cfb105e64b` is the compatibility baseline.
 - Do not pull features, persistence, refactors, or abstractions from later
   releases into the current release. Do not change release scope or `ROADMAP.md` unless explicitly requested. If the requested work is outside the first unreleased release, report it and stop before implementation.
@@ -156,7 +158,7 @@ Keep write boundaries disjoint and follow `docs/releases/v0.6.0.md`.
   Bound attempts, confirmation time, retries, buffers and recovery operations.
 - Scope health confirmation to the v0.6.0 boot window. General task supervision,
   watchdog policy and board-health aggregation remain v0.6.2 work; security and
-  provisioning hardening outside OTA remains v0.6.1 work.
+  provisioning hardening outside OTA is the current v0.6.1 scope.
 - Reference-board runnable verification remains RP2350 + W5500. Industrial
   drivers must not initialize on reference boot. Industrial artifacts remain
   **compile/mock validated, not hardware qualified** until ROADMAP section 5.2.
@@ -218,3 +220,12 @@ A change is complete only when its implementation, tests, failure behavior,
 resource bounds, documentation, and roadmap acceptance criteria agree. Review
 the general definition of done in `ROADMAP.md` in addition to the version-specific
 checklist before handing off or releasing.
+
+## v0.6.1 transition
+
+The owner authorized roadmap and instruction maintenance on 2026-12-08.
+Preserve the existing uncommitted v0.6.0 implementation and its recovery,
+signature and unconfirmed-boot mutation restrictions. The v0.6.0-specific
+constraints above remain inherited compatibility requirements; they do not
+limit current work to OTA. Follow docs/releases/v0.6.1.md for current scope.
+Do not claim missing v0.6.0 validation or GitHub protection as completed.

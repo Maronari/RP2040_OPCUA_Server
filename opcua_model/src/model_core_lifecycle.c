@@ -70,6 +70,7 @@
  * `model_core_task`'s restart handling.
  */
 #include "opcua_model_internal.h"
+#include "services/ota_boot_window.h"
 
 #include "services/benchmark_timing.h"
 #include "services/ota_measurement.h"
@@ -1483,7 +1484,8 @@ void model_core_task(void *argument)
      * unrelated to the OPC UA namespace this loop rebuilds -- re-running its
      * boot-time recovery mid-uptime on every restart would be both wrong and
      * out of scope for a namespace-only rebuild. */
-    if (!is_restart && maintenance_service_init() != MAINTENANCE_SERVICE_RESULT_OK)
+    if (!is_restart && !ota_boot_window_is_unconfirmed() &&
+        maintenance_service_init() != MAINTENANCE_SERVICE_RESULT_OK)
     {
         printf("[OPC UA]\tMaintenance service initialization failed\n");
         fflush(stdout);
@@ -1680,11 +1682,30 @@ void model_core_task(void *argument)
                  "Firmware startup complete (%s)",
                  device_config != NULL ? device_config->fw_revision : "unknown");
         model_emit_firmware_event(server, startup_message, 200u);
+        firmware_update_service_status_t ota;
+        firmware_update_service_get_status(&ota);
+        if (ota.boot_state_valid && ota.boot_state.phase == OTA_BOOT_STATE_V2_PHASE_LAUNCH_CONSUMED)
+        {
+            model_emit_firmware_event(server, "OTA candidate launch attempt consumed", 300u);
+        }
+        else if (ota.boot_state_valid && ota.boot_state.failure_reason != OTA_BOOT_STATE_V2_REASON_NONE)
+        {
+            snprintf(startup_message, sizeof(startup_message), "OTA recovery reason %lu",
+                     (unsigned long)ota.boot_state.failure_reason);
+            model_emit_firmware_event(server, startup_message, 700u);
+        }
     }
 #endif
 
     while (1)
     {
+        /* Close permissive endpoint/PKI state before another iterate call.
+         * Service owns the monotonic deadline; rebuilding keeps it intact. */
+        if (security_service_expire_commissioning_window())
+        {
+            g_pending_actions.restart_pending = true;
+        }
+
         if (g_pending_actions.reboot_pending &&
             xTaskGetTickCount() >= g_pending_actions.reboot_due_tick)
         {
@@ -1777,6 +1798,7 @@ void model_core_task(void *argument)
         }
 
         UA_UInt16 wait_ms = UA_Server_run_iterate(server, false);
+        ota_boot_window_publish(OTA_BOOT_HEALTH_OPCUA, OTA_BOOT_HEALTH_READY, 0u);
 #if FIRMWARE_OTA_MEASUREMENT
         if (!first_iteration_completed)
         {

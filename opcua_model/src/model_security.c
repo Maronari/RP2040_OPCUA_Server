@@ -719,7 +719,7 @@ void model_write_trust_state_json(char *buffer, size_t buffer_size)
     snprintf(buffer,
              buffer_size,
              "{\"commissioningMode\":%s,\"commissioningState\":\"%s\",\"haveTrustList\":%s,\"trustListSizeBytes\":%lu,\"trustListVersion\":%lu,\"activeTrustGeneration\":%lu,\"pendingTrustGeneration\":%lu,\"trustedClientCount\":%lu,\"maxChunkBytes\":%u,\"import\":{\"sessionActive\":%s,\"expectedPayloadSizeBytes\":%lu,\"payloadCrc32\":%lu,\"schemaVersion\":%lu,\"bytesWritten\":%lu,\"remainingBytes\":%lu,\"payloadComplete\":%s,\"payloadCrc32Matches\":%s,\"lastResult\":\"%s\"},\"stagedValidation\":{\"available\":%s,\"valid\":%s,\"certificateCount\":%lu,\"result\":\"%s\"}}",
-             snapshot.commissioning_mode ? "true" : "false",
+             security_service_is_commissioning_mode() ? "true" : "false",
              model_security_commissioning_state_to_string(),
              have_trust_list ? "true" : "false",
              (unsigned long)trust_list.length,

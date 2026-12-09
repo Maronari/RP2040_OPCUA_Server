@@ -11,11 +11,13 @@ are **compile/mock validated, not hardware qualified**; release publication
 does not complete the missing checks recorded in
 [the v0.5.1 release plan](docs/releases/v0.5.1.md).
 
-The current development target is `v0.6.0` (Signed OTA and Recoverable Boot).
-The authoritative development version is `0.6.0`. See
-[the implementation plan](docs/releases/v0.6.0.md) for scope, ordered work and
-verification gates; signed OTA and recoverable boot are not implemented by this
-preparation.
+The current development target is `v0.6.1` (Security and Provisioning Hardening).
+See [the implementation plan](docs/releases/v0.6.1.md),
+[permission matrix](docs/security-permissions.md) and
+[working threat model](docs/security-threat-model.md). The owner confirmed
+v0.6.0 completion on 2026-12-08; its implementation remains partly uncommitted
+and no release SHA is established. Build metadata still reports `0.6.0` until
+the v0.6.1 version transition is integrated; this is not a v0.6.1 release.
 
 The [T0 design freeze](docs/releases/v0.6.0-t0-freeze.md) fixes the signed-OTA
 contracts and checked engineering budgets. Integrated signature, watchdog,
@@ -23,7 +25,10 @@ confirmation and recovery validation remains required before release.
 
 The [T1 native verifier](docs/releases/v0.6.0-t1-verification.md) adds bounded
 signed-manifest/image verification using isolated vendored mbedTLS primitives.
-OTA service activation and recoverable boot integration remain pending.
+T2 adds the A/B/C Flash layout, redundant boot metadata and authenticated
+loader recovery. The loader requires an explicitly provisioned verification
+policy. OTA service activation, health confirmation and target recovery
+qualification remain pending.
 
 The opt-in [T0 measurement builds and collection procedure](docs/releases/v0.6.0-measurements.md)
 cover startup timestamps, stack observations and a separately guarded RAM
@@ -72,7 +77,7 @@ configuration. The reference board passed all 100 Heap and 100 PSRAM cycles on
   security-state persistence.
 - DI/AMB-oriented asset and maintenance model with a persisted maintenance
   journal from `v0.3.3`.
-- OTA flash layout, OTA state storage, and CRC-checked staged update plumbing.
+- OTA Flash layout, redundant boot state and bounded signed image verification.
 - Build-time generated configuration export and OTA/layout manifests.
 - A bounded, manager-owned multi-channel runtime with coherent typed snapshots,
   Unix-microsecond source timestamps, explicit driver lifecycle/capabilities,
@@ -102,9 +107,16 @@ configuration. The reference board passed all 100 Heap and 100 PSRAM cycles on
 
 ## Current Boundaries
 
-- This is not a production security baseline yet. OTA payload integrity is
-  still CRC based; signed OTA and rollback-health confirmation are scheduled for
-  later roadmap releases.
+- OTA Finalize requires a signed manifest. Use `stage_ota.py --signed-manifest`
+  with the payload metadata for upload and verification. Use a separate
+  `stage_ota.py --activate` request to commit the verified candidate and
+  schedule a reboot. Both signed-manifest attachment and activation require
+  an authenticated Admin session over a secure channel. Production signing
+  and provisioning remain release gates.
+
+The [T5 packaging and signing report](docs/releases/v0.6.0-t5-verification.md)
+describes the generated factory and OTA artifacts, build provenance, and
+the GitHub protections required before production signing.
 - Alarm history is not persisted to Flash (live OPC UA events only); OPC UA
   Part 11 Historical Event Access is scheduled for v0.8.1. A structural
   configuration transaction always triggers a full controlled OPC UA server

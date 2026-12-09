@@ -20,6 +20,7 @@ set(FIRMWARE_SERVICES_SOURCES
         src/maintenance_service.c
         src/network_manager.c
         src/opcua_resource_service.c
+        src/ota_boot_window.c
         src/security_service.c
         src/security_state_service.c
         src/security_trust_expiry_service.c
@@ -62,6 +63,7 @@ target_include_directories(FIRMWARE_SERVICES PUBLIC
 
 target_include_directories(FIRMWARE_SERVICES PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/bootloader
         )
 
 ota_layout_apply_to_target(FIRMWARE_SERVICES)

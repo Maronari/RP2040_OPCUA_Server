@@ -21,6 +21,7 @@
 
 #include <config_store_limits.h>
 #include "ota/ota_state.h"
+#include "services/ota_boot_window.h"
 
 /**
  * @brief Runtime state for the single active (or absent) import session.
@@ -72,7 +73,7 @@ config_import_service_result_t config_import_service_begin(uint32_t payload_size
 {
     uint8_t *payload_buffer = NULL;
 
-    if (g_config_import_runtime.session_active)
+    if (ota_boot_window_is_unconfirmed() || g_config_import_runtime.session_active)
     {
         g_config_import_runtime.last_result = CONFIG_IMPORT_RESULT_BUSY;
         return g_config_import_runtime.last_result;
@@ -110,6 +111,11 @@ config_import_service_result_t config_import_service_begin(uint32_t payload_size
 
 config_import_service_result_t config_import_service_write_chunk(const uint8_t *data, size_t size)
 {
+    if (ota_boot_window_is_unconfirmed())
+    {
+        g_config_import_runtime.last_result = CONFIG_IMPORT_RESULT_BUSY;
+        return g_config_import_runtime.last_result;
+    }
     if (!g_config_import_runtime.session_active)
     {
         g_config_import_runtime.last_result = CONFIG_IMPORT_RESULT_NOT_ACTIVE;
@@ -143,6 +149,11 @@ config_import_service_result_t config_import_service_write_chunk(const uint8_t *
 
 config_import_service_result_t config_import_service_abort(void)
 {
+    if (ota_boot_window_is_unconfirmed())
+    {
+        g_config_import_runtime.last_result = CONFIG_IMPORT_RESULT_BUSY;
+        return g_config_import_runtime.last_result;
+    }
     if (!g_config_import_runtime.session_active)
     {
         g_config_import_runtime.last_result = CONFIG_IMPORT_RESULT_NOT_ACTIVE;

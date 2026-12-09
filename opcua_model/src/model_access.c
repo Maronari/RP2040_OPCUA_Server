@@ -440,83 +440,186 @@ UA_StatusCode model_require_admin_session(void *session_context,
                                       output);
 }
 
-/* Implementation note: order matters. This checks, in sequence, (1) the four
- * specific maintenance-workflow method NodeIds (Service role), (2) the fixed
- * admin-only set (model_is_admin_only_method), (3) any Device.Security
- * method (Admin), (4) a small set of specific Admin-adjacent
- * Device.Maintenance.* methods that are Operator-level, then (5) falls back
- * to Service for any other Device.Maintenance method and Viewer otherwise.
- * A method NodeId under Device.Maintenance therefore never reaches the
- * final Viewer default unless it is also excluded by every earlier check. */
-security_user_role_t model_required_role_for_method(const UA_NodeId *method_id)
+/* Keep this table exhaustive for project method nodes registered from
+ * model_address_space.c.  Do not replace entries with NodeId prefix tests:
+ * a new public method must receive an explicit policy decision before it can
+ * become executable.  The table is const Flash data and needs no runtime
+ * allocation. */
+typedef struct
 {
-    const UA_NodeId plan_maintenance =
-        UA_NODEID_STRING(1, (char *)MODEL_METHOD_PLAN_MAINTENANCE);
-    const UA_NodeId reschedule_maintenance =
-        UA_NODEID_STRING(1, (char *)MODEL_METHOD_RESCHEDULE_MAINTENANCE);
-    const UA_NodeId start_maintenance =
-        UA_NODEID_STRING(1, (char *)MODEL_METHOD_START_MAINTENANCE);
-    const UA_NodeId finish_maintenance =
-        UA_NODEID_STRING(1, (char *)MODEL_METHOD_FINISH_MAINTENANCE);
+    const char *node_id;
+    security_user_role_t required_role;
+} model_method_role_policy_t;
 
-    if (method_id == NULL)
-    {
-        return SECURITY_ROLE_ADMIN;
-    }
+typedef struct
+{
+    model_node_kind_t kind;
+    security_user_role_t required_role;
+} model_node_role_policy_t;
 
-    if (UA_NodeId_equal(method_id, &plan_maintenance) ||
-        UA_NodeId_equal(method_id, &reschedule_maintenance) ||
-        UA_NodeId_equal(method_id, &start_maintenance) ||
-        UA_NodeId_equal(method_id, &finish_maintenance))
-    {
-        return SECURITY_ROLE_SERVICE;
-    }
+static const model_method_role_policy_t g_model_method_role_policy[] = {
+    {MODEL_METHOD_PLAN_MAINTENANCE, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_RESCHEDULE_MAINTENANCE, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_START_MAINTENANCE, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_FINISH_MAINTENANCE, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_EXPORT_MAINTENANCE_JOURNAL, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_RESET_MAINTENANCE_JOURNAL, SECURITY_ROLE_ADMIN},
+    {"Device.Maintenance.AcknowledgeAllAlarms", SECURITY_ROLE_OPERATOR},
+    {"Device.Maintenance.Reboot", SECURITY_ROLE_SERVICE},
+    {"Device.Maintenance.FactoryReset", SECURITY_ROLE_SERVICE},
+    {"Device.Maintenance.SyncTimeNow", SECURITY_ROLE_SERVICE},
+    {"Device.Maintenance.BlinkIdentify", SECURITY_ROLE_SERVICE},
+    {"Device.Maintenance.ApplyConfig", SECURITY_ROLE_OPERATOR},
+    {"Device.Maintenance.SaveConfig", SECURITY_ROLE_OPERATOR},
+    {MODEL_METHOD_SET_MQTT_PUBSUB_ENABLED, SECURITY_ROLE_OPERATOR},
+    {MODEL_METHOD_SET_DEVICE_IDENTITY, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_SET_LOCATION_PATHS, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_SET_NETWORK_CONFIG, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_SET_CHANNEL_CONFIG, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_GET_CHANNEL_CONFIG, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_CLEAR_CHANNEL_CONFIG, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_LIST_DRIVERS, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_LIST_CONFIG_PRESETS, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_APPLY_CONFIG_PRESET, SECURITY_ROLE_OPERATOR},
+    {MODEL_METHOD_GET_CONFIG_STATE, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_EXPORT_CONFIG, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_BEGIN_CONFIG_IMPORT, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_WRITE_CONFIG_CHUNK, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_ABORT_CONFIG_IMPORT, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_VALIDATE_IMPORTED_CONFIG, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_APPLY_IMPORTED_CONFIG, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_GET_FIRMWARE_UPDATE_STATUS, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_BEGIN_FIRMWARE_UPDATE, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_WRITE_FIRMWARE_CHUNK, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_FINALIZE_FIRMWARE_UPDATE, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_ABORT_FIRMWARE_UPDATE, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_SET_FIRMWARE_MANIFEST, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_ACTIVATE_FIRMWARE_UPDATE, SECURITY_ROLE_ADMIN},
+    {"Device.Maintenance.SelfTest", SECURITY_ROLE_SERVICE},
+    {"Device.Maintenance.ClearDiagnostics", SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_GET_CERTIFICATE_STATE, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_EXPORT_CERTIFICATE_METADATA, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_BEGIN_IDENTITY_ROTATION, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_WRITE_IDENTITY_ROTATION_CHUNK, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_ABORT_IDENTITY_ROTATION, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_VALIDATE_STAGED_IDENTITY, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_APPLY_STAGED_IDENTITY, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_GET_TRUST_STATE, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_EXPORT_TRUST_LIST, SECURITY_ROLE_SERVICE},
+    {MODEL_METHOD_BEGIN_TRUST_LIST_IMPORT, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_WRITE_TRUST_LIST_CHUNK, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_ABORT_TRUST_LIST_IMPORT, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_VALIDATE_IMPORTED_TRUST_LIST, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_APPLY_IMPORTED_TRUST_LIST, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_ADD_USER, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_CHANGE_PASSWORD, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_SET_ROLE, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_DISABLE_USER, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_DELETE_USER, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_SET_TRUST_LIST, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_ENTER_COMMISSIONING, SECURITY_ROLE_ADMIN},
+    {MODEL_METHOD_EXIT_COMMISSIONING, SECURITY_ROLE_ADMIN}};
 
-    if (model_is_admin_only_method(method_id))
-    {
-        return SECURITY_ROLE_ADMIN;
-    }
+static bool model_method_role_policy_matches(const UA_NodeId *method_id,
+                                             const char *policy_node_id)
+{
+    const size_t policy_length = strlen(policy_node_id);
 
-    if (model_nodeid_string_has_prefix(method_id, "Device.Security"))
-    {
-        return SECURITY_ROLE_ADMIN;
-    }
-
-    if (model_nodeid_string_has_prefix(method_id, "Device.Maintenance.AcknowledgeAllAlarms") ||
-        model_nodeid_string_has_prefix(method_id, "Device.Maintenance.ApplyConfig") ||
-        model_nodeid_string_has_prefix(method_id, "Device.Maintenance.SaveConfig") ||
-        model_nodeid_string_has_prefix(method_id, MODEL_METHOD_SET_MQTT_PUBSUB_ENABLED))
-    {
-        return SECURITY_ROLE_OPERATOR;
-    }
-
-    if (model_node_is_maintenance_method(method_id))
-    {
-        return SECURITY_ROLE_SERVICE;
-    }
-
-    return SECURITY_ROLE_VIEWER;
+    return method_id != NULL && method_id->namespaceIndex == 1u &&
+           method_id->identifierType == UA_NODEIDTYPE_STRING &&
+           method_id->identifier.string.data != NULL &&
+           method_id->identifier.string.length == policy_length &&
+           memcmp(method_id->identifier.string.data, policy_node_id, policy_length) == 0;
 }
 
-security_user_role_t model_required_role_for_write_kind(model_node_kind_t kind)
+static security_user_role_t model_required_role_for_namespace_zero_method(const UA_NodeId *method_id)
 {
-    switch (kind)
+    if (method_id == NULL || method_id->namespaceIndex != 0u ||
+        method_id->identifierType != UA_NODEIDTYPE_NUMERIC)
     {
-    case MODEL_NODE_CHANNEL_VALUE:
-    case MODEL_NODE_IDENT_ASSET_ID:
-    case MODEL_NODE_PROCESS_TEMPERATURE_UPDATE_PERIOD_MS:
-    case MODEL_NODE_PROCESS_TEMPERATURE_HISTORY_INTERVAL_MS:
-    case MODEL_NODE_TIME_TIMEZONE_OFFSET_MINUTES:
-    case MODEL_NODE_CONFIG_SAMPLING_PERIOD_MS:
-    case MODEL_NODE_CONFIG_PUBLISH_PERIOD_MS:
-    case MODEL_NODE_CONFIG_TEMP_OFFSET:
-    case MODEL_NODE_CONFIG_TEMP_SCALE:
-    case MODEL_NODE_CONFIG_HIGH_ALARM:
-    case MODEL_NODE_CONFIG_HIGH_HIGH_ALARM:
+        return SECURITY_ROLE_ADMIN;
+    }
+
+    /* Namespace 0 condition methods are registered by open62541, not by the
+     * project table. Refresh is read-side; Acknowledge and AddComment mutate
+     * condition state and therefore require Operator.  Every other Namespace
+     * 0 method fails closed. */
+    switch (method_id->identifier.numeric)
+    {
+    case UA_NS0ID_CONDITIONTYPE_CONDITIONREFRESH:
+    case UA_NS0ID_CONDITIONTYPE_CONDITIONREFRESH2:
+        return SECURITY_ROLE_VIEWER;
+    case UA_NS0ID_ACKNOWLEDGEABLECONDITIONTYPE_ACKNOWLEDGE:
+    case UA_NS0ID_CONDITIONTYPE_ADDCOMMENT:
         return SECURITY_ROLE_OPERATOR;
     default:
         return SECURITY_ROLE_ADMIN;
     }
+}
+
+security_user_role_t model_required_role_for_method(const UA_NodeId *method_id)
+{
+    size_t index;
+
+    if (method_id != NULL && method_id->namespaceIndex == 0u)
+    {
+        return model_required_role_for_namespace_zero_method(method_id);
+    }
+
+    for (index = 0u; index < sizeof(g_model_method_role_policy) / sizeof(g_model_method_role_policy[0]); ++index)
+    {
+        if (model_method_role_policy_matches(method_id, g_model_method_role_policy[index].node_id))
+        {
+            return g_model_method_role_policy[index].required_role;
+        }
+    }
+
+    return SECURITY_ROLE_ADMIN;
+}
+
+security_user_role_t model_required_role_for_write_kind(model_node_kind_t kind)
+{
+    static const model_node_role_policy_t policy[] = {
+        {MODEL_NODE_CHANNEL_VALUE, SECURITY_ROLE_OPERATOR},
+        {MODEL_NODE_IDENT_ASSET_ID, SECURITY_ROLE_OPERATOR},
+        {MODEL_NODE_PROCESS_TEMPERATURE_UPDATE_PERIOD_MS, SECURITY_ROLE_OPERATOR},
+        {MODEL_NODE_PROCESS_TEMPERATURE_HISTORY_INTERVAL_MS, SECURITY_ROLE_OPERATOR},
+        {MODEL_NODE_TIME_TIMEZONE_OFFSET_MINUTES, SECURITY_ROLE_OPERATOR},
+        {MODEL_NODE_CONFIG_SAMPLING_PERIOD_MS, SECURITY_ROLE_OPERATOR},
+        {MODEL_NODE_CONFIG_PUBLISH_PERIOD_MS, SECURITY_ROLE_OPERATOR},
+        {MODEL_NODE_CONFIG_TEMP_OFFSET, SECURITY_ROLE_OPERATOR},
+        {MODEL_NODE_CONFIG_TEMP_SCALE, SECURITY_ROLE_OPERATOR},
+        {MODEL_NODE_CONFIG_HIGH_ALARM, SECURITY_ROLE_OPERATOR},
+        {MODEL_NODE_CONFIG_HIGH_HIGH_ALARM, SECURITY_ROLE_OPERATOR}};
+    size_t index;
+
+    for (index = 0u; index < sizeof(policy) / sizeof(policy[0]); ++index)
+    {
+        if (policy[index].kind == kind)
+        {
+            return policy[index].required_role;
+        }
+    }
+
+    return SECURITY_ROLE_ADMIN;
+}
+
+/* Keep the UserExecutable advertisement aligned with the callback gate.  A
+ * secure-session failure must not appear as an executable method that later
+ * fails with BadSecurityModeInsufficient. */
+static bool model_session_may_execute_method(const void *session_context,
+                                             const UA_NodeId *method_id)
+{
+    const security_user_role_t required_role = model_required_role_for_method(method_id);
+
+#if !(RP2_BENCHMARK_PROFILE_ENABLED && RP2_BENCHMARK_SECURITY_NONE)
+    if (required_role > SECURITY_ROLE_VIEWER && !model_session_is_secure(session_context))
+    {
+        return false;
+    }
+#endif
+
+    return model_session_has_role(session_context, required_role);
 }
 
 UA_StatusCode model_require_method_role(void *session_context,
@@ -532,21 +635,7 @@ UA_StatusCode model_require_method_role(void *session_context,
 
 bool model_is_admin_only_method(const UA_NodeId *method_id)
 {
-    const UA_NodeId add_user = UA_NODEID_STRING(1, (char *)MODEL_METHOD_ADD_USER);
-    const UA_NodeId change_password = UA_NODEID_STRING(1, (char *)MODEL_METHOD_CHANGE_PASSWORD);
-    const UA_NodeId set_role = UA_NODEID_STRING(1, (char *)MODEL_METHOD_SET_ROLE);
-    const UA_NodeId disable_user = UA_NODEID_STRING(1, (char *)MODEL_METHOD_DISABLE_USER);
-    const UA_NodeId delete_user = UA_NODEID_STRING(1, (char *)MODEL_METHOD_DELETE_USER);
-    const UA_NodeId reset_maintenance_journal =
-        UA_NODEID_STRING(1, (char *)MODEL_METHOD_RESET_MAINTENANCE_JOURNAL);
-
-    return method_id != NULL &&
-           (UA_NodeId_equal(method_id, &add_user) ||
-            UA_NodeId_equal(method_id, &change_password) ||
-            UA_NodeId_equal(method_id, &set_role) ||
-            UA_NodeId_equal(method_id, &disable_user) ||
-            UA_NodeId_equal(method_id, &delete_user) ||
-            UA_NodeId_equal(method_id, &reset_maintenance_journal));
+    return model_required_role_for_method(method_id) == SECURITY_ROLE_ADMIN;
 }
 
 bool model_copy_input_string(const UA_Variant *value, char *buffer, size_t buffer_size)
@@ -900,12 +989,7 @@ UA_Boolean model_get_user_executable_wrapper(UA_Server *server,
         return false;
     }
 
-    if (model_session_is_anonymous(session_context) && model_node_is_maintenance_method(method_id))
-    {
-        return false;
-    }
-
-    return model_session_has_role(session_context, model_required_role_for_method(method_id));
+    return model_session_may_execute_method(session_context, method_id);
 }
 
 UA_Boolean model_get_user_executable_on_object_wrapper(UA_Server *server,
@@ -935,19 +1019,12 @@ UA_Boolean model_get_user_executable_on_object_wrapper(UA_Server *server,
         return false;
     }
 
-    if (model_session_is_anonymous(session_context) && model_node_is_maintenance_method(method_id))
-    {
-        return false;
-    }
-
-    return model_session_has_role(session_context, model_required_role_for_method(method_id));
+    return model_session_may_execute_method(session_context, method_id);
 }
 
 /* Implementation note: beyond the header's anonymous-session summary, this
- * also strips write access from MODEL_NODE_CHANNEL_VALUE nodes for any
- * session (including authenticated ones) that is not over a secure
- * SecureChannel (model_session_is_secure) — writable channel values must
- * not be settable over SecurityPolicy#None. Role sufficiency
+ * strips write access from every DataSource node for an authenticated session
+ * that is not over a secure SecureChannel. Role sufficiency
  * (model_required_role_for_write_kind) is re-checked here as defense in
  * depth even though the generic write dispatch (model_write_value) checks
  * it again before actually writing. */
@@ -987,8 +1064,7 @@ UA_Byte model_get_user_access_level_wrapper(UA_Server *server,
 
 #if !(RP2_BENCHMARK_PROFILE_ENABLED && RP2_BENCHMARK_SECURITY_NONE)
     if (node_context != NULL &&
-        (((const model_node_context_t *)node_context)->kind == MODEL_NODE_CHANNEL_VALUE &&
-         !model_session_is_secure(session_context)))
+        !model_session_is_secure(session_context))
     {
         return model_strip_anonymous_write_access(base_access);
     }

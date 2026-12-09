@@ -41,6 +41,36 @@ typedef struct {
 } reader_context_t;
 
 static uint8_t g_manifest[OTA_MANIFEST_BYTES];
+/* Diagnostic SRAM record: magic, stage, verdict, time, arena peaks, MSP. */
+volatile uint32_t t1_ram_result[12];
+#if OTA_T1_FLASH_RESULT
+static void save_flash_result(void) {
+    static const uint8_t idle[64] = {
+        [0] = 'O', [1] = 'T', [2] = 'A', [3] = '1', [4] = 1,
+        [60] = 0x89, [61] = 0x4b, [62] = 0x4a, [63] = 0xff,
+    };
+    const uint8_t *sector = (const uint8_t *)0x10f57000u;
+    uint32_t page[FLASH_PAGE_SIZE / sizeof(uint32_t)];
+    if (memcmp((const void *)0x10ff0000u, idle, sizeof(idle)) != 0) return;
+    static const uint32_t prior[] = {0x54315231u, 4u, 2u, 8351041u, 3408u, 960u, 3152u};
+    if (memcmp(sector, prior, sizeof(prior)) != 0) return;
+    static const uint32_t detail[] = {
+        0x54315231u, 4u, 2u, 8351032u, 3408u, 960u, 3152u, 0u, 0u, 4u, 65536u, 0x3332180u,
+    };
+    if (memcmp(sector + FLASH_PAGE_SIZE, detail, sizeof(detail)) != 0) return;
+    for (size_t i = sizeof(prior); i < FLASH_SECTOR_SIZE; ++i) {
+        if (i >= FLASH_PAGE_SIZE && i < FLASH_PAGE_SIZE + sizeof(detail)) continue;
+        if (sector[i] != 0xffu) return;
+    }
+    memset(page, 0xff, sizeof(page));
+    for (size_t i = 0; i < sizeof(t1_ram_result) / sizeof(t1_ram_result[0]); ++i) {
+        page[i] = t1_ram_result[i];
+    }
+    const uint32_t irq = save_and_disable_interrupts();
+    flash_range_program(0x00f57000u + 2u * FLASH_PAGE_SIZE, (const uint8_t *)page, sizeof(page));
+    restore_interrupts(irq);
+}
+#endif
 static bool g_stack_measurement_available;
 static uintptr_t g_stack_paint_start;
 static uintptr_t g_stack_paint_end;
@@ -122,6 +152,9 @@ static bool stack_report(void) {
         printf("[T1_VERIFIER_RAM] msp_wrapper=observed used_bytes=%lu reserved_bytes=%u scope=bare_metal_probe_not_freertos\n",
                (unsigned long)((uintptr_t)&__StackTop - cursor), (unsigned)MSP_STACK_BYTES);
     }
+    if (available && canary_ok && measured) {
+        t1_ram_result[6] = (uint32_t)((uintptr_t)&__StackTop - cursor);
+    }
     return available && canary_ok && measured;
 }
 
@@ -166,6 +199,7 @@ static bool auth_expect(const ota_verifier_policy_t *policy, const uint8_t *mani
                         ota_verify_result_t expected) {
     ota_authenticated_manifest_t output;
     const ota_verify_result_t result = ota_authenticate_manifest(policy, manifest, OTA_MANIFEST_BYTES, &output);
+    t1_ram_result[11] = (t1_ram_result[11] << 4u) | (uint32_t)result;
     printf("[T1_VERIFIER_RAM] auth expected=%u got=%u\n", (unsigned)expected, (unsigned)result);
     return result == expected;
 }
@@ -204,17 +238,26 @@ int main(void) {
     uint64_t started;
     void *exhaustion = NULL;
 
+    t1_ram_result[0] = 0x54315231u;
+    t1_ram_result[1] = 1u;
     watchdog_enable(PROBE_WATCHDOG_MS, true);
     {
         const uint32_t irq = save_and_disable_interrupts();
         flash_start_xip(); /* Required only to read Flash-backed fixture code safely in PICO_NO_FLASH. */
         restore_interrupts(irq);
     }
-    stdio_init_all();
-    wait_for_usb();
+    if (!OTA_T1_FLASH_RESULT) {
+        stdio_init_all();
+        wait_for_usb();
+    }
+    t1_ram_result[1] = 2u;
     printf("[T1_VERIFIER_RAM] start mode=ram_only flash_write=none fixture_image_bytes=%u policy=test_only\n",
            (unsigned)V060_FIXTURE_IMAGE_BYTES);
     if (!psram_allocator_init() || !psram_allocator_get_stats(&before)) {
+#if OTA_T1_FLASH_RESULT
+        t1_ram_result[2] = 2u;
+        save_flash_result();
+#endif
         printf("[T1_VERIFIER_RAM] FAIL psram_init\n");
         sleep_ms(100u);
         reset_usb_boot(0u, 0u);
@@ -225,10 +268,18 @@ int main(void) {
     stack_begin();
     ota_verifier_allocator_measurement_reset();
     started = time_us_64();
-    if (ota_verify_candidate(&policy, g_manifest, sizeof(g_manifest), fixture_reader, &reader,
-                             V060_FIXTURE_IMAGE_BYTES, &candidate) != OTA_VERIFY_OK ||
-        reader.largest_call > OTA_VERIFY_STREAM_CHUNK_BYTES || reader.calls == 0u) ok = false;
+    t1_ram_result[7] = ota_verify_candidate(&policy, g_manifest, sizeof(g_manifest), fixture_reader, &reader,
+                                            V060_FIXTURE_IMAGE_BYTES, &candidate);
+    if (t1_ram_result[7] != OTA_VERIFY_OK ||
+        reader.largest_call > OTA_VERIFY_STREAM_CHUNK_BYTES || reader.calls == 0u) {
+        t1_ram_result[8] |= 1u;
+        ok = false;
+    }
     ota_verifier_allocator_measurement_get(&measurement);
+    t1_ram_result[1] = 3u;
+    t1_ram_result[3] = (uint32_t)(time_us_64() - started);
+    t1_ram_result[4] = (uint32_t)measurement.peak_payload_bytes;
+    t1_ram_result[5] = (uint32_t)measurement.peak_header_bytes;
     printf("[T1_VERIFIER_RAM] candidate positive=%s elapsed_us=%llu reader_calls=%u max_chunk=%u\n",
            ok ? "pass" : "fail", (unsigned long long)(time_us_64() - started), reader.calls,
            (unsigned)reader.largest_call);
@@ -237,12 +288,17 @@ int main(void) {
            (unsigned)measurement.current_payload_bytes, (unsigned)measurement.current_header_bytes);
     if (measurement.current_payload_bytes != 0u || measurement.current_header_bytes != 0u ||
         !reader.during_stats_valid || reader.during_stats.used_bytes <= before.used_bytes ||
-        reader.during_stats.requested_bytes_in_use != before.requested_bytes_in_use + 65536u) ok = false;
+        reader.during_stats.requested_bytes_in_use != before.requested_bytes_in_use + 65536u) {
+        t1_ram_result[8] |= 2u;
+        ok = false;
+    }
+    t1_ram_result[10] = (uint32_t)reader.during_stats.requested_bytes_in_use;
     print_stats("during_reader", &reader.during_stats);
     watchdog_update();
     reader.mutate_image = true;
-    if (ota_verify_candidate(&policy, g_manifest, sizeof(g_manifest), fixture_reader, &reader,
-                             V060_FIXTURE_IMAGE_BYTES, &candidate) != OTA_VERIFY_IMAGE_HASH_MISMATCH) ok = false;
+    t1_ram_result[9] = ota_verify_candidate(&policy, g_manifest, sizeof(g_manifest), fixture_reader, &reader,
+                                            V060_FIXTURE_IMAGE_BYTES, &candidate);
+    if (t1_ram_result[9] != OTA_VERIFY_IMAGE_HASH_MISMATCH) ok = false;
     reader.mutate_image = false;
     memcpy(g_manifest, v060_fixture_manifest, sizeof(g_manifest));
     memset(g_manifest + 256u, 0, 32u);
@@ -264,24 +320,43 @@ int main(void) {
     memcpy(g_manifest, v060_fixture_manifest, sizeof(g_manifest));
     g_manifest[20] = 8u;
     if (!auth_expect(&policy, g_manifest, OTA_VERIFY_UNKNOWN_KEY)) ok = false;
-    memcpy(policy.hardware_profile_id, "wrong_profile", 14u);
+    memset(policy.hardware_profile_id, 0, sizeof(policy.hardware_profile_id));
+    memcpy(policy.hardware_profile_id, "wrong_profile", sizeof("wrong_profile"));
     if (!auth_expect(&policy, v060_fixture_manifest, OTA_VERIFY_INCOMPATIBLE)) ok = false;
     policy = fixture_policy();
     watchdog_update();
     if (before.largest_free_block_bytes > 65536u + 512u) {
         exhaustion = psram_malloc(before.largest_free_block_bytes - 256u);
-        if (exhaustion == NULL || !auth_expect(&policy, v060_fixture_manifest, OTA_VERIFY_ALLOCATION_FAILED)) ok = false;
+        if (exhaustion == NULL || !auth_expect(&policy, v060_fixture_manifest, OTA_VERIFY_ALLOCATION_FAILED)) {
+            t1_ram_result[8] |= 4u;
+            ok = false;
+        }
         if (exhaustion != NULL) psram_free(exhaustion);
         if (!auth_expect(&policy, v060_fixture_manifest, OTA_VERIFY_OK)) ok = false;
     } else {
         printf("[T1_VERIFIER_RAM] FAIL insufficient_psram_for_exhaustion_test\n");
+        t1_ram_result[8] |= 4u;
         ok = false;
     }
     watchdog_update();
-    if (!psram_allocator_get_stats(&after)) ok = false;
+    if (!psram_allocator_get_stats(&after)) {
+        t1_ram_result[8] |= 8u;
+        ok = false;
+    }
     print_stats("after", &after);
-    if (after.used_bytes != before.used_bytes || after.requested_bytes_in_use != before.requested_bytes_in_use) ok = false;
-    if (!stack_report()) ok = false;
+    if (after.used_bytes != before.used_bytes || after.requested_bytes_in_use != before.requested_bytes_in_use) {
+        t1_ram_result[8] |= 8u;
+        ok = false;
+    }
+    if (!stack_report()) {
+        t1_ram_result[8] |= 16u;
+        ok = false;
+    }
+    t1_ram_result[2] = ok ? 1u : 2u;
+    t1_ram_result[1] = 4u;
+#if OTA_T1_FLASH_RESULT
+    save_flash_result();
+#endif
     printf("[T1_VERIFIER_RAM] %s returning_bootsel=1\n", ok ? "PASS" : "FAIL");
     fflush(stdout);
     sleep_ms(250u);

@@ -328,6 +328,10 @@ NONCONTRACT_DIAGNOSTIC_FUNCTIONS = (
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--allow-v060-ota", action="store_true",
+                        help="Require the reviewed v0.6.0 signed OTA inventory")
+    parser.add_argument("--allow-v061-authorization", action="store_true",
+                        help="Require only the reviewed v0.6.1 authorization-policy inventory delta")
     parser.add_argument("--baseline", default="v0.4.0", help="Immutable Git baseline")
     parser.add_argument(
         "--allow-v042-channel-additions",
@@ -445,6 +449,59 @@ def canonicalize_v060_startup_console(data: bytes) -> bytes:
         b'printf("[OPC UA]\\tNetwork manager is not initialized\\n");', b'')
 
 
+def canonicalize_v061_authorization_policy(data: bytes) -> bytes:
+    """Restore only the replaced v0.6.0 access-policy tokens for comparison.
+
+    v0.6.1 moves policy from temporary UA_NodeId constructors and prefix
+    literals into a fixed exact-match table.  Those old constructors were not
+    registrations, but this deliberately lexical inventory records them.
+    """
+    legacy_policy = b'''security_user_role_t model_required_role_for_method(const UA_NodeId *method_id)
+{
+    const UA_NodeId plan_maintenance = UA_NODEID_STRING(1, (char *)MODEL_METHOD_PLAN_MAINTENANCE);
+    const UA_NodeId reschedule_maintenance = UA_NODEID_STRING(1, (char *)MODEL_METHOD_RESCHEDULE_MAINTENANCE);
+    const UA_NodeId start_maintenance = UA_NODEID_STRING(1, (char *)MODEL_METHOD_START_MAINTENANCE);
+    const UA_NodeId finish_maintenance = UA_NODEID_STRING(1, (char *)MODEL_METHOD_FINISH_MAINTENANCE);
+    if (method_id == NULL) return SECURITY_ROLE_ADMIN;
+    if (UA_NodeId_equal(method_id, &plan_maintenance) || UA_NodeId_equal(method_id, &reschedule_maintenance) || UA_NodeId_equal(method_id, &start_maintenance) || UA_NodeId_equal(method_id, &finish_maintenance)) return SECURITY_ROLE_SERVICE;
+    if (model_is_admin_only_method(method_id)) return SECURITY_ROLE_ADMIN;
+    if (model_nodeid_string_has_prefix(method_id, "Device.Security")) return SECURITY_ROLE_ADMIN;
+    if (model_nodeid_string_has_prefix(method_id, "Device.Maintenance.AcknowledgeAllAlarms") || model_nodeid_string_has_prefix(method_id, "Device.Maintenance.ApplyConfig") || model_nodeid_string_has_prefix(method_id, "Device.Maintenance.SaveConfig") || model_nodeid_string_has_prefix(method_id, MODEL_METHOD_SET_MQTT_PUBSUB_ENABLED)) return SECURITY_ROLE_OPERATOR;
+    if (model_node_is_maintenance_method(method_id)) return SECURITY_ROLE_SERVICE;
+    return SECURITY_ROLE_VIEWER;
+}
+security_user_role_t model_required_role_for_write_kind(model_node_kind_t kind)
+{
+    switch (kind) {
+    case MODEL_NODE_CHANNEL_VALUE: case MODEL_NODE_IDENT_ASSET_ID: case MODEL_NODE_PROCESS_TEMPERATURE_UPDATE_PERIOD_MS: case MODEL_NODE_PROCESS_TEMPERATURE_HISTORY_INTERVAL_MS: case MODEL_NODE_TIME_TIMEZONE_OFFSET_MINUTES: case MODEL_NODE_CONFIG_SAMPLING_PERIOD_MS: case MODEL_NODE_CONFIG_PUBLISH_PERIOD_MS: case MODEL_NODE_CONFIG_TEMP_OFFSET: case MODEL_NODE_CONFIG_TEMP_SCALE: case MODEL_NODE_CONFIG_HIGH_ALARM: case MODEL_NODE_CONFIG_HIGH_HIGH_ALARM: return SECURITY_ROLE_OPERATOR;
+    default: return SECURITY_ROLE_ADMIN; }
+}
+UA_StatusCode model_require_method_role(void *session_context, const UA_NodeId *method_id, size_t output_size, UA_Variant *output)
+{
+    return model_require_session_role(session_context, model_required_role_for_method(method_id), output_size, output);
+}
+bool model_is_admin_only_method(const UA_NodeId *method_id)
+{
+    const UA_NodeId add_user = UA_NODEID_STRING(1, (char *)MODEL_METHOD_ADD_USER);
+    const UA_NodeId change_password = UA_NODEID_STRING(1, (char *)MODEL_METHOD_CHANGE_PASSWORD);
+    const UA_NodeId set_role = UA_NODEID_STRING(1, (char *)MODEL_METHOD_SET_ROLE);
+    const UA_NodeId disable_user = UA_NODEID_STRING(1, (char *)MODEL_METHOD_DISABLE_USER);
+    const UA_NodeId delete_user = UA_NODEID_STRING(1, (char *)MODEL_METHOD_DELETE_USER);
+    const UA_NodeId reset_maintenance_journal = UA_NODEID_STRING(1, (char *)MODEL_METHOD_RESET_MAINTENANCE_JOURNAL);
+    const UA_NodeId set_firmware_manifest = UA_NODEID_STRING(1, (char *)MODEL_METHOD_SET_FIRMWARE_MANIFEST);
+    const UA_NodeId activate_firmware_update = UA_NODEID_STRING(1, (char *)MODEL_METHOD_ACTIVATE_FIRMWARE_UPDATE);
+    return method_id != NULL && (UA_NodeId_equal(method_id, &add_user) || UA_NodeId_equal(method_id, &change_password) || UA_NodeId_equal(method_id, &set_role) || UA_NodeId_equal(method_id, &disable_user) || UA_NodeId_equal(method_id, &delete_user) || UA_NodeId_equal(method_id, &reset_maintenance_journal) || UA_NodeId_equal(method_id, &set_firmware_manifest) || UA_NodeId_equal(method_id, &activate_firmware_update));
+}
+'''
+    start = b"/* Keep this table exhaustive for project method nodes registered from"
+    end = b"bool model_copy_input_string"
+    start_index = data.find(start)
+    end_index = data.find(end, start_index)
+    if start_index < 0 or end_index < 0:
+        raise SystemExit("opcua-contract: FAIL: v0.6.1 authorization policy marker missing")
+    return data[:start_index] + legacy_policy + data[end_index:]
+
+
 def aggregate_current_source(source_dir: pathlib.Path) -> bytes:
     """Read the refactored model in its fixed public-registration order."""
     chunks: list[bytes] = []
@@ -452,6 +509,8 @@ def aggregate_current_source(source_dir: pathlib.Path) -> bytes:
         data = normalized_source((source_dir / path).read_bytes())
         if path == "opcua_model/src/model_core_lifecycle.c":
             data = canonicalize_v060_startup_console(data)
+            # The OTA health observer adds no OPC UA registration or text.
+            data = data.replace(b'#include "services/ota_boot_window.h"\n', b'')
         # Module-local private-header includes are build plumbing, not source
         # inventory. The baseline has the declarations inline in one file.
         data = data.replace(b'#include "opcua_model_internal.h"\n', b'')
@@ -466,6 +525,11 @@ def aggregate_current_source(source_dir: pathlib.Path) -> bytes:
         data = data.replace(b'#include "services/ota_measurement.h"\n', b'')
         chunks.append(data)
     return b"".join(chunks)
+
+
+def aggregate_v061_authorization_baseline_source(source_dir: pathlib.Path) -> bytes:
+    """Current source with only the reviewed authorization policy restored."""
+    return canonicalize_v061_authorization_policy(aggregate_current_source(source_dir))
 
 
 def aggregate_baseline_source(source_dir: pathlib.Path, baseline: str) -> bytes:
@@ -711,6 +775,70 @@ def assert_v043_channel_compatibility(source_dir: pathlib.Path) -> None:
         )
 
 
+def assert_v060_ota_inventory(source_dir: pathlib.Path, inventory: dict) -> None:
+    baseline = public_inventory(aggregate_baseline_source(
+        source_dir, "2a0bcd8027b37e176e3264f739ee70cfb105e64b"))
+    if baseline["sha256"] != EXPECTED_V052_PUBLIC_INVENTORY_SHA256:
+        raise SystemExit("opcua-contract: FAIL: unexpected v0.5.2 baseline inventory")
+    if inventory["sha256"] != EXPECTED_V060_OTA_INVENTORY_SHA256:
+        raise SystemExit("opcua-contract: FAIL: unreviewed v0.6.0 OTA inventory")
+
+
+EXPECTED_V060_OTA_INVENTORY_SHA256 = (
+    "a694a15c985a3243ecc2a1e4f30489c18cf04732b26316e53a6537e111588428"
+)
+
+EXPECTED_V061_AUTHORIZATION_INVENTORY_SHA256 = (
+    "96b3f6c9f80ae67cd896faae255513a03f4724d8d11b8e42b4f4f4bd699c79e8"
+)
+V061_AUTHORIZATION_ADDED_STRING_LITERALS = Counter({
+    '"Device.Maintenance.BlinkIdentify"': 1,
+    '"Device.Maintenance.ClearDiagnostics"': 1,
+    '"Device.Maintenance.FactoryReset"': 1,
+    '"Device.Maintenance.Reboot"': 1,
+    '"Device.Maintenance.SelfTest"': 1,
+    '"Device.Maintenance.SyncTimeNow"': 1,
+})
+V061_AUTHORIZATION_REMOVED_STRING_LITERALS = Counter({
+    '"Device.Security"': 1,
+})
+V061_AUTHORIZATION_REMOVED_NODE_CALLS = Counter({
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_PLAN_MAINTENANCE)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_RESCHEDULE_MAINTENANCE)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_START_MAINTENANCE)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_FINISH_MAINTENANCE)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_ADD_USER)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_CHANGE_PASSWORD)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_SET_ROLE)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_DISABLE_USER)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_DELETE_USER)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_RESET_MAINTENANCE_JOURNAL)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_SET_FIRMWARE_MANIFEST)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_ACTIVATE_FIRMWARE_UPDATE)": 1,
+})
+
+
+def assert_v061_authorization_inventory(source_dir: pathlib.Path, inventory: dict) -> None:
+    """Accept the exact policy-only lexical delta and no registration drift."""
+    v060_inventory = public_inventory(aggregate_v061_authorization_baseline_source(source_dir))
+    if v060_inventory["sha256"] != EXPECTED_V060_OTA_INVENTORY_SHA256:
+        raise SystemExit("opcua-contract: FAIL: v0.6.1 policy baseline is not the reviewed v0.6.0 inventory")
+
+    for key, added, removed in (
+        ("string_literals", V061_AUTHORIZATION_ADDED_STRING_LITERALS,
+         V061_AUTHORIZATION_REMOVED_STRING_LITERALS),
+        ("node_and_browse_calls", Counter(), V061_AUTHORIZATION_REMOVED_NODE_CALLS),
+        ("public_attribute_assignments", Counter(), Counter()),
+    ):
+        before = Counter(v060_inventory[key])
+        after = Counter(inventory[key])
+        if after - before != added or before - after != removed:
+            raise SystemExit(f"opcua-contract: FAIL: unreviewed v0.6.1 authorization {key} delta")
+
+    if inventory["sha256"] != EXPECTED_V061_AUTHORIZATION_INVENTORY_SHA256:
+        raise SystemExit("opcua-contract: FAIL: unreviewed v0.6.1 authorization inventory")
+
+
 def main() -> int:
     args = parse_args()
     source_dir = args.source_dir.resolve()
@@ -719,6 +847,10 @@ def main() -> int:
         raise SystemExit(
             f"opcua-contract: FAIL: v0.4.0 resolves to {baseline_commit}, "
             f"expected {EXPECTED_V040_COMMIT}"
+        )
+    if args.allow_v061_authorization and not args.allow_v060_ota:
+        raise SystemExit(
+            "opcua-contract: FAIL: v0.6.1 authorization requires --allow-v060-ota"
         )
     if args.allow_v042_channel_additions:
         if args.baseline != "v0.4.1" or baseline_commit != EXPECTED_V041_COMMIT:
@@ -793,7 +925,11 @@ def main() -> int:
                 f"v0.5.1@{EXPECTED_V051_COMMIT}, got {args.baseline}@{baseline_commit}"
             )
         for relative in MODEL_SOURCE_SET:
-            if relative in V052_REVIEWED_MODEL_DRIFT_PATHS:
+            if relative in V052_REVIEWED_MODEL_DRIFT_PATHS or (
+                args.allow_v060_ota and relative in (
+                    "opcua_model/src/model_ota.c",
+                )
+            ):
                 continue
             baseline_data = normalized_source(baseline_bytes(source_dir, args.baseline, relative))
             current_data = normalized_source((source_dir / relative).read_bytes())
@@ -829,6 +965,10 @@ def main() -> int:
     baseline_inventory = public_inventory(aggregate_baseline_source(source_dir, args.baseline))
     assert_closed_registration_coverage(source_dir)
     current_inventory = public_inventory(aggregate_current_source(source_dir))
+    if args.allow_v060_ota and not args.allow_v061_authorization:
+        assert_v060_ota_inventory(source_dir, current_inventory)
+    if args.allow_v061_authorization:
+        assert_v061_authorization_inventory(source_dir, current_inventory)
     inventory_changed = current_inventory != baseline_inventory
     allow_additions = (
         args.allow_v042_channel_additions
@@ -836,8 +976,25 @@ def main() -> int:
         or args.allow_v050_additions
         or args.allow_v051_additions
         or args.allow_v052_additions
+        or args.allow_v060_ota
+        or args.allow_v061_authorization
     )
     missing_baseline = missing_baseline_contract(baseline_inventory, current_inventory)
+    if args.allow_v060_ota:
+        missing_baseline["string_literals"] = [
+            item for item in missing_baseline.get("string_literals", [])
+            if not (item.startswith(r'"{\"sessionActive\"') and
+                    r'\"maxChunkBytes\"' in item and r'\"otaStateValid\"' in item)
+        ]
+        if not missing_baseline["string_literals"]:
+            del missing_baseline["string_literals"]
+    if args.allow_v061_authorization:
+        removed_calls = Counter(missing_baseline.get("node_and_browse_calls", []))
+        remaining_calls = removed_calls - V061_AUTHORIZATION_REMOVED_NODE_CALLS
+        if remaining_calls:
+            missing_baseline["node_and_browse_calls"] = list(remaining_calls.elements())
+        else:
+            missing_baseline.pop("node_and_browse_calls", None)
     if args.allow_v051_additions:
         assert_v051_inventory_delta(baseline_inventory, current_inventory)
         # Exact delta check above permits only the reviewed pack fallback.
@@ -874,7 +1031,7 @@ def main() -> int:
             "opcua-contract: FAIL: public inventory is not the reviewed v0.5.1 delta: "
             + str(current_inventory["sha256"])
         )
-    if (args.allow_v052_additions and
+    if (args.allow_v052_additions and not args.allow_v060_ota and
             current_inventory["sha256"] != EXPECTED_V052_PUBLIC_INVENTORY_SHA256):
         raise SystemExit(
             "opcua-contract: FAIL: public inventory is not the reviewed v0.5.2 delta: "
@@ -910,6 +1067,10 @@ def main() -> int:
             EXPECTED_V052_PUBLIC_INVENTORY_SHA256
             if args.allow_v052_additions else None
         ),
+        "reviewed_v061_authorization_public_inventory_sha256": (
+            EXPECTED_V061_AUTHORIZATION_INVENTORY_SHA256
+            if args.allow_v061_authorization else None
+        ),
         "baseline_contract_removals": missing_baseline,
         "reviewed_v042_channel_additions": bool(
             args.allow_v042_channel_additions and inventory_changed
@@ -925,6 +1086,9 @@ def main() -> int:
         ),
         "reviewed_v052_additions": bool(
             args.allow_v052_additions and inventory_changed
+        ),
+        "reviewed_v061_authorization": bool(
+            args.allow_v061_authorization and inventory_changed
         ),
         "reviewed_v042_model_drift_paths": sorted(V042_REVIEWED_MODEL_DRIFT_PATHS)
         if args.allow_v042_channel_additions else [],

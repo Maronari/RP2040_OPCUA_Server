@@ -10,6 +10,7 @@
 
 #include "mbedtls/x509_crt.h"
 #include "ota/ota_state.h"
+#include "services/ota_boot_window.h"
 #include "services/security_service.h"
 
 /** Single in-flight import session; see `security_trust_import_service.h` file header for lifetime/ownership. */
@@ -168,6 +169,12 @@ security_trust_import_service_result_t security_trust_import_service_begin(uint3
 {
     uint8_t *payload_buffer = NULL;
 
+    if (ota_boot_window_is_unconfirmed())
+    {
+        g_security_trust_import_runtime.last_result = SECURITY_TRUST_IMPORT_RESULT_BUSY;
+        return g_security_trust_import_runtime.last_result;
+    }
+
     if (g_security_trust_import_runtime.session_active)
     {
         g_security_trust_import_runtime.last_result = SECURITY_TRUST_IMPORT_RESULT_BUSY;
@@ -207,6 +214,12 @@ security_trust_import_service_result_t security_trust_import_service_begin(uint3
 security_trust_import_service_result_t security_trust_import_service_write_chunk(const uint8_t *data,
                                                                                 size_t size)
 {
+    if (ota_boot_window_is_unconfirmed())
+    {
+        g_security_trust_import_runtime.last_result = SECURITY_TRUST_IMPORT_RESULT_BUSY;
+        return g_security_trust_import_runtime.last_result;
+    }
+
     if (!g_security_trust_import_runtime.session_active)
     {
         g_security_trust_import_runtime.last_result = SECURITY_TRUST_IMPORT_RESULT_NOT_ACTIVE;
@@ -243,6 +256,12 @@ security_trust_import_service_result_t security_trust_import_service_write_chunk
 
 security_trust_import_service_result_t security_trust_import_service_abort(void)
 {
+    if (ota_boot_window_is_unconfirmed())
+    {
+        g_security_trust_import_runtime.last_result = SECURITY_TRUST_IMPORT_RESULT_BUSY;
+        return g_security_trust_import_runtime.last_result;
+    }
+
     if (!g_security_trust_import_runtime.session_active)
     {
         g_security_trust_import_runtime.last_result = SECURITY_TRUST_IMPORT_RESULT_NOT_ACTIVE;
@@ -310,8 +329,21 @@ security_trust_import_service_result_t security_trust_import_service_apply_stage
     security_trust_import_service_report_t *out_report)
 {
     security_trust_import_service_report_t report = {0};
-    security_trust_import_service_result_t result =
-        security_trust_import_service_validate_staged(&report);
+    security_trust_import_service_result_t result;
+
+    if (ota_boot_window_is_unconfirmed())
+    {
+        g_security_trust_import_runtime.last_result = SECURITY_TRUST_IMPORT_RESULT_BUSY;
+        report.valid = false;
+        report.result = SECURITY_TRUST_IMPORT_RESULT_BUSY;
+        if (out_report != NULL)
+        {
+            *out_report = report;
+        }
+        return report.result;
+    }
+
+    result = security_trust_import_service_validate_staged(&report);
 
     if (result != SECURITY_TRUST_IMPORT_RESULT_OK)
     {

@@ -13,9 +13,11 @@
  * - Verifies/authenticates local users with salted SHA-256 password hashes
  *   and applies exponential login backoff per username (and for unknown
  *   usernames, to avoid leaking which usernames exist).
- * - Mirrors commissioning-mode / trust-list-version / generation counters
- *   into `security_state_service` (`security_service.c:591`) so that other
- *   security modules do not need to parse this store directly.
+ * - Mirrors trust-list-version / generation counters into
+ *   `security_state_service` (`security_service.c`) so that other security
+ *   modules do not need to parse this store directly. The commissioning
+ *   window is deliberately runtime-only and is never restored from this
+ *   Flash-backed diagnostic snapshot.
  * - Emits an audit trail (`security_service_audit_log`) for login,
  *   certificate and trust-list mutations.
  *
@@ -47,6 +49,8 @@
 #define SECURITY_SERVICE_KEY_MAX_LEN 3072u
 #define SECURITY_SERVICE_TRUST_LIST_MAX_LEN 2048u
 #define SECURITY_SERVICE_CERT_THUMBPRINT_LEN 40u
+/** Fixed, non-configurable commissioning window requested by the v0.6.1 policy. */
+#define SECURITY_SERVICE_COMMISSIONING_WINDOW_SECONDS 900u
 
 /** Local-user role, persisted per user record and returned by authentication. */
 typedef enum
@@ -182,9 +186,10 @@ bool security_service_get_trust_list(security_service_blob_view_t *out_view);
  * @brief Replaces the stored trust list and bumps `trust_list_version`.
  *
  * Passing `trust_list == NULL` or `trust_list_length == 0` clears the trust
- * list and re-enters commissioning mode (mirrors into
- * `security_state_service`). No-op (returns true without writing) if the
- * supplied bytes are byte-identical to the current trust list.
+ * list. It never opens commissioning: production provisioning is through the
+ * separately authorized, finite commissioning window. No-op (returns true
+ * without writing) if the supplied bytes are byte-identical to the current
+ * trust list.
  *
  * @param trust_list New trust list bytes, or NULL to clear.
  * @param trust_list_length Length of @p trust_list, `<= SECURITY_SERVICE_TRUST_LIST_MAX_LEN`.
@@ -203,23 +208,33 @@ bool security_service_get_trust_list_version(uint32_t *out_version);
 /**
  * @brief Reports whether the device is in commissioning mode.
  *
- * Prefers the `security_state_service` mirror. Falls back to: "no store"
- * or "empty trust list" both imply commissioning mode is (conceptually)
- * active, since an OPC UA server with no trust list cannot validate client
- * certificates.
+ * This is a runtime-only finite window. It is false on every MCU boot and
+ * never becomes true merely because a trust list is empty or legacy Flash
+ * records contain a commissioning flag.
  */
 bool security_service_is_commissioning_mode(void);
 /**
  * @brief Sets commissioning mode.
  *
- * Rejects leaving commissioning mode (`enabled == false`) while the trust
- * list is empty, since that would leave the server unable to validate any
- * client certificate. No-op (returns true) if the mode is already as
- * requested.
- * @return false if disallowed by the trust-list-empty rule, or on Flash/state
- * sync failure.
+ * Opening requires an initialized store and a confirmed OTA boot window. It
+ * opens exactly `SECURITY_SERVICE_COMMISSIONING_WINDOW_SECONDS` from the
+ * monotonic boot clock and does not extend an already-open window. Closing
+ * also requires a confirmed OTA boot window. Neither operation writes Flash.
+ * The caller is responsible for authorization and for restarting endpoint
+ * configuration after a successful transition.
+ * @return false if the store is unavailable, the OTA boot is unconfirmed, or
+ * the monotonic deadline would overflow.
  */
 bool security_service_set_commissioning_mode(bool enabled);
+/**
+ * @brief Closes an expired commissioning window.
+ *
+ * Uses the monotonic boot clock. Unlike an explicit transition it always
+ * closes the window, including while an OTA candidate remains unconfirmed.
+ * @return true only when this call changed an open window to closed; callers
+ *         use that edge to rebuild the OPC UA endpoint configuration.
+ */
+bool security_service_expire_commissioning_window(void);
 /**
  * @brief Returns the epoch second of the most recent authentication
  * failure recorded since boot.

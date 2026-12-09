@@ -27,6 +27,7 @@
 #include "ota_layout.h"
 #include "pico/rand.h"
 #include "services/login_backoff.h"
+#include "services/ota_boot_window.h"
 #include "services/security_state_service.h"
 #include "pico/sha256.h"
 #include "pico/stdio.h"
@@ -37,7 +38,8 @@
 #define SECURITY_SERVICE_STORE_VERSION          1u
 #define SECURITY_SERVICE_DEFAULT_ADMIN_USER     "admin"
 #define SECURITY_SERVICE_DEFAULT_ADMIN_PASSWORD "admin"
-#define SECURITY_SERVICE_FLAG_COMMISSIONING_MODE (1u << 0u)
+#define SECURITY_SERVICE_COMMISSIONING_WINDOW_US \
+    ((uint64_t)SECURITY_SERVICE_COMMISSIONING_WINDOW_SECONDS * UINT64_C(1000000))
 
 #define fflush(_stream) stdio_flush()
 
@@ -61,8 +63,9 @@ typedef struct
  * @brief On-Flash layout of the security store, at
  * `OTA_LAYOUT_SECURITY_STORE_ORIGIN`. Validated by magic/version/length
  * bounds/CRC32 before use (`security_service_store_is_valid()`).
- * `reserved0` doubles as the commissioning-mode flag bitfield (see
- * `SECURITY_SERVICE_FLAG_COMMISSIONING_MODE`).
+ * `reserved0` may contain the legacy commissioning-mode flag from releases
+ * before v0.6.1. It is retained for record compatibility, but never opens the
+ * v0.6.1 runtime-only commissioning window.
  */
 typedef struct
 {
@@ -93,6 +96,10 @@ static security_service_auth_runtime_t g_unknown_auth_runtime = {0u, 0u};
 static uint32_t g_failed_login_count = 0u;
 /** Epoch second of the most recent authentication failure since boot; 0 means none recorded. */
 static uint32_t g_last_auth_failure_epoch_s = 0u;
+/** Runtime-only commissioning authorization. It is deliberately reset by init. */
+static bool g_commissioning_window_open = false;
+/** Exclusive monotonic deadline for the open commissioning window. */
+static uint64_t g_commissioning_deadline_us = 0u;
 /** Registered audit-event sink, or NULL; see `security_service_set_audit_callback()`. */
 static security_service_audit_callback_t g_audit_callback = NULL;
 /** Opaque context pointer passed through to `g_audit_callback`. */
@@ -134,31 +141,6 @@ static const security_service_store_t *security_service_store(void)
     }
 
     return security_service_flash_store();
-}
-
-/** @brief Reads the commissioning-mode bit out of the store's `reserved0` flags field. */
-static bool security_service_get_commissioning_flag(const security_service_store_t *store)
-{
-    return store != NULL &&
-           (store->reserved0 & SECURITY_SERVICE_FLAG_COMMISSIONING_MODE) != 0u;
-}
-
-/** @brief Sets/clears the commissioning-mode bit in a local store image (no Flash write performed here). */
-static void security_service_set_commissioning_flag(security_service_store_t *store, bool enabled)
-{
-    if (store == NULL)
-    {
-        return;
-    }
-
-    if (enabled)
-    {
-        store->reserved0 = (uint16_t)(store->reserved0 | SECURITY_SERVICE_FLAG_COMMISSIONING_MODE);
-    }
-    else
-    {
-        store->reserved0 = (uint16_t)(store->reserved0 & (uint16_t)~SECURITY_SERVICE_FLAG_COMMISSIONING_MODE);
-    }
 }
 
 /** @brief Current Unix epoch second, per `time_service`'s underlying `get_system_time()`. */
@@ -211,6 +193,9 @@ static void security_service_reset_all_runtime_state(void)
     security_service_reset_auth_runtime(&g_unknown_auth_runtime);
     g_failed_login_count = 0u;
     g_last_auth_failure_epoch_s = 0u;
+    /* A boot never restores commissioning from legacy Flash/state records. */
+    g_commissioning_window_open = false;
+    g_commissioning_deadline_us = 0u;
 }
 
 void security_service_audit_log(const char *event,
@@ -391,13 +376,12 @@ static void security_service_fill_random(uint8_t *buffer, size_t size)
     }
 }
 
-/** @brief Fills @p store with a zeroed, freshly-initialized security store (no users, no identity, commissioning mode on). */
+/** @brief Fills @p store with a zeroed, freshly-initialized security store. */
 static void security_service_reset_defaults(security_service_store_t *store)
 {
     memset(store, 0, sizeof(*store));
     store->magic = SECURITY_SERVICE_STORE_MAGIC;
     store->version = SECURITY_SERVICE_STORE_VERSION;
-    security_service_set_commissioning_flag(store, true);
 }
 
 /** @return Slot index of the user record matching @p username (case-sensitive, exact), or -1 if not found/invalid input. */
@@ -685,13 +669,11 @@ cleanup:
 /**
  * @brief Re-derives and commits `security_state_service`'s snapshot from a
  * `security_service` store image, called after every store mutation
- * (init, identity seed/update, trust-list update, commissioning-mode
- * change).
+ * (init, identity seed/update and trust-list update).
  *
- * Commissioning mode is forced true if @p store is NULL or has an empty
- * trust list (mirrors `security_service_is_commissioning_mode()`'s own
- * fallback rule). The active trust-generation counter is set to the
- * trust-list version only when a trust list is actually present (0
+ * Commissioning is runtime-only in v0.6.1, so this persisted legacy snapshot
+ * is always synchronized closed. The active trust-generation counter is set
+ * to the trust-list version only when a trust list is actually present (0
  * otherwise), and the pending trust-generation counter is always reset to 0
  * here — this function does not know about an in-flight
  * `security_trust_import_service` session's pending generation.
@@ -702,14 +684,11 @@ cleanup:
  */
 static bool security_service_sync_state_store(const security_service_store_t *store)
 {
-    const bool commissioning_mode = store == NULL ||
-                                    store->trust_list_length == 0u ||
-                                    security_service_get_commissioning_flag(store);
     const uint32_t trust_list_version = (store != NULL) ? store->trust_list_version : 0u;
     const uint32_t active_trust_generation =
         (store != NULL && store->trust_list_length > 0u) ? store->trust_list_version : 0u;
 
-    if (!security_state_service_init(commissioning_mode, trust_list_version))
+    if (!security_state_service_init(false, trust_list_version))
     {
         return false;
     }
@@ -724,7 +703,7 @@ static bool security_service_sync_state_store(const security_service_store_t *st
         return false;
     }
 
-    return security_state_service_set_commissioning_mode(commissioning_mode);
+    return security_state_service_set_commissioning_mode(false);
 }
 
 /**
@@ -782,6 +761,12 @@ bool security_service_init(void)
         g_security_store_ready = true;
         if (security_service_count_enabled_admins(flash_store) > 0u)
         {
+            if (ota_boot_window_is_unconfirmed())
+            {
+                return security_state_service_init(
+                    false,
+                    flash_store->trust_list_version);
+            }
             return security_service_sync_state_store(flash_store);
         }
 
@@ -844,12 +829,17 @@ bool security_service_seed_device_identity_if_missing(const uint8_t *certificate
     const security_service_store_t *store = security_service_store();
     security_service_store_t *image = NULL;
 
+    if (ota_boot_window_is_unconfirmed())
+    {
+        return false;
+    }
+
     if (security_service_has_device_identity())
     {
         return true;
     }
 
-    if (store == NULL ||
+    if (ota_boot_window_is_unconfirmed() || store == NULL ||
         certificate == NULL || private_key == NULL ||
         certificate_length == 0u || certificate_length > SECURITY_SERVICE_CERT_MAX_LEN ||
         private_key_length == 0u || private_key_length > SECURITY_SERVICE_KEY_MAX_LEN)
@@ -977,7 +967,8 @@ bool security_service_set_trust_list(const uint8_t *trust_list, size_t trust_lis
         ((trust_list_length == 0u) ||
          (trust_list != NULL && memcmp(store->trust_list, trust_list, trust_list_length) == 0));
 
-    if (store == NULL || trust_list_length > SECURITY_SERVICE_TRUST_LIST_MAX_LEN)
+    if (ota_boot_window_is_unconfirmed() || store == NULL ||
+        trust_list_length > SECURITY_SERVICE_TRUST_LIST_MAX_LEN)
     {
         return false;
     }
@@ -1001,11 +992,6 @@ bool security_service_set_trust_list(const uint8_t *trust_list, size_t trust_lis
     {
         memcpy(image->trust_list, trust_list, trust_list_length);
     }
-    else
-    {
-        security_service_set_commissioning_flag(image, true);
-    }
-
     if (!security_service_commit_store(image))
     {
         vPortFree(image);
@@ -1052,67 +1038,61 @@ bool security_service_get_trust_list_version(uint32_t *out_version)
 
 bool security_service_is_commissioning_mode(void)
 {
-    const security_service_store_t *store = security_service_store();
-    bool commissioning_mode = true;
-
-    if (security_state_service_get_commissioning_mode(&commissioning_mode))
-    {
-        return commissioning_mode;
-    }
-
-    if (store == NULL)
-    {
-        return true;
-    }
-
-    if (store->trust_list_length == 0u)
-    {
-        return true;
-    }
-
-    return security_service_get_commissioning_flag(store);
+    return g_commissioning_window_open;
 }
 
 bool security_service_set_commissioning_mode(bool enabled)
 {
     const security_service_store_t *store = security_service_store();
-    security_service_store_t *image = NULL;
+    const uint64_t now_us = security_service_now_us();
 
-    if (store == NULL)
+    if (ota_boot_window_is_unconfirmed() || store == NULL)
     {
         return false;
     }
 
-    if (!enabled && store->trust_list_length == 0u)
+    if (!enabled)
     {
-        return false;
+        if (!g_commissioning_window_open)
+        {
+            return true;
+        }
+
+        g_commissioning_window_open = false;
+        g_commissioning_deadline_us = 0u;
+        return true;
     }
 
-    if (security_service_is_commissioning_mode() == enabled)
+    /* Repeated administrative calls cannot extend a finite open window. */
+    if (g_commissioning_window_open)
     {
         return true;
     }
 
-    image = security_service_allocate_image(store);
-    if (image == NULL)
+    if (now_us > UINT64_MAX - SECURITY_SERVICE_COMMISSIONING_WINDOW_US)
     {
         return false;
     }
 
-    security_service_set_commissioning_flag(image, enabled);
-    if (!security_service_commit_store(image))
+    g_commissioning_deadline_us = now_us + SECURITY_SERVICE_COMMISSIONING_WINDOW_US;
+    g_commissioning_window_open = true;
+    return true;
+}
+
+bool security_service_expire_commissioning_window(void)
+{
+    if (!g_commissioning_window_open)
     {
-        vPortFree(image);
         return false;
     }
 
-    if (!security_service_sync_state_store(image))
+    if (security_service_now_us() < g_commissioning_deadline_us)
     {
-        vPortFree(image);
         return false;
     }
 
-    vPortFree(image);
+    g_commissioning_window_open = false;
+    g_commissioning_deadline_us = 0u;
     return true;
 }
 
@@ -1365,7 +1345,7 @@ bool security_service_add_user(const char *username,
     security_service_user_record_t *record = NULL;
     int index;
 
-    if (store == NULL ||
+    if (ota_boot_window_is_unconfirmed() || store == NULL ||
         !security_service_username_is_valid(username) ||
         !security_service_password_is_valid(password, password_length) ||
         role < SECURITY_ROLE_VIEWER || role > SECURITY_ROLE_ADMIN)
@@ -1414,7 +1394,8 @@ bool security_service_change_password(const char *username,
     security_service_store_t *image = NULL;
     int index;
 
-    if (store == NULL || !security_service_password_is_valid(new_password, new_password_length))
+    if (ota_boot_window_is_unconfirmed() || store == NULL ||
+        !security_service_password_is_valid(new_password, new_password_length))
     {
         return false;
     }
@@ -1458,7 +1439,8 @@ bool security_service_set_role(const char *username, security_user_role_t role)
     int index;
     const security_service_user_record_t *current_record;
 
-    if (store == NULL || role < SECURITY_ROLE_VIEWER || role > SECURITY_ROLE_ADMIN)
+    if (ota_boot_window_is_unconfirmed() || store == NULL ||
+        role < SECURITY_ROLE_VIEWER || role > SECURITY_ROLE_ADMIN)
     {
         return false;
     }
@@ -1507,7 +1489,7 @@ bool security_service_disable_user(const char *username)
     int index;
     const security_service_user_record_t *current_record;
 
-    if (store == NULL)
+    if (ota_boot_window_is_unconfirmed() || store == NULL)
     {
         return false;
     }
@@ -1555,7 +1537,7 @@ bool security_service_delete_user(const char *username)
     int index;
     const security_service_user_record_t *current_record;
 
-    if (store == NULL)
+    if (ota_boot_window_is_unconfirmed() || store == NULL)
     {
         return false;
     }

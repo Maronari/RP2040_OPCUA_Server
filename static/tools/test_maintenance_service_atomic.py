@@ -36,6 +36,7 @@ def main() -> int:
             str(root / "drivers" / "src" / "maintenance_journal_backend.c"),
             str(root / "services" / "src" / "maintenance_journal_codec.c"),
             str(source),
+            str(root / "static" / "tests" / "ota_boot_window_stub.c"),
             str(test_source),
             "-lm",
             "-o",

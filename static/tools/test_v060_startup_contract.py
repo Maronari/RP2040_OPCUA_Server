@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prove startup console normalization cannot conceal public model drift."""
 import pathlib
+from copy import deepcopy
 import unittest
 
 import verify_opcua_public_contract as contract
@@ -35,8 +36,20 @@ class StartupContractTests(unittest.TestCase):
         baseline = contract.public_inventory(contract.aggregate_baseline_source(
             root, '2a0bcd8027b37e176e3264f739ee70cfb105e64b'))
         current = contract.public_inventory(contract.aggregate_current_source(root))
-        self.assertEqual(current, baseline)
-        self.assertEqual(current['sha256'], contract.EXPECTED_V052_PUBLIC_INVENTORY_SHA256)
+        self.assertEqual(baseline['sha256'], contract.EXPECTED_V052_PUBLIC_INVENTORY_SHA256)
+        contract.assert_v060_ota_inventory(
+            root,
+            contract.public_inventory(contract.aggregate_v061_authorization_baseline_source(root)),
+        )
+        contract.assert_v061_authorization_inventory(root, current)
+
+    def test_v061_authorization_rejects_registration_drift(self):
+        root = pathlib.Path(__file__).resolve().parents[2]
+        current = contract.public_inventory(contract.aggregate_current_source(root))
+        changed = deepcopy(current)
+        changed['node_and_browse_calls'].append('UA_NODEID_STRING(1, "Unexpected")')
+        with self.assertRaises(SystemExit):
+            contract.assert_v061_authorization_inventory(root, changed)
 
 
 if __name__ == '__main__':

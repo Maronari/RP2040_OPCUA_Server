@@ -15,6 +15,7 @@
 #include "services/config_import_service.h"
 #include "services/config_service.h"
 #include "services/config_store_service.h"
+#include "services/ota_boot_window.h"
 
 #define CONFIG_RESET_SCOPE_ALL_KEEP_IDENTITY_TEXT "all_keep_identity"
 
@@ -50,7 +51,7 @@ const char *config_reset_service_scope_to_string(config_reset_scope_t scope)
 
 bool config_reset_service_execute(config_reset_scope_t scope)
 {
-    if (scope != CONFIG_RESET_SCOPE_ALL_KEEP_IDENTITY)
+    if (ota_boot_window_is_unconfirmed() || scope != CONFIG_RESET_SCOPE_ALL_KEEP_IDENTITY)
     {
         return false;
     }

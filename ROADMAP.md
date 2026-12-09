@@ -6,8 +6,16 @@
 > `2a0bcd8027b37e176e3264f739ee70cfb105e64b`. No local `v0.5.2` tag was present
 > during preparation on 2026-10-24.
 >
-> **First unreleased version:** `v0.6.0` — Signed OTA and Recoverable Boot.
-> Implementation plan: `docs/releases/v0.6.0.md`.
+> **First unreleased version:** `v0.6.1` — Security and Provisioning Hardening.
+> Implementation plan: `docs/releases/v0.6.1.md`.
+>
+> **Release-status maintenance (2026-12-08):** the owner confirmed completion
+> of v0.6.0 and authorized transition to v0.6.1. The v0.6.0 implementation
+> remains partly uncommitted; its release commit SHA is not established.
+> The v0.5.2 source baseline above remains the last identified committed
+> compatibility baseline. Unperformed hardware, UaExpert and GitHub signing
+> protection checks remain exceptions, not verified passes. Historical
+> acceptance boxes are retained without converting them into passes.
 >
 > **Release-status maintenance (2026-10-24):** the owner confirmed completion
 > of v0.5.2 and authorized this transition. Historical unchecked items and

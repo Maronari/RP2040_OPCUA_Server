@@ -34,6 +34,7 @@
 #include <FreeRTOS.h>
 
 #include "drivers/maintenance_journal_backend.h"
+#include "services/ota_boot_window.h"
 
 /** @brief Lifecycle phase of the single pending transaction, gating which operation may run next. */
 typedef enum
@@ -427,6 +428,11 @@ static maintenance_service_result_t maintenance_service_store_prepared(
         return MAINTENANCE_SERVICE_RESULT_INVALID_ARGUMENT;
     }
 
+    if (ota_boot_window_is_unconfirmed())
+    {
+        return MAINTENANCE_SERVICE_RESULT_RESOURCE_UNAVAILABLE;
+    }
+
     result = maintenance_service_lock();
     if (result != MAINTENANCE_SERVICE_RESULT_OK)
     {
@@ -775,6 +781,11 @@ maintenance_service_result_t maintenance_service_apply(
     maintenance_journal_backend_result_t journal_result;
     uint8_t inactive_index;
 
+    if (ota_boot_window_is_unconfirmed())
+    {
+        return MAINTENANCE_SERVICE_RESULT_RESOURCE_UNAVAILABLE;
+    }
+
     result = maintenance_service_lock();
     if (result != MAINTENANCE_SERVICE_RESULT_OK)
     {
@@ -858,6 +869,11 @@ maintenance_service_result_t maintenance_service_commit(
 {
     maintenance_service_result_t result;
     uint8_t inactive_index;
+
+    if (ota_boot_window_is_unconfirmed())
+    {
+        return MAINTENANCE_SERVICE_RESULT_RESOURCE_UNAVAILABLE;
+    }
 
     if (out_snapshot == NULL)
     {
@@ -1001,6 +1017,11 @@ maintenance_service_result_t maintenance_service_reset_journal_ex(
     maintenance_journal_record_t reset_record = {0};
     maintenance_journal_backend_result_t backend_result;
     bool already_empty;
+
+    if (ota_boot_window_is_unconfirmed())
+    {
+        return MAINTENANCE_SERVICE_RESULT_RESOURCE_UNAVAILABLE;
+    }
 
     if (out_outcome != NULL)
     {

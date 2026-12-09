@@ -860,11 +860,8 @@ enum
 #define MODEL_METHOD_CLEAR_CHANNEL_CONFIG "Device.Maintenance.ClearChannelConfig"
 #define MODEL_METHOD_LIST_DRIVERS "Device.Maintenance.ListDrivers"
 #define MODEL_METHOD_LIST_CONFIG_PRESETS "Device.Maintenance.ListConfigPresets"
-/* Deliberately prefixed with MODEL_METHOD_APPLY_CONFIG's own NodeId text
- * ("Device.Maintenance.ApplyConfig") -- model_required_role_for_method()
- * (model_access.c) matches that as a string PREFIX, so this method inherits
- * ApplyConfig's Operator role automatically; no model_access.c change
- * needed. */
+/* Keep this explicit NodeId in model_access.c's exact policy table.  New
+ * methods must not inherit authorization from a text prefix. */
 #define MODEL_METHOD_APPLY_CONFIG_PRESET "Device.Maintenance.ApplyConfigPreset"
 #define MODEL_METHOD_GET_CONFIG_STATE "Device.Maintenance.GetConfigState"
 #define MODEL_METHOD_EXPORT_CONFIG "Device.Maintenance.ExportConfig"
@@ -878,6 +875,8 @@ enum
 #define MODEL_METHOD_WRITE_FIRMWARE_CHUNK "Device.Maintenance.WriteFirmwareChunk"
 #define MODEL_METHOD_FINALIZE_FIRMWARE_UPDATE "Device.Maintenance.FinalizeFirmwareUpdate"
 #define MODEL_METHOD_ABORT_FIRMWARE_UPDATE "Device.Maintenance.AbortFirmwareUpdate"
+#define MODEL_METHOD_SET_FIRMWARE_MANIFEST "Device.Maintenance.SetFirmwareManifest"
+#define MODEL_METHOD_ACTIVATE_FIRMWARE_UPDATE "Device.Maintenance.ActivateFirmwareUpdate"
 #define MODEL_METHOD_ENTER_COMMISSIONING "Device.Security.EnterCommissioningMode"
 #define MODEL_METHOD_EXIT_COMMISSIONING "Device.Security.ExitCommissioningMode"
 #define MODEL_EVENT_TYPE_DEVICE "Types.Events.DeviceEvent"
@@ -1361,12 +1360,12 @@ UA_StatusCode model_require_session_role(void *session_context, security_user_ro
 /** @brief `model_require_session_role` specialized to `SECURITY_ROLE_ADMIN`. */
 UA_StatusCode model_require_admin_session(void *session_context, size_t output_size, UA_Variant *output);
 /**
- * @brief Central method-id-to-required-role policy table: maps a maintenance/
- *        security method NodeId to the minimum `security_user_role_t` allowed
- *        to call it (admin-only methods, `Device.Security.*`, maintenance
- *        workflow methods needing Service role, operator-level config
- *        methods, and a Viewer-level default).
- * @return `SECURITY_ROLE_ADMIN` if @p method_id is NULL.
+ * @brief Central method-id-to-required-role policy table: maps each registered
+ *        project method NodeId to the minimum `security_user_role_t` allowed
+ *        to call it, with exact entries for the supported Namespace 0
+ *        condition methods.
+ * @return `SECURITY_ROLE_ADMIN` if @p method_id is NULL or is not explicitly
+ *         authorized by the bounded policy table.
  * @note This and `model_required_role_for_write_kind` are the single
  *       centralized access-policy mapping in the codebase; see
  *       `docs/code/modules/opcua_model.md#access-control`.
@@ -1379,10 +1378,7 @@ security_user_role_t model_required_role_for_write_kind(model_node_kind_t kind);
 /** @brief `model_require_session_role` using the role resolved by
  *         `model_required_role_for_method` for @p method_id. */
 UA_StatusCode model_require_method_role(void *session_context, const UA_NodeId *method_id, size_t output_size, UA_Variant *output);
-/** @brief True for the small fixed set of methods (AddUser, ChangePassword,
- *         SetRole, DisableUser, DeleteUser, ResetMaintenanceJournal) that are
- *         always Admin-only regardless of `model_required_role_for_method`'s
- *         generic prefix rules. */
+/** @brief True when the bounded method policy requires the Admin role. */
 bool model_is_admin_only_method(const UA_NodeId *method_id);
 /**
  * @brief Copies a scalar `UA_String`-typed method-input @p value into
@@ -2523,6 +2519,12 @@ UA_StatusCode model_begin_firmware_update(UA_Server *server, const UA_NodeId *se
 UA_StatusCode model_write_firmware_chunk(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
 UA_StatusCode model_finalize_firmware_update(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
 UA_StatusCode model_abort_firmware_update(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
+/** @brief `Device.Maintenance.SetFirmwareManifest`: attaches the fixed 320-byte
+ *         signed manifest to the current OTA transfer. Admin-only. */
+UA_StatusCode model_set_firmware_manifest(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
+/** @brief `Device.Maintenance.ActivateFirmwareUpdate`: durably advances a
+ *         VERIFIED candidate, then defers reboot only after success. Admin-only. */
+UA_StatusCode model_activate_firmware_update(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
 /** @} */
 /** @brief `Device.Maintenance.ClearChannelConfig`: removes one channel's
  *         configuration slot via `config_service`, requiring a reboot to
@@ -2818,6 +2820,8 @@ UA_StatusCode model_add_begin_firmware_update_method_node(UA_Server *server, UA_
 UA_StatusCode model_add_write_firmware_chunk_method_node(UA_Server *server, UA_NodeId maintenance_folder_id);
 UA_StatusCode model_add_finalize_firmware_update_method_node(UA_Server *server, UA_NodeId maintenance_folder_id);
 UA_StatusCode model_add_abort_firmware_update_method_node(UA_Server *server, UA_NodeId maintenance_folder_id);
+UA_StatusCode model_add_set_firmware_manifest_method_node(UA_Server *server, UA_NodeId maintenance_folder_id);
+UA_StatusCode model_add_activate_firmware_update_method_node(UA_Server *server, UA_NodeId maintenance_folder_id);
 UA_StatusCode model_add_self_test_method_node(UA_Server *server, UA_NodeId maintenance_folder_id);
 UA_StatusCode model_add_clear_diagnostics_method_node(UA_Server *server, UA_NodeId maintenance_folder_id);
 UA_StatusCode model_add_set_trust_list_method_node(UA_Server *server, UA_NodeId security_folder_id);

@@ -63,6 +63,7 @@ def main() -> int:
             f"-I{root / 'drivers' / 'include'}",
             str(root / "services" / "src" / "benchmark_profile.c"),
             str(root / "services" / "src" / "config_service.c"),
+            str(root / "static" / "tests" / "ota_boot_window_stub.c"),
             str(test_dir / "benchmark_profile_config_service_test.c"),
             "-o", str(config_service_executable),
         ]

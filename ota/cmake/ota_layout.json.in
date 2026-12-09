@@ -14,7 +14,9 @@
   "constraints": {
     "erase_size_bytes": @OTA_FLASH_ERASE_SIZE_BYTES@,
     "program_size_bytes": @OTA_FLASH_PROGRAM_SIZE_BYTES@,
-    "boot2_reserved_size_bytes": @OTA_BOOT2_RESERVED_SIZE_BYTES@
+    "boot2_reserved_size_bytes": @OTA_BOOT2_RESERVED_SIZE_BYTES@,
+    "bank_payload_size_bytes": @OTA_BANK_PAYLOAD_SIZE_BYTES@,
+    "bank_manifest_size_bytes": @OTA_BANK_MANIFEST_SIZE_BYTES@
   },
   "regions": {
     "bootloader": {
@@ -30,6 +32,11 @@
     "bank_b": {
       "origin": "@OTA_BANK_B_ORIGIN_HEX@",
       "offset_bytes": @OTA_BANK_B_OFFSET_BYTES@,
+      "size_bytes": @OTA_BANK_SIZE_BYTES@
+    },
+    "bank_c": {
+      "origin": "@OTA_BANK_C_ORIGIN_HEX@",
+      "offset_bytes": @OTA_BANK_C_OFFSET_BYTES@,
       "size_bytes": @OTA_BANK_SIZE_BYTES@
     },
     "maintenance_journal": {

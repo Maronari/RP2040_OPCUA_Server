@@ -208,10 +208,9 @@ JSON; `ApplyConfigPreset` принимает имя одного из пресе
 `config_presets_apply()` — тот же самый конвейер транзакции
 validate→persist-staged→stop→activate→verify→commit/rollback, что и любая
 другая кандидатная конфигурация; отдельного пути применения не существует.
-Требуемая роль для `ApplyConfigPreset` — `SECURITY_ROLE_OPERATOR`
-(`model_access.c:409-415`, префиксное совпадение с
-`"Device.Maintenance.ApplyConfig"`, та же роль, что и у существующего
-`ApplyConfig`).
+Требуемая роль для `ApplyConfigPreset` — `SECURITY_ROLE_OPERATOR`.
+Она задана явно в таблице точных NodeId в `model_access.c`; совпадение
+префиксов не используется. См. [матрицу разрешений](../../security-permissions.md).
 
 <a id="access-control"></a>
 ## Контроль доступа
