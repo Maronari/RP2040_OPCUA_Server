@@ -208,6 +208,13 @@ bool model_session_get_role(const void *session_context, security_user_role_t *o
     return security_service_get_role(username, out_role);
 }
 
+bool model_session_has_factory_password(const void *session_context)
+{
+    const model_session_context_t *context = (const model_session_context_t *)session_context;
+
+    return context != NULL && context->factory_password_at_login;
+}
+
 const char *model_session_role_to_string(const void *session_context)
 {
     security_user_role_t role = SECURITY_ROLE_VIEWER;
@@ -430,14 +437,41 @@ UA_StatusCode model_require_session_role(void *session_context,
     return UA_STATUSCODE_GOOD;
 }
 
+/* v0.6.1 P1 (docs/security-operations-policy.md): an Admin session whose
+ * login used the factory password is refused every Admin-only method except
+ * ChangePassword.  Direct callback callers are audited here. open62541 Call
+ * requests are denied by getUserExecutableOnObject first and audited there. */
+static UA_StatusCode model_refuse_factory_password_session(void *session_context,
+                                                           size_t output_size,
+                                                           UA_Variant *output)
+{
+    char actor[SECURITY_SERVICE_USERNAME_MAX_LEN];
+
+    if (!model_session_has_factory_password(session_context))
+    {
+        return UA_STATUSCODE_GOOD;
+    }
+
+    security_service_audit_factory_password_block(model_session_actor_name(session_context, actor, sizeof(actor)));
+    model_set_boolean_method_output(output_size, output, false);
+    return UA_STATUSCODE_BADUSERACCESSDENIED;
+}
+
 UA_StatusCode model_require_admin_session(void *session_context,
                                                  size_t output_size,
                                                  UA_Variant *output)
 {
-    return model_require_session_role(session_context,
-                                      SECURITY_ROLE_ADMIN,
-                                      output_size,
-                                      output);
+    const UA_StatusCode status = model_require_session_role(session_context,
+                                                            SECURITY_ROLE_ADMIN,
+                                                            output_size,
+                                                            output);
+
+    if (status != UA_STATUSCODE_GOOD)
+    {
+        return status;
+    }
+
+    return model_refuse_factory_password_session(session_context, output_size, output);
 }
 
 /* Keep this table exhaustive for project method nodes registered from
@@ -604,6 +638,20 @@ security_user_role_t model_required_role_for_write_kind(model_node_kind_t kind)
     return SECURITY_ROLE_ADMIN;
 }
 
+/* v0.6.1 P1: the one Admin-only method a factory-password session may call. */
+static bool model_method_allowed_with_factory_password(const UA_NodeId *method_id)
+{
+    return model_required_role_for_method(method_id) != SECURITY_ROLE_ADMIN ||
+           model_method_role_policy_matches(method_id, MODEL_METHOD_CHANGE_PASSWORD);
+}
+
+static bool model_session_factory_password_blocks_method(const void *session_context,
+                                                         const UA_NodeId *method_id)
+{
+    return model_session_has_factory_password(session_context) &&
+           !model_method_allowed_with_factory_password(method_id);
+}
+
 /* Keep the UserExecutable advertisement aligned with the callback gate.  A
  * secure-session failure must not appear as an executable method that later
  * fails with BadSecurityModeInsufficient. */
@@ -619,7 +667,12 @@ static bool model_session_may_execute_method(const void *session_context,
     }
 #endif
 
-    return model_session_has_role(session_context, required_role);
+    if (!model_session_has_role(session_context, required_role))
+    {
+        return false;
+    }
+
+    return !model_session_factory_password_blocks_method(session_context, method_id);
 }
 
 UA_StatusCode model_require_method_role(void *session_context,
@@ -627,10 +680,18 @@ UA_StatusCode model_require_method_role(void *session_context,
                                                size_t output_size,
                                                UA_Variant *output)
 {
-    return model_require_session_role(session_context,
-                                      model_required_role_for_method(method_id),
-                                      output_size,
-                                      output);
+    const UA_StatusCode status = model_require_session_role(session_context,
+                                                            model_required_role_for_method(method_id),
+                                                            output_size,
+                                                            output);
+
+    if (status != UA_STATUSCODE_GOOD ||
+        !model_session_factory_password_blocks_method(session_context, method_id))
+    {
+        return status;
+    }
+
+    return model_refuse_factory_password_session(session_context, output_size, output);
 }
 
 bool model_is_admin_only_method(const UA_NodeId *method_id)
@@ -855,13 +916,12 @@ UA_StatusCode model_login_callback(const UA_String *user_name,
     {
         if (auth_result == SECURITY_AUTH_RESULT_LOCKED_OUT)
         {
-            printf("[OPC UA]\tLogin rejected for user '%s': locked retry_after_ms=%u\n",
-                   username,
+            printf("[OPC UA]\tLogin rejected: locked retry_after_ms=%u\n",
                    (unsigned)retry_after_ms);
         }
         else
         {
-            printf("[OPC UA]\tLogin rejected for user '%s'\n", username);
+            printf("[OPC UA]\tLogin rejected\n");
         }
         fflush(stdout);
         return UA_STATUSCODE_BADUSERACCESSDENIED;
@@ -932,6 +992,10 @@ UA_StatusCode model_activate_session_secure_wrapper(UA_Server *server,
                                       endpoint_description->securityMode != UA_MESSAGESECURITYMODE_NONE &&
                                       !UA_ByteString_equal(&endpoint_description->securityPolicyUri,
                                                            &UA_SECURITY_POLICY_NONE_URI);
+    char username[SECURITY_SERVICE_USERNAME_MAX_LEN];
+    wrapped_context->factory_password_at_login =
+        model_copy_session_username(wrapped_context, username, sizeof(username)) &&
+        security_service_user_has_factory_password(username);
     *session_context = wrapped_context;
     if (wrapped_context->secure_channel)
     {
@@ -1019,7 +1083,19 @@ UA_Boolean model_get_user_executable_on_object_wrapper(UA_Server *server,
         return false;
     }
 
-    return model_session_may_execute_method(session_context, method_id);
+    if (!model_session_may_execute_method(session_context, method_id))
+    {
+        if (model_session_factory_password_blocks_method(session_context, method_id))
+        {
+            char actor[SECURITY_SERVICE_USERNAME_MAX_LEN];
+
+            security_service_audit_factory_password_block(
+                model_session_actor_name(session_context, actor, sizeof(actor)));
+        }
+        return false;
+    }
+
+    return true;
 }
 
 /* Implementation note: beyond the header's anonymous-session summary, this

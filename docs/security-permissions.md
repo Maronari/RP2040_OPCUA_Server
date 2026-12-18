@@ -32,6 +32,49 @@ and a secure session because they mutate condition state. Every other
 namespace-0 method defaults to Admin until an explicit policy decision is
 added.
 
+## Configuration import authentication (v0.6.1)
+
+The import methods keep their roles and signatures. In addition,
+`ValidateImportedConfig` and `ApplyImportedConfig` require a signed
+`RP2CFG01` package (BeginConfigImport `schemaVersion` `0x80000001`) verified
+with a compiled-in configuration key, matching the running
+`productInstanceUri`, the hardware/firmware profile and a sequence above the
+persisted floor. An unsigned document is accepted only while the Admin-opened
+commissioning window is open, or in test-profile firmware; otherwise the result
+is `UNSIGNED_REJECTED`. The `Set*` maintenance methods and presets remain
+session-authorized and are not signed (owner decision D7,
+`releases/v0.6.1-signed-config-design.md`). A session role does not substitute
+for a package signature.
+
+## Factory password and password length (v0.6.1)
+
+An Admin session authenticated with the factory password (`admin`) may
+call only `Device.Maintenance.ChangePassword` among the Admin methods (the
+Admin row below and every method that defaults to Admin, such as unlisted
+namespace-0 methods). Every other Admin method returns `BadUserAccessDenied`, its Boolean output (if
+any) is false, the refusal is audited as `factory-password-block`, and
+`UserExecutable` reports the method as not executable. Operator and Service
+methods are unchanged. The restriction is captured when the session
+authenticates. Changing the password lets a newly authenticated session use
+Admin methods, while every existing factory session, including the one
+that changed the password, stays restricted until reauthentication. The rule re-arms after every security-store reseed
+(owner decision P1, `security-operations-policy.md`). `AddUser` and
+`ChangePassword` return `false` for passwords shorter than 8 bytes (P2).
+Client certificates outside their validity period are refused at connect with
+`BadCertificateTimeInvalid` while time quality is GOOD (P4). No NodeId,
+BrowseName or signature changes.
+
+## Certificate URI diagnostics (v0.6.1)
+
+The JSON returned by `Device.Maintenance.Security.GetCertificateState`
+(inside `metadata`) and `Device.Maintenance.Security.ExportCertificateMetadata`
+(Service role, unchanged) gains two keys after `applicationUri`:
+`certificateApplicationUri` (first URI SAN of the stored certificate, empty
+when absent, longer than 127 bytes or not printable ASCII) and
+`applicationUriMatches` (true only when any URI SAN equals the ApplicationUri).
+Existing keys are unchanged. No NodeId, BrowseName or signature changes
+(`releases/v0.6.1-application-uri-design.md`, U3).
+
 ## Custom method matrix
 
 | Minimum role | Exact NodeIds |
@@ -49,8 +92,13 @@ cannot accidentally lower their access requirement.
 The following writable node kinds require Operator: generic channel `Value`,
 asset identifier, legacy temperature update/history intervals, timezone offset,
 and the staged sampling, publish-period, temperature offset/scale, high-alarm,
-and high-high-alarm configuration fields.  A writable channel value also
-requires a secure session even for a role otherwise sufficient.
+and high-high-alarm configuration fields.  Every writable custom DataSource
+node, not only channel values, also requires a secure session even for a role
+otherwise sufficient: `model_write_value` rejects an insecure write with
+`BadSecurityModeInsufficient` before dispatch and `UserAccessLevel` strips the
+write bits.  Only the explicit benchmark `SecurityPolicy#None` test profile
+(`RP2_BENCHMARK_PROFILE_ENABLED && RP2_BENCHMARK_SECURITY_NONE`) omits this
+secure-channel check; role checks still apply there.
 
 Every other writable custom node kind is Admin-only.  This default is
 intentional: adding a new writable node requires an explicit policy-table entry

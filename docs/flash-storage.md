@@ -110,3 +110,21 @@ writer and its read-only pre-config-store importer
 (`flash_storage_driver_load_partial()`) were removed, for the same reason as
 the two-slot migration gap above -- no device this project ships is ever
 field-upgraded from that old an image.
+
+<a id="audit-journal"></a>
+## Security audit journal (v0.6.1)
+
+Trust slot 1 (`0xfd0000`-`0xfdffff`, 16 sectors) holds the persistent security
+audit journal (`drivers/src/audit_journal_backend.c`). Identity slot 1 and
+trust slot 0 hold the v0.6.1 security transaction record; identity slot 0 is
+the legacy record kept as migration input. No region moved.
+
+Each record is one 256-byte page, programmed once and verified by read-back;
+a page is erased, valid (magic `"AUD1"` and CRC-32) or invalid. The ring
+erases the oldest sector when the head enters it, so at least 240 newest
+records are kept, and it never erases the sector holding the newest record.
+Factory and configuration resets do not erase it. Writes go through the Flash
+operation coordinator from the low-priority `AuditTask`, never from the task
+that raised the event, and stop while the OTA boot is unconfirmed. See
+`docs/releases/v0.6.1-audit-journal-design.md` for the record layout, the
+rate limit and the wear budget.

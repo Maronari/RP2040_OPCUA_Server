@@ -122,7 +122,12 @@ class FlashPrerequisiteTests(unittest.TestCase):
             # drivers/src/config_transaction_backend.c, which is the actual
             # coordinator-serialized writer now.
             ROOT / "drivers/src/config_transaction_backend.c",
-            ROOT / "services/src/security_service.c",
+            # v0.6.1 step 5: the audit journal ring in trust slot 1.
+            ROOT / "drivers/src/audit_journal_backend.c",
+            # v0.6.1: services/src/security_service.c no longer writes Flash
+            # itself; its transactional record goes through
+            # config_transaction_backend.c (listed above) via
+            # config_transaction_backend_init_security_flash().
             ROOT / "services/src/security_state_service.c",
         )
         for path in writers:
@@ -132,6 +137,18 @@ class FlashPrerequisiteTests(unittest.TestCase):
                 r"flash_operation_(erase_sector|program_page)",
                 str(path.relative_to(ROOT)),
             )
+
+    def test_security_store_has_no_direct_flash_writer(self):
+        # v0.6.1: a direct erase/program in security_service.c would bypass
+        # the transactional record and reintroduce the torn-write reseed.
+        source = (ROOT / "services/src/security_service.c").read_text(encoding="utf-8")
+        self.assertNotRegex(source, r"flash_operation_(erase_sector|program_page)\s*\(")
+        self.assertIn("config_transaction_backend_stage(", source)
+        self.assertIn("config_transaction_backend_commit(", source)
+        backend = (ROOT / "drivers/src/config_transaction_backend.c").read_text(encoding="utf-8")
+        self.assertIn("OTA_LAYOUT_SECURITY_IDENTITY_SLOT_1_OFFSET_BYTES", backend)
+        self.assertNotIn("OTA_LAYOUT_SECURITY_IDENTITY_SLOT_0_OFFSET_BYTES", backend)
+        self.assertNotIn("OTA_LAYOUT_SECURITY_TRUST_SLOT_1_OFFSET_BYTES", backend)
 
     def test_coordinator_failure_and_nesting_policy(self):
         source = (ROOT / "drivers/src/flash_operation_coordinator.c").read_text(encoding="utf-8")

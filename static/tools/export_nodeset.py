@@ -30,6 +30,7 @@ try:
     from asyncua.common.xmlexporter import XmlExporter
     from asyncua.crypto import security_policies
     from asyncua.crypto.cert_gen import setup_self_signed_certificate
+    from cryptography import x509
     from cryptography.x509.oid import ExtendedKeyUsageOID
 except ImportError:
     print("ERROR: asyncua library not installed")
@@ -370,6 +371,21 @@ async def ensure_client_certificate(cert_path, key_path, app_uri):
     )
 
 
+def client_certificate_application_uri(cert_path):
+    """First URI SAN of a client certificate (DER or PEM), or None."""
+    try:
+        encoded = Path(cert_path).read_bytes()
+        try:
+            certificate = x509.load_der_x509_certificate(encoded)
+        except ValueError:
+            certificate = x509.load_pem_x509_certificate(encoded)
+        san = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        uris = san.get_values_for_type(x509.UniformResourceIdentifier)
+    except (OSError, ValueError, x509.ExtensionNotFound):
+        return None
+    return uris[0] if uris else None
+
+
 async def configure_client_security(client, args):
     if not args.username:
         return None
@@ -381,6 +397,13 @@ async def configure_client_security(client, args):
 
     if (client_cert is None) != (client_key is None):
         raise ValueError("Use both --client-cert and --client-key together")
+    if client_cert is not None:
+        # v0.6.1 devices require the session ApplicationUri to match the
+        # certificate's URI SAN, so an explicit certificate supplies it.
+        cert_uri = client_certificate_application_uri(client_cert)
+        if cert_uri is None:
+            raise ValueError(f"{client_cert} has no URI subjectAltName to use as the ApplicationUri")
+        client.application_uri = cert_uri
 
     if client_cert is None and not args.no_auto_client_cert:
         base_dir = Path(tempfile.gettempdir()) / "rp2040_opcua_export"

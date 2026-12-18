@@ -5,6 +5,83 @@ This file tracks the firmware release line through owner-confirmed completed
 Git tags, so annotated tags are reported by their target commit SHA rather than
 the tag-object SHA.
 
+## v0.6.1 (unreleased, in progress)
+
+Reference and industrial Debug builds, reference cppcheck and focused host tests passed.
+Build metadata still reports `0.6.0`. Board and live client checks remain open.
+
+- Preserve stored PEM identities and their fallback across server startup.
+- Require fresh authentication after changing the factory password. Audit
+  blocked calls and omit submitted names from login rejection messages.
+- Close committed imports and rebuild the server if AMB refresh fails.
+- Retry the journal recovery marker independently of the boot record.
+- Controlled server restarts complete in-process again: lwIP sockets now start
+  at descriptor 1 (`LWIP_SOCKET_OFFSET`). The OPC UA listener was fd 0, which
+  open62541 treats as "no connection" and never closed on shutdown, so every
+  restart (commissioning Enter/Exit, structural configuration commits) kept
+  accepting clients and ended in the 8 s hard-reboot fallback, which also
+  closed the RAM-only commissioning window (bench run 2026-12-13).
+- PSRAM allocator: free bytes are tracked incrementally and locked frees are
+  merged into the address-ordered free list in sorted batches of 64. Freeing
+  the nodestore on a controlled restart took 6 min 06 s and the rebuild 78 s
+  on the reference board; with the fix 3.7 s and 16 s (bench 2026-12-17).
+  Batched blocks count as used until merged, like lock-timeout frees.
+- `verify_security_policy.py commissioning` reads `Device.Diagnostics.UptimeSec`
+  and fails any verdict reached across an unrequested device reboot;
+  `--reboot` must see a real reboot. `cert-generate` defaults to asyncua's
+  client ApplicationUri so its certificates work with `stage_trust.py`.
+- `verify_security_policy.py lockout` times only ActivateSession, on secure
+  channels opened beforehand: the 4-6 s handshake on the reference board made
+  the 4 s backoff probe inconclusive. `rotate_identity.build_client` is the
+  configured, unconnected client behind `connect_client`.
+- `stage_config.py` takes the session ApplicationUri from an explicit
+  `--client-cert` (its URI SAN), which v0.6.1 devices require to match;
+  a certificate without a URI SAN is refused. `export_nodeset.py` does the same.
+
+- Exhaustive method/write authorization matrix and a commissioning window that
+  only an Admin opens, for 900 s on the monotonic clock
+  (`docs/security-permissions.md`).
+- Power-loss-safe identity and trust-list rotation with a confirmed fallback
+  (`docs/releases/v0.6.1-rotation-design.md`).
+- Signed `RP2CFG01` configuration import with replay protection; unsigned
+  import only in the commissioning window or test profiles; export fails
+  closed on credentials in URLs (`docs/releases/v0.6.1-signed-config-design.md`).
+- Bounded persistent security audit journal in trust slot 1, with unknown
+  login names redacted (`docs/releases/v0.6.1-audit-journal-design.md`).
+- Operational policy (`docs/security-operations-policy.md`): Admin methods
+  except `ChangePassword` are refused while an account has the factory
+  password; new passwords need 8 bytes; client certificate validity is
+  enforced while SNTP time is trusted; build assets seed an empty store only;
+  OTA release builds refuse an embedded device private key. The SWD admin
+  recovery procedure is documented but not verified on hardware.
+- ApplicationUri and server certificate
+  (`docs/releases/v0.6.1-application-uri-design.md`): the certificate's URI
+  SAN is compared with the server ApplicationUri at every server start; a
+  mismatch is logged and audited once per state (`identity-uri-mismatch`)
+  without stopping the start. `GetCertificateState`/`ExportCertificateMetadata`
+  JSON gains `certificateApplicationUri` and `applicationUriMatches` (existing
+  keys unchanged; reviewed contract inventory `1ed8771b…`).
+  `rotate_identity.py generate` issues an RSA-2048 self-signed OPC UA
+  certificate for the device URI; `import` refuses a mismatched certificate
+  before upload (`--allow-uri-mismatch` for negative tests only).
+- Bench verification tool `static/tools/verify_security_policy.py` for P1–P4,
+  commissioning and P6 configure tests, with a runbook
+  (`docs/releases/v0.6.1-bench-policy-verification-design.md`). The USB/SWD
+  admin preprovisioning selected on 2026-12-09 is superseded by P1 for v0.6.1.
+- Review fixes (2026-12-13, F01–F10): `cert-connect` requires the exact
+  rejection status; bench users are always cleaned up; secrets are scrubbed
+  before printing; device commands require the trusted client and server
+  certificates; every backoff step and the 900 s window bound are measured;
+  the session ApplicationUri follows the client certificate; the ApplicationUri
+  check requires exactly one complete certificate (signature fields included);
+  generated keys get an owner-only ACL on Windows; the P7 audit criterion was
+  corrected.
+- Second review fixes (N01–N08): Windows key files get a verified
+  single-entry DACL; escaped secret forms are scrubbed; cleanup survives
+  individual failures; the tool never closes a commissioning window it did
+  not open; lockout and commissioning timing options are bounded; P7 allows
+  ring eviction; P4 separates client status from device reason.
+
 ## v0.6.0 (unreleased)
 
 - Add the T1 native fixed-format signed-manifest and streamed image verifier

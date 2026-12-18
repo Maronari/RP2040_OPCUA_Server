@@ -36,6 +36,13 @@
 #define PSRAM_BLOCK_PENDING_FREE 1u
 #define PSRAM_BLOCK_REALLOC_RESERVED 2u
 #define PSRAM_LOCK_TIMEOUT_TICKS pdMS_TO_TICKS(10u)
+/* Frees taken under the mutex are queued on the intrusive pending list and
+ * merged into the address-ordered free list in sorted batches of at most
+ * this many blocks (or earlier, by the next malloc/stats call).  One batch
+ * costs O(k log k) plus a single free-list pass instead of k passes: tearing
+ * down the OPC UA nodestore (tens of thousands of frees) took minutes with
+ * per-free insertion.  Queued blocks stay arena-used until merged. */
+#define PSRAM_FREE_BATCH 64u
 
 #if defined(RP2_BOARD_PSRAM_CS_PIN)
 #define PSRAM_CS_PIN RP2_BOARD_PSRAM_CS_PIN
@@ -59,6 +66,17 @@ typedef struct psram_block
 
 static psram_block_t *g_free_list;
 static psram_block_t *g_pending_free_list;
+static size_t g_pending_free_count;
+/* Sum of block->size over g_free_list, maintained on every split, link and
+ * coalesce so hot paths never walk the list for accounting. */
+static size_t g_free_bytes;
+#if defined(PSRAM_ALLOCATOR_TEST_HOOKS)
+#include <assert.h>
+static size_t g_walk_steps;
+#define PSRAM_COUNT_WALK_STEP() (++g_walk_steps)
+#else
+#define PSRAM_COUNT_WALK_STEP() ((void)0)
+#endif
 #if defined(PSRAM_ALLOCATOR_TEST_HOOKS)
 static uintptr_t g_psram_base = PSRAM_ALLOCATOR_BASE_ADDR;
 #else
@@ -400,6 +418,8 @@ static void psram_heap_reset(size_t psram_size)
     g_free_list->free = 1u;
     g_free_list->pending_free = 0u;
     g_pending_free_list = NULL;
+    g_pending_free_count = 0u;
+    g_free_bytes = g_free_list->size;
     memset(&g_stats, 0, sizeof(g_stats));
     g_stats.compiled = true;
     g_stats.ready = true;
@@ -408,28 +428,29 @@ static void psram_heap_reset(size_t psram_size)
 
 static size_t psram_free_size_locked(void)
 {
+#if defined(PSRAM_ALLOCATOR_TEST_HOOKS)
     size_t total = 0u;
     for (psram_block_t *block = g_free_list; block != NULL; block = block->next)
     {
         total += block->size;
     }
-    return total;
+    assert(total == g_free_bytes);
+#endif
+    return g_free_bytes;
 }
 
-static void psram_insert_free_block(psram_block_t *block)
+/* Link @p block between @p prev and @p cur (prev < block < cur, both may be
+ * NULL) and coalesce with either neighbour.  Returns the free block that now
+ * contains @p block, so a sorted batch can continue from it. */
+static psram_block_t *psram_link_free_block(psram_block_t *prev,
+                                            psram_block_t *cur,
+                                            psram_block_t *block)
 {
-    psram_block_t *prev = NULL;
-    psram_block_t *cur = g_free_list;
-
     block->free = 1u;
     block->pending_free = 0u;
     block->requested_size = 0u;
-    while (cur != NULL && cur < block)
-    {
-        prev = cur;
-        cur = cur->next;
-    }
     block->next = cur;
+    g_free_bytes += block->size;
     if (prev == NULL)
     {
         g_free_list = block;
@@ -443,31 +464,85 @@ static void psram_insert_free_block(psram_block_t *block)
     {
         block->size += sizeof(psram_block_t) + block->next->size;
         block->next = block->next->next;
+        g_free_bytes += sizeof(psram_block_t);
     }
     if (prev != NULL && ((uint8_t *)(prev + 1) + prev->size) == (uint8_t *)block)
     {
         prev->size += sizeof(psram_block_t) + block->size;
         prev->next = block->next;
+        g_free_bytes += sizeof(psram_block_t);
+        return prev;
     }
+    return block;
+}
+
+/* Stable merge sort of an intrusive singly linked list by address. */
+static psram_block_t *psram_sort_by_address(psram_block_t *list)
+{
+    if (list == NULL || list->next == NULL)
+    {
+        return list;
+    }
+    psram_block_t *slow = list;
+    psram_block_t *fast = list->next;
+    while (fast != NULL && fast->next != NULL)
+    {
+        slow = slow->next;
+        fast = fast->next->next;
+    }
+    psram_block_t *second = slow->next;
+    slow->next = NULL;
+    psram_block_t *a = psram_sort_by_address(list);
+    psram_block_t *b = psram_sort_by_address(second);
+    psram_block_t head = {0};
+    psram_block_t *tail = &head;
+    while (a != NULL && b != NULL)
+    {
+        if (a < b)
+        {
+            tail->next = a;
+            a = a->next;
+        }
+        else
+        {
+            tail->next = b;
+            b = b->next;
+        }
+        tail = tail->next;
+    }
+    tail->next = (a != NULL) ? a : b;
+    return head.next;
 }
 
 static void psram_drain_pending_frees(void)
 {
     psram_block_t *pending = NULL;
 
-    /* A timed-out psram_free() enqueues while another task owns the mutex.
-     * Detach the intrusive list atomically, then coalesce it while still
-     * holding the allocator mutex. */
+    /* Pending blocks come from timed-out psram_free() calls (enqueued while
+     * another task owned the mutex) and from batched locked frees.  Detach
+     * the intrusive list atomically, then merge it, sorted, in one pass over
+     * the free list while still holding the allocator mutex. */
     taskENTER_CRITICAL();
     pending = g_pending_free_list;
     g_pending_free_list = NULL;
+    g_pending_free_count = 0u;
     taskEXIT_CRITICAL();
 
+    pending = psram_sort_by_address(pending);
+    psram_block_t *prev = NULL;
+    psram_block_t *cur = g_free_list;
     while (pending != NULL)
     {
         psram_block_t *block = pending;
         pending = block->next;
-        psram_insert_free_block(block);
+        while (cur != NULL && cur < block)
+        {
+            PSRAM_COUNT_WALK_STEP();
+            prev = cur;
+            cur = cur->next;
+        }
+        prev = psram_link_free_block(prev, cur, block);
+        cur = prev->next;
     }
 }
 
@@ -603,6 +678,8 @@ bool psram_allocator_test_init(void *arena, size_t arena_size)
     g_psram_base = (uintptr_t)arena;
     g_psram_total_size = arena_size;
     g_pending_free_list = NULL;
+    g_pending_free_count = 0u;
+    g_walk_steps = 0u;
     g_psram_mutex = xSemaphoreCreateMutexStatic(&g_psram_mutex_storage);
     g_psram_mutex_initialized = g_psram_mutex != NULL;
     if (!g_psram_mutex_initialized)
@@ -613,6 +690,13 @@ bool psram_allocator_test_init(void *arena, size_t arena_size)
     psram_heap_reset(arena_size);
     g_psram_ready = true;
     return true;
+}
+#endif
+
+#if defined(PSRAM_ALLOCATOR_TEST_HOOKS)
+size_t psram_allocator_test_walk_steps(void)
+{
+    return g_walk_steps;
 }
 #endif
 
@@ -698,9 +782,11 @@ static void *psram_malloc_internal(size_t size, size_t replacing_requested_bytes
     psram_block_t *block = g_free_list;
     while (block != NULL)
     {
+        PSRAM_COUNT_WALK_STEP();
         if (block->free != 0u && block->size >= aligned_size)
         {
             const size_t remaining = block->size - aligned_size;
+            g_free_bytes -= block->size;
             if (remaining >= (sizeof(psram_block_t) + PSRAM_MIN_SPLIT_SIZE))
             {
                 psram_block_t *next =
@@ -713,6 +799,7 @@ static void *psram_malloc_internal(size_t size, size_t replacing_requested_bytes
                 next->pending_free = 0u;
                 block->size = aligned_size;
                 block->next = next;
+                g_free_bytes += next->size;
             }
 
             if (prev == NULL)
@@ -737,7 +824,7 @@ static void *psram_malloc_internal(size_t size, size_t replacing_requested_bytes
             {
                 g_stats.peak_requested_bytes_in_use = g_stats.requested_bytes_in_use;
             }
-            const size_t used = g_psram_total_size - psram_free_size_locked();
+            const size_t used = g_psram_total_size - g_free_bytes;
             g_stats.used_bytes = used;
             if (used > g_stats.peak_used_bytes)
             {
@@ -847,6 +934,7 @@ static void psram_free_internal(void *ptr,
             block->pending_free = PSRAM_BLOCK_PENDING_FREE;
             block->next = g_pending_free_list;
             g_pending_free_list = block;
+            ++g_pending_free_count;
             if (count_public_operation)
             {
                 psram_counter_increment(&g_stats.successful_frees,
@@ -889,13 +977,22 @@ static void psram_free_internal(void *ptr,
     {
         g_stats.requested_bytes_in_use -= block->requested_size;
     }
-    psram_insert_free_block(block);
+    bool drain = false;
+    taskENTER_CRITICAL();
+    block->next = g_pending_free_list;
+    g_pending_free_list = block;
+    drain = ++g_pending_free_count >= PSRAM_FREE_BATCH;
+    taskEXIT_CRITICAL();
+    if (drain)
+    {
+        psram_drain_pending_frees();
+    }
     if (count_public_operation)
     {
         psram_counter_increment(&g_stats.successful_frees,
                                 &g_stats.successful_frees_wrap_count);
     }
-    g_stats.used_bytes = g_psram_total_size - psram_free_size_locked();
+    g_stats.used_bytes = g_psram_total_size - g_free_bytes;
     psram_unlock();
 }
 

@@ -955,6 +955,13 @@ static config_validate_service_result_t config_json_parse_mqtt_object(config_jso
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
     result = config_json_expect_named_string(reader, false, "brokerUrl", "mqtt.brokerUrl", candidate->mqtt_broker_url, sizeof(candidate->mqtt_broker_url));
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    if (config_validate_service_url_has_credentials(candidate->mqtt_broker_url))
+    {
+        /* v0.6.1 D6: credentials would be persisted and exported verbatim. */
+        return config_json_reader_fail(reader,
+                                       CONFIG_VALIDATE_RESULT_CREDENTIALS_IN_URL,
+                                       "mqtt.brokerUrl must not contain credentials");
+    }
     result = config_json_expect_named_string(reader, false, "topicRoot", "mqtt.topicRoot", candidate->mqtt_topic_root, sizeof(candidate->mqtt_topic_root));
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
     return config_json_reader_expect_char(reader, '}', "mqtt object");
@@ -1658,22 +1665,71 @@ const char *config_validate_service_result_to_string(config_validate_service_res
     case CONFIG_VALIDATE_RESULT_RESOURCE_CONFLICT: return "RESOURCE_CONFLICT";
     case CONFIG_VALIDATE_RESULT_UNSUPPORTED_VALUE_TYPE: return "UNSUPPORTED_VALUE_TYPE";
     case CONFIG_VALIDATE_RESULT_UNKNOWN_DRIVER: return "UNKNOWN_DRIVER";
+    case CONFIG_VALIDATE_RESULT_UNSIGNED_REJECTED: return "UNSIGNED_REJECTED";
+    case CONFIG_VALIDATE_RESULT_PACKAGE_INVALID: return "PACKAGE_INVALID";
+    case CONFIG_VALIDATE_RESULT_UNKNOWN_KEY: return "UNKNOWN_KEY";
+    case CONFIG_VALIDATE_RESULT_SIGNATURE_INVALID: return "SIGNATURE_INVALID";
+    case CONFIG_VALIDATE_RESULT_PAYLOAD_HASH_MISMATCH: return "PAYLOAD_HASH_MISMATCH";
+    case CONFIG_VALIDATE_RESULT_WRONG_TARGET: return "WRONG_TARGET";
+    case CONFIG_VALIDATE_RESULT_INCOMPATIBLE_PROFILE: return "INCOMPATIBLE_PROFILE";
+    case CONFIG_VALIDATE_RESULT_REPLAYED: return "REPLAYED";
+    case CONFIG_VALIDATE_RESULT_VERIFIER_BUSY: return "VERIFIER_BUSY";
+    case CONFIG_VALIDATE_RESULT_NO_CONFIG_KEYS: return "NO_CONFIG_KEYS";
+    case CONFIG_VALIDATE_RESULT_CREDENTIALS_IN_URL: return "CREDENTIALS_IN_URL";
     default: return "UNKNOWN";
     }
 }
 
-config_validate_service_result_t config_validate_service_validate_imported(config_validate_service_report_t *out_report,
-                                                                          device_profile_config_t *out_candidate)
+void config_validate_service_set_import_report(config_validate_service_report_t *out_report,
+                                               config_validate_service_result_t result,
+                                               uint32_t schema_version,
+                                               uint32_t payload_size,
+                                               uint32_t payload_crc32,
+                                               const char *message)
+{
+    config_validate_service_set_report(out_report, result, schema_version, payload_size, payload_crc32, message);
+}
+
+bool config_validate_service_url_has_credentials(const char *url)
+{
+    const char *authority = url;
+    const char *scheme_end;
+
+    if (url == NULL)
+    {
+        return false;
+    }
+    scheme_end = strstr(url, "://");
+    if (scheme_end != NULL)
+    {
+        authority = scheme_end + 3;
+    }
+    for (const char *cursor = authority; *cursor != '\0'; ++cursor)
+    {
+        if (*cursor == '/' || *cursor == '?' || *cursor == '#')
+        {
+            return false;
+        }
+        if (*cursor == '@')
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+config_validate_service_result_t config_validate_service_check_import_session(
+    config_validate_service_report_t *out_report,
+    const uint8_t **out_payload,
+    size_t *out_payload_size,
+    uint32_t *out_payload_crc32,
+    uint32_t *out_schema_version)
 {
     config_import_service_status_t import_status = {0};
     const uint8_t *payload = NULL;
     size_t payload_size = 0u;
     uint32_t payload_crc32 = 0u;
     uint32_t schema_version = 0u;
-    uint32_t effective_schema_version = 0u;
-    device_profile_config_t candidate = {0};
-    char message[CONFIG_VALIDATE_SERVICE_MESSAGE_MAX_LEN] = {0};
-    config_validate_service_result_t result;
 
     config_import_service_get_status(&import_status);
     if (!import_status.session_active)
@@ -1717,7 +1773,34 @@ config_validate_service_result_t config_validate_service_validate_imported(confi
         return CONFIG_VALIDATE_RESULT_INTERNAL_ERROR;
     }
 
-    effective_schema_version = schema_version;
+    if (out_payload != NULL) *out_payload = payload;
+    if (out_payload_size != NULL) *out_payload_size = payload_size;
+    if (out_payload_crc32 != NULL) *out_payload_crc32 = payload_crc32;
+    if (out_schema_version != NULL) *out_schema_version = schema_version;
+    return CONFIG_VALIDATE_RESULT_OK;
+}
+
+config_validate_service_result_t config_validate_service_validate_payload(
+    const uint8_t *payload,
+    size_t payload_size,
+    uint32_t schema_version,
+    uint32_t report_size,
+    uint32_t report_crc32,
+    config_validate_service_report_t *out_report,
+    device_profile_config_t *out_candidate)
+{
+    uint32_t effective_schema_version = schema_version;
+    device_profile_config_t candidate = {0};
+    char message[CONFIG_VALIDATE_SERVICE_MESSAGE_MAX_LEN] = {0};
+    config_validate_service_result_t result;
+
+    if (payload == NULL || payload_size == 0u)
+    {
+        config_validate_service_set_report(out_report, CONFIG_VALIDATE_RESULT_INVALID_SIZE, schema_version,
+                                           report_size, report_crc32, "config payload is empty");
+        return CONFIG_VALIDATE_RESULT_INVALID_SIZE;
+    }
+
     if (config_validate_service_detect_json_payload(payload, payload_size))
     {
         result = config_validate_service_parse_json_payload(payload,
@@ -1745,8 +1828,8 @@ config_validate_service_result_t config_validate_service_validate_imported(confi
     config_validate_service_set_report(out_report,
                                        result,
                                        effective_schema_version,
-                                       (uint32_t)payload_size,
-                                       payload_crc32,
+                                       report_size,
+                                       report_crc32,
                                        message);
     if (result == CONFIG_VALIDATE_RESULT_OK && out_candidate != NULL)
     {
@@ -1754,6 +1837,30 @@ config_validate_service_result_t config_validate_service_validate_imported(confi
     }
 
     return result;
+}
+
+config_validate_service_result_t config_validate_service_validate_imported(config_validate_service_report_t *out_report,
+                                                                          device_profile_config_t *out_candidate)
+{
+    const uint8_t *payload = NULL;
+    size_t payload_size = 0u;
+    uint32_t payload_crc32 = 0u;
+    uint32_t schema_version = 0u;
+    const config_validate_service_result_t session_result =
+        config_validate_service_check_import_session(out_report, &payload, &payload_size, &payload_crc32,
+                                                     &schema_version);
+
+    if (session_result != CONFIG_VALIDATE_RESULT_OK)
+    {
+        return session_result;
+    }
+    return config_validate_service_validate_payload(payload,
+                                                    payload_size,
+                                                    schema_version,
+                                                    (uint32_t)payload_size,
+                                                    payload_crc32,
+                                                    out_report,
+                                                    out_candidate);
 }
 
 bool config_validate_service_write_report_json(char *buffer,

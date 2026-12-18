@@ -66,6 +66,7 @@ add_library(FIRMWARE_DRIVERS STATIC
         src/maintenance_journal_backend.c
         src/history_flash_backend.c
         src/config_transaction_backend.c
+        src/audit_journal_backend.c
         ../services/src/maintenance_journal_codec.c
         src/led_driver.c
         src/platform_clock.c

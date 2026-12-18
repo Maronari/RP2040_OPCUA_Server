@@ -773,57 +773,106 @@ const config_transaction_record_info_t *config_transaction_backend_role_info(
     return &backend->roles[role];
 }
 
+const void *config_transaction_backend_payload_view(const config_transaction_backend_t *backend,
+                                                    config_txn_role_t role)
+{
+    if (backend == NULL || role >= CONFIG_TXN_ROLE_COUNT || backend->storage.direct_map == NULL ||
+        !backend->recovered || backend->roles[role].commit_state != CONFIG_TXN_COMMIT_COMMITTED)
+    {
+        return NULL;
+    }
+    return backend->storage.direct_map + role_offset(role) + CONFIG_TXN_PAGE_SIZE_BYTES;
+}
+
 #if defined(PICO_ON_DEVICE)
+/** @brief One target binding: a 128 KiB, sector-aligned region at a fixed Flash offset. */
+typedef struct
+{
+    uint32_t base_offset;
+    uintptr_t origin;
+    uint32_t total_size;
+} config_txn_flash_region_t;
+
 /* Three equal CONFIG_TXN_ROLE_SIZE_BYTES regions carved out of the existing
  * 128 KiB config-slot pair (OTA_LAYOUT_CONFIG_SLOT_0/1, unchanged by this
  * module), leaving a small reserved tail unused. No new Flash region, no
  * OTA-bank shrink -- see the header's file-level doc comment. */
-#define CONFIG_TXN_REGION_BASE_OFFSET_BYTES OTA_LAYOUT_CONFIG_SLOT_0_OFFSET_BYTES
-#define CONFIG_TXN_REGION_TOTAL_SIZE_BYTES ((uint32_t)(OTA_LAYOUT_CONFIG_SLOT_SIZE_BYTES) * 2u)
+static const config_txn_flash_region_t g_config_txn_config_region = {
+    OTA_LAYOUT_CONFIG_SLOT_0_OFFSET_BYTES, OTA_LAYOUT_CONFIG_SLOT_0_ORIGIN,
+    (uint32_t)(OTA_LAYOUT_CONFIG_SLOT_SIZE_BYTES) * 2u
+};
+/* v0.6.1: the same role layout in the previously unused identity slot 1 +
+ * trust slot 0 pair. Identity slot 0 (legacy v1 record) and trust slot 1 stay
+ * outside this region. */
+static const config_txn_flash_region_t g_config_txn_security_region = {
+    OTA_LAYOUT_SECURITY_IDENTITY_SLOT_1_OFFSET_BYTES, OTA_LAYOUT_SECURITY_IDENTITY_SLOT_1_ORIGIN,
+    (uint32_t)(OTA_LAYOUT_SECURITY_IDENTITY_SLOT_SIZE_BYTES) + (uint32_t)(OTA_LAYOUT_SECURITY_TRUST_SLOT_SIZE_BYTES)
+};
 
-_Static_assert((uint32_t)CONFIG_TXN_ROLE_SIZE_BYTES * (uint32_t)CONFIG_TXN_ROLE_COUNT <= CONFIG_TXN_REGION_TOTAL_SIZE_BYTES,
+_Static_assert((uint32_t)CONFIG_TXN_ROLE_SIZE_BYTES * (uint32_t)CONFIG_TXN_ROLE_COUNT <=
+                   (uint32_t)(OTA_LAYOUT_CONFIG_SLOT_SIZE_BYTES) * 2u,
                "config transaction roles must fit within the existing 128 KiB config-slot budget");
+_Static_assert(OTA_LAYOUT_SECURITY_TRUST_SLOT_0_OFFSET_BYTES ==
+                   OTA_LAYOUT_SECURITY_IDENTITY_SLOT_1_OFFSET_BYTES + OTA_LAYOUT_SECURITY_IDENTITY_SLOT_SIZE_BYTES,
+               "security transaction region requires identity slot 1 and trust slot 0 to be contiguous");
+_Static_assert((uint32_t)CONFIG_TXN_ROLE_SIZE_BYTES * (uint32_t)CONFIG_TXN_ROLE_COUNT <=
+                   (uint32_t)(OTA_LAYOUT_SECURITY_IDENTITY_SLOT_SIZE_BYTES) +
+                       (uint32_t)(OTA_LAYOUT_SECURITY_TRUST_SLOT_SIZE_BYTES),
+               "security transaction roles must fit within identity slot 1 + trust slot 0");
 
-/** @brief Storage read callback: bounds-checked direct XIP read at OTA_LAYOUT_CONFIG_SLOT_0_ORIGIN + offset. */
-static bool flash_read(void *unused, uint32_t offset, uint8_t *dst, size_t n)
+/** @brief Storage read callback: bounds-checked direct XIP read at region origin + offset. */
+static bool flash_read(void *context, uint32_t offset, uint8_t *dst, size_t n)
 {
-    (void)unused;
-    if (offset > CONFIG_TXN_REGION_TOTAL_SIZE_BYTES || n > CONFIG_TXN_REGION_TOTAL_SIZE_BYTES - offset)
+    const config_txn_flash_region_t *region = (const config_txn_flash_region_t *)context;
+    if (offset > region->total_size || n > region->total_size - offset)
     {
         return false;
     }
-    memcpy(dst, (const void *)(uintptr_t)(OTA_LAYOUT_CONFIG_SLOT_0_ORIGIN + offset), n);
+    memcpy(dst, (const void *)(region->origin + offset), n);
     return true;
 }
 /** @brief Storage program callback: bounds-checked, routes through the shared flash_operation_coordinator. */
-static bool flash_program(void *unused, uint32_t offset, const uint8_t page[CONFIG_TXN_PAGE_SIZE_BYTES])
+static bool flash_program(void *context, uint32_t offset, const uint8_t page[CONFIG_TXN_PAGE_SIZE_BYTES])
 {
-    (void)unused;
-    if (offset > CONFIG_TXN_REGION_TOTAL_SIZE_BYTES - CONFIG_TXN_PAGE_SIZE_BYTES)
+    const config_txn_flash_region_t *region = (const config_txn_flash_region_t *)context;
+    if (offset > region->total_size - CONFIG_TXN_PAGE_SIZE_BYTES)
     {
         return false;
     }
-    return flash_operation_program_page(CONFIG_TXN_REGION_BASE_OFFSET_BYTES + offset, page) == FLASH_OPERATION_OK;
+    return flash_operation_program_page(region->base_offset + offset, page) == FLASH_OPERATION_OK;
 }
 /** @brief Storage erase callback: bounds-checked, routes through the shared flash_operation_coordinator. */
-static bool flash_erase(void *unused, uint32_t offset)
+static bool flash_erase(void *context, uint32_t offset)
 {
-    (void)unused;
-    if (offset > CONFIG_TXN_REGION_TOTAL_SIZE_BYTES - CONFIG_TXN_SECTOR_SIZE_BYTES)
+    const config_txn_flash_region_t *region = (const config_txn_flash_region_t *)context;
+    if (offset > region->total_size - CONFIG_TXN_SECTOR_SIZE_BYTES)
     {
         return false;
     }
-    return flash_operation_erase_sector(CONFIG_TXN_REGION_BASE_OFFSET_BYTES + offset) == FLASH_OPERATION_OK;
+    return flash_operation_erase_sector(region->base_offset + offset) == FLASH_OPERATION_OK;
 }
-void config_transaction_backend_init_flash(config_transaction_backend_t *backend)
+static void init_flash_region(config_transaction_backend_t *backend, const config_txn_flash_region_t *region)
 {
     const config_transaction_storage_t storage = {
-        .context = NULL, .read = flash_read, .program_page = flash_program, .erase_sector = flash_erase
+        .context = (void *)(uintptr_t)region, .read = flash_read, .program_page = flash_program,
+        .erase_sector = flash_erase, .direct_map = (const uint8_t *)region->origin
     };
     config_transaction_backend_init(backend, &storage);
 }
+void config_transaction_backend_init_flash(config_transaction_backend_t *backend)
+{
+    init_flash_region(backend, &g_config_txn_config_region);
+}
+void config_transaction_backend_init_security_flash(config_transaction_backend_t *backend)
+{
+    init_flash_region(backend, &g_config_txn_security_region);
+}
 #else
 void config_transaction_backend_init_flash(config_transaction_backend_t *backend)
+{
+    config_transaction_backend_init(backend, NULL);
+}
+void config_transaction_backend_init_security_flash(config_transaction_backend_t *backend)
 {
     config_transaction_backend_init(backend, NULL);
 }

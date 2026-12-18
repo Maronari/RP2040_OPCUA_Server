@@ -150,6 +150,13 @@ typedef struct
     config_txn_read_fn read;
     config_txn_program_fn program_page;
     config_txn_erase_fn erase_sector;
+    /**
+     * Optional read-only memory mapping of the whole 3-role region (XIP on
+     * target, the simulated media in host tests), or NULL. Only used by
+     * config_transaction_backend_payload_view(); reads for classification
+     * always go through `read`.
+     */
+    const uint8_t *direct_map;
 } config_transaction_storage_t;
 
 /**
@@ -387,6 +394,30 @@ config_transaction_backend_result_t config_transaction_backend_read(
  */
 const config_transaction_record_info_t *config_transaction_backend_role_info(
     const config_transaction_backend_t *backend, config_txn_role_t role);
+
+/**
+ * @brief Borrowed read-only view of @p role's committed payload through the
+ *        storage's `direct_map`.
+ * Lifetime: valid only until the next mutating call on @p backend (stage,
+ * commit, fallback restore, reset), which may erase the bytes it points to.
+ * Callers must not retain it across such a call.
+ * @return NULL if @p backend/`direct_map` is NULL, @p role is out of range,
+ *         or @p role has no committed record.
+ */
+const void *config_transaction_backend_payload_view(const config_transaction_backend_t *backend,
+                                                    config_txn_role_t role);
+
+/**
+ * @brief RP2350 binding of a second backend instance for the v0.6.1 security
+ *        store: the same three-role layout carved out of the contiguous
+ *        OTA_LAYOUT_SECURITY_IDENTITY_SLOT_1 + OTA_LAYOUT_SECURITY_TRUST_SLOT_0
+ *        pair (128 KiB, unchanged layout). Shares this file's static scratch
+ *        buffers with the configuration instance, so both instances keep the
+ *        single-task-caller rule: they are only driven from InitTask during
+ *        startup and from OpcUaTask afterwards, never concurrently.
+ * @param backend Instance to initialize; must not be NULL.
+ */
+void config_transaction_backend_init_security_flash(config_transaction_backend_t *backend);
 
 /**
  * @brief RP2350 application binding of config_transaction_backend_init().

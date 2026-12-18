@@ -27,6 +27,7 @@
 #include "services/config_presets.h"
 #include "services/config_reset_service.h"
 #include <services/config_validate_service.h>
+#include <services/config_package_service.h>
 #include "services/config_wire.h"
 #include "services/device_channels.h"
 #include "services/diag_service.h"
@@ -292,6 +293,10 @@ typedef struct
 {
     void *base_context;
     bool secure_channel;
+    /* P1 is bound to the credentials that opened this session. A password
+     * change cannot elevate another already-open factory-password session.
+     * That client must authenticate again to obtain a fresh session context. */
+    bool factory_password_at_login;
     /* Fixed per-session rejected-call limiter. This belongs to the OPC UA
      * adapter session, never to maintenance service state. */
     bool maintenance_reject_limiter_initialized;
@@ -1318,6 +1323,8 @@ void model_free_session_username(void *base_context);
  *         in addition to an actual role-too-low case.
  */
 bool model_session_has_role(const void *session_context, security_user_role_t required_role);
+/** v0.6.1 P1: true for the lifetime of a session opened with the factory password. */
+bool model_session_has_factory_password(const void *session_context);
 /** @brief Resolves the session's `security_user_role_t` into @p out_role.
  *  @return false if the session has no username or the service lookup fails. */
 bool model_session_get_role(const void *session_context, security_user_role_t *out_role);
@@ -2486,9 +2493,8 @@ UA_StatusCode model_apply_imported_trust_list(UA_Server *server, const UA_NodeId
  * Same Begin/Write/Abort/Validate/Apply staged-upload pattern for a
  * complete device configuration document (superset of individual channel/
  * network/identity settings), delegating to `config_import_service` and
- * `config_validate_service`. Apply may set `g_pending_actions.reboot_pending`
- * if the imported configuration requires a rebuild
- * (`model_config_requires_server_reboot`). Admin-only, run on `OpcUaTask`.
+ * `config_package_service`. A failed AMB refresh after commit schedules
+ * a server rebuild. Admin-only, run on `OpcUaTask`.
  * @{
  */
 UA_StatusCode model_begin_config_import(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
@@ -2872,9 +2878,6 @@ UA_StatusCode model_build_address_space(UA_Server *server);
  *         public entry point's prototype. See the public header for the
  *         full contract. */
 bool opcua_model_init(const opcua_model_config_t *config);
-/** @brief True if @p certificate's bytes start with the PEM
- *         `"-----BEGIN CERTIFICATE-----"` header (vs. raw DER). */
-bool model_certificate_view_is_pem(const security_service_blob_view_t *certificate);
 /** @brief Clears any previously-set certificate/private-key/trust-list
  *         `UA_ByteString`s on @p config before (re)configuring security,
  *         avoiding a stale identity surviving a reconfigure. */
@@ -2889,12 +2892,7 @@ UA_StatusCode model_configure_server_url(UA_ServerConfig *config, const char *ho
  *         instance URI. */
 UA_StatusCode model_configure_application_uri(UA_ServerConfig *config);
 /**
- * @brief If the device has no identity yet, or has an identity but it is
- *        still in bootstrap PEM form (`model_certificate_view_is_pem`),
- *        seeds a fixed-in-firmware bootstrap self-signed certificate/key via
- *        `security_service_set_device_identity` so the server always has
- *        *some* usable identity to start with, pending a real
- *        identity-rotation.
+ * @brief Seed the bootstrap pair only when no stored identity exists.
  * @note This is the only path that installs `g_bootstrap_device_certificate`;
  *       it is explicitly not a production-quality identity.
  */

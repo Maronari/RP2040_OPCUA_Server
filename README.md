@@ -113,6 +113,45 @@ configuration. The reference board passed all 100 Heap and 100 PSRAM cycles on
   schedule a reboot. Both signed-manifest attachment and activation require
   an authenticated Admin session over a secure channel. Production signing
   and provisioning remain release gates.
+- v0.6.1 (in progress): remote configuration import accepts a signed
+  `RP2CFG01` package (`sign_config.py sign`, then
+  `stage_config.py import --package`) bound to the device's
+  `productInstanceUri`, hardware/firmware profile and a replay-protected
+  sequence. Unsigned JSON import is rejected (`UNSIGNED_REJECTED`) unless the
+  Admin commissioning window is open or the firmware is a test profile.
+  Firmware without a `CONFIG_SIGNING_POLICY` accepts no signed package
+  (`NO_CONFIG_KEYS`). See
+  [the signed configuration design](docs/releases/v0.6.1-signed-config-design.md).
+- v0.6.1 (in progress): security audit events are also kept in a bounded
+  persistent journal in Flash (trust slot 1, at least the 240 newest records,
+  rate limited, with counted drops). It has no OPC UA read path in v0.6.1:
+  dump the region over USB or SWD and decode it with
+  `static/tools/dump_audit_journal.py`. Unknown usernames in failed logins are
+  recorded as `<unknown-user>`. See
+  [the audit journal design](docs/releases/v0.6.1-audit-journal-design.md).
+- v0.6.1 (in progress): operational security policy
+  ([security-operations-policy.md](docs/security-operations-policy.md)).
+  Change the factory `admin`/`admin` password and sign in again. Sessions
+  opened with the factory password receive `BadUserAccessDenied` for every
+  Admin method except `ChangePassword` until reauthentication. New
+  passwords need at least 8 bytes (pass 8-byte or longer role passwords to
+  `verify_maintenance_workflow.py --bootstrap-users`; its defaults are shorter). Once SNTP has synchronized the clock,
+  client certificates outside their validity period are refused
+  (`BadCertificateTimeInvalid`). Build-embedded identity and trust assets only
+  seed an empty store, so they no longer undo a remote rotation, and a build
+  with `OTA_RELEASE_POLICY` refuses an embedded device private key. Lost admin
+  password: SWD erase-and-reseed, not yet verified on hardware.
+- v0.6.1 (in progress): the server certificate must carry the device
+  ApplicationUri (`urn:rp2-opcua:<serial>` unless configured) as its URI SAN.
+  `GetCertificateState` and `ExportCertificateMetadata` now also report
+  `certificateApplicationUri` and `applicationUriMatches`. A mismatch is
+  logged and audited (`identity-uri-mismatch`), but the server keeps
+  starting so the identity can still be rotated. Issue a matching identity
+  with `rotate_identity.py generate` (key written outside the repository,
+  owner-only: mode 0600 on POSIX; on Windows a protected DACL with a single
+  entry for the current user, verified before the key is written); `rotate_identity.py import` refuses a mismatched certificate
+  before upload. See
+  [the ApplicationUri design](docs/releases/v0.6.1-application-uri-design.md).
 
 The [T5 packaging and signing report](docs/releases/v0.6.0-t5-verification.md)
 describes the generated factory and OTA artifacts, build provenance, and

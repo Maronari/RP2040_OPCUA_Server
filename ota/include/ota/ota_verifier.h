@@ -80,6 +80,22 @@ ota_verify_result_t ota_verify_candidate(
     ota_verified_candidate_snapshot_t *out_verified);
 
 /*
+ * v0.6.1 signed configuration packages: ECDSA P-256 (low-S) over SHA-256 of
+ * signed_bytes, then SHA-256(payload) == expected_payload_sha256. It runs on
+ * the same arena as OTA verification, so the two are mutually exclusive and a
+ * concurrent call returns OTA_VERIFY_ALLOCATOR_BUSY. OTA keys and policy are
+ * not consulted: the caller passes the configuration key.
+ * Results: OK, MANIFEST_INVALID (bad arguments), SIGNATURE_INVALID (including
+ * an invalid public key), IMAGE_HASH_MISMATCH, ALLOCATION_FAILED,
+ * ALLOCATOR_BUSY.
+ */
+ota_verify_result_t ota_verify_detached_p256(const uint8_t *signed_bytes, size_t signed_size,
+                                             const uint8_t signature_r[32], const uint8_t signature_s[32],
+                                             const uint8_t public_key_sec1[65],
+                                             const uint8_t *payload, size_t payload_size,
+                                             const uint8_t expected_payload_sha256[32]);
+
+/*
  * Private entry points selected by the separately namespaced T1 mbedTLS
  * library.  They are intentionally not general-purpose allocation APIs.
  */

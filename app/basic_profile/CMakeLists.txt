@@ -93,6 +93,17 @@ set(DEVICE_TRUST_LIST_PROVISIONING_ENABLED 0)
 set(DEVICE_TRUST_LIST_BYTES "0x00")
 set(DEVICE_TRUST_LIST_LENGTH 0)
 
+# v0.6.1 P6 (docs/security-operations-policy.md): a signed OTA release image is
+# installed on every device, so an embedded device private key would become a
+# fleet-shared key.  Release builds must clear DEVICE_IDENTITY_PRIVATE_KEY_FILE
+# explicitly (the top-level default picks up static/certs/server.key.pem when
+# present); per-device identities are installed by rotation instead.
+if(OTA_RELEASE_POLICY AND DEVICE_IDENTITY_PRIVATE_KEY_FILE)
+    message(FATAL_ERROR "OTA_RELEASE_POLICY builds must not embed a device private key: "
+                        "configure with -DDEVICE_IDENTITY_CERT_DER_FILE= -DDEVICE_IDENTITY_PRIVATE_KEY_FILE= "
+                        "and install the identity with identity rotation")
+endif()
+
 if(DEVICE_IDENTITY_CERT_DER_FILE OR DEVICE_IDENTITY_PRIVATE_KEY_FILE)
     if(NOT DEVICE_IDENTITY_CERT_DER_FILE OR NOT DEVICE_IDENTITY_PRIVATE_KEY_FILE)
         message(FATAL_ERROR "Set both DEVICE_IDENTITY_CERT_DER_FILE and DEVICE_IDENTITY_PRIVATE_KEY_FILE to enable certificate provisioning")

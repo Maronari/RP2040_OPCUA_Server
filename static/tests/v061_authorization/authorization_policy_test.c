@@ -6,6 +6,7 @@
  */
 #include <assert.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 static UA_NodeId test_string_node(uint16_t namespace_index, const char *text)
 {
@@ -36,6 +37,130 @@ bool model_session_has_role(const void *session_context, security_user_role_t re
 {
     const test_session_t *session = (const test_session_t *)session_context;
     return session != NULL && session->authenticated && session->role >= required_role;
+}
+
+typedef test_session_t model_session_context_t;
+typedef bool UA_Boolean;
+typedef struct UA_Server UA_Server;
+typedef struct UA_AccessControl UA_AccessControl;
+#define SECURITY_SERVICE_USERNAME_MAX_LEN 32u
+static UA_Boolean (*g_default_get_user_executable)(UA_Server *, UA_AccessControl *,
+    const UA_NodeId *, void *, const UA_NodeId *, void *);
+static UA_Boolean (*g_default_get_user_executable_on_object)(UA_Server *, UA_AccessControl *,
+    const UA_NodeId *, void *, const UA_NodeId *, void *, const UA_NodeId *, void *);
+static unsigned factory_denials;
+
+static const char *model_session_actor_name(void *session, char *actor, size_t size)
+{
+    assert(session && actor && size > 5u);
+    return "admin";
+}
+
+static void security_service_audit_factory_password_block(const char *actor)
+{
+    assert(strcmp(actor, "admin") == 0);
+    ++factory_denials;
+}
+
+typedef UA_String UA_ByteString;
+typedef struct UA_UsernamePasswordLogin UA_UsernamePasswordLogin;
+typedef unsigned UA_StatusCode;
+enum { UA_STATUSCODE_GOOD, UA_STATUSCODE_BADUSERACCESSDENIED, UA_STATUSCODE_BADOUTOFMEMORY };
+typedef enum { SECURITY_AUTH_RESULT_SUCCESS, SECURITY_AUTH_RESULT_INVALID_CREDENTIALS,
+               SECURITY_AUTH_RESULT_LOCKED_OUT } security_auth_result_t;
+
+static security_auth_result_t security_service_authenticate_user(const char *username,
+    const uint8_t *password, size_t length, security_user_role_t *role, uint32_t *retry)
+{
+    static unsigned attempts;
+    assert(strcmp(username, "rejected-name-sentinel") == 0);
+    assert(password && length && role && retry);
+    *retry = 1000u;
+    return attempts++ == 0u ? SECURITY_AUTH_RESULT_INVALID_CREDENTIALS : SECURITY_AUTH_RESULT_LOCKED_OUT;
+}
+
+static const char *security_service_role_to_string(security_user_role_t role)
+{
+    (void)role;
+    abort();
+}
+
+static void *model_allocate_session_username(const UA_String *name)
+{
+    (void)name;
+    abort();
+}
+
+#include "session_gates.inc"
+
+static void test_login_rejection_logging(void)
+{
+    UA_String name = {sizeof("rejected-name-sentinel") - 1u, (unsigned char *)"rejected-name-sentinel"};
+    UA_ByteString password = {1u, (unsigned char *)"x"};
+    for (unsigned attempt = 0u; attempt < 2u; ++attempt)
+    {
+        assert(model_login_callback(&name, &password, 0u, NULL, NULL, NULL) == UA_STATUSCODE_BADUSERACCESSDENIED);
+    }
+}
+
+/* v0.6.1 P1: an Admin whose account still has the factory password sees only
+ * ChangePassword among the Admin-only methods; lower-role methods are unchanged. */
+static void test_factory_password_admin_policy(void)
+{
+    UA_NodeId change = test_string_node(1u, MODEL_METHOD_CHANGE_PASSWORD);
+    UA_NodeId unknown = test_numeric_node(0u, UINT32_MAX);
+    size_t index;
+    unsigned blocked = 0u;
+
+    for (index = 0u; index < sizeof(g_model_method_role_policy) /
+                              sizeof(g_model_method_role_policy[0]); ++index)
+    {
+        UA_NodeId exact = test_string_node(1u, g_model_method_role_policy[index].node_id);
+        const bool is_change = strcmp(g_model_method_role_policy[index].node_id,
+                                      MODEL_METHOD_CHANGE_PASSWORD) == 0;
+        const bool admin_only = g_model_method_role_policy[index].required_role == SECURITY_ROLE_ADMIN;
+        test_session_t factory = {.role = SECURITY_ROLE_ADMIN, .secure = true,
+                                  .authenticated = true, .factory_password_at_login = true};
+        test_session_t changed = {.role = SECURITY_ROLE_ADMIN, .secure = true, .authenticated = true};
+
+        assert(model_session_may_execute_method(&changed, &exact));
+        assert(model_session_may_execute_method(&factory, &exact) == (!admin_only || is_change));
+        assert(model_method_allowed_with_factory_password(&exact) == (!admin_only || is_change));
+        blocked += (admin_only && !is_change) ? 1u : 0u;
+        factory.secure = false; /* the exemption never bypasses the secure-channel gate */
+        assert(!model_session_may_execute_method(&factory, &exact) ||
+               g_model_method_role_policy[index].required_role == SECURITY_ROLE_VIEWER);
+    }
+    assert(blocked > 0u);
+    assert(model_method_allowed_with_factory_password(&change));
+    assert(!model_method_allowed_with_factory_password(&unknown));
+    {
+        test_session_t operator_factory = {.role = SECURITY_ROLE_OPERATOR, .secure = true,
+                                           .authenticated = true, .factory_password_at_login = true};
+        assert(!model_session_may_execute_method(&operator_factory, &change)); /* role still required */
+    }
+    {
+        /* A password change affects the newly authenticated session only.
+         * The peer session that logged in with the factory credential stays
+         * blocked until it reconnects and authenticates again. */
+        UA_NodeId rotate = test_string_node(1u, MODEL_METHOD_BEGIN_IDENTITY_ROTATION);
+        test_session_t original_factory_session = {
+            .role = SECURITY_ROLE_ADMIN, .secure = true,
+            .authenticated = true, .factory_password_at_login = true};
+        test_session_t renewed_session = {
+            .role = SECURITY_ROLE_ADMIN, .secure = true, .authenticated = true};
+
+        assert(!model_get_user_executable_wrapper(NULL, NULL, NULL, &original_factory_session, &rotate, NULL));
+        assert(factory_denials == 0u);
+        assert(model_get_user_executable_on_object_wrapper(NULL, NULL, NULL, &renewed_session,
+                                                           &rotate, NULL, NULL, NULL));
+        assert(model_get_user_executable_on_object_wrapper(NULL, NULL, NULL, &original_factory_session,
+                                                           &change, NULL, NULL, NULL));
+        assert(factory_denials == 0u);
+        assert(!model_get_user_executable_on_object_wrapper(NULL, NULL, NULL, &original_factory_session,
+                                                            &rotate, NULL, NULL, NULL));
+        assert(factory_denials == 1u);
+    }
 }
 
 static void test_exact_custom_method_policy(void)
@@ -142,6 +267,8 @@ int main(void)
     test_exact_custom_method_policy();
     test_namespace_zero_policy();
     test_role_lattice_and_write_policy();
+    test_factory_password_admin_policy();
+    test_login_rejection_logging();
     assert(model_required_role_for_method(NULL) == SECURITY_ROLE_ADMIN);
     return 0;
 }

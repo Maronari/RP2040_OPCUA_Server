@@ -55,6 +55,11 @@ DEFAULT_EXPORT_PATH = Path('build/config_export.json')
 DEFAULT_AUTO_CLIENT_CERT_DIR = 'rp2040_opcua_client'
 CLIENT_APPLICATION_URI = 'urn:rp2040-opcua:verification-client'
 CONFIG_SCHEMA_VERSION = 1
+# v0.6.1: BeginConfigImport schemaVersion announcing a signed RP2CFG01 package
+# (see sign_config.py). Production firmware rejects unsigned imports outside the
+# Admin-opened commissioning window (UNSIGNED_REJECTED).
+CONFIG_PACKAGE_IMPORT_SCHEMA_VERSION = 0x80000001
+CONFIG_PACKAGE_MAGIC = b'RP2CFG01'
 CONFIG_MAX_CHANNELS = 16
 CONFIGURATION_NODE_ID = 'ns=1;s=Device.Maintenance.Configuration'
 SYSTEM_NODE_ID = 'ns=1;s=Device.Maintenance.System'
@@ -103,7 +108,12 @@ def parse_args():
     export_parser.set_defaults(handler=run_export)
 
     import_parser = subparsers.add_parser('import', parents=[common], help='Upload and apply config JSON')
-    import_parser.add_argument('config_path', help='Path to config JSON file')
+    import_parser.add_argument('config_path', help='Path to config JSON file, or an .rp2cfg package with --package')
+    import_parser.add_argument(
+        '--package',
+        action='store_true',
+        help='Upload a signed RP2CFG01 package from sign_config.py unchanged',
+    )
     import_parser.add_argument('--chunk-size', type=int, default=DEFAULT_CHUNK_SIZE)
     import_parser.add_argument('--schema-version', type=int, help='Override schemaVersion for BeginConfigImport')
     import_parser.add_argument('--skip-pre-status', action='store_true')
@@ -142,6 +152,23 @@ async def ensure_client_certificate(cert_path, key_path, app_uri):
     )
 
 
+def client_certificate_application_uri(cert_path):
+    """First URI SAN of a client certificate (DER or PEM), or None."""
+    try:
+        encoded = cert_path.read_bytes()
+        try:
+            certificate = x509.load_der_x509_certificate(encoded)
+        except ValueError:
+            certificate = x509.load_pem_x509_certificate(encoded)
+        san = certificate.extensions.get_extension_for_oid(
+            ExtensionOID.SUBJECT_ALTERNATIVE_NAME
+        ).value
+        uris = san.get_values_for_type(x509.UniformResourceIdentifier)
+    except (OSError, ValueError, x509.ExtensionNotFound):
+        return None
+    return uris[0] if uris else None
+
+
 def client_certificate_has_application_uri(cert_path, app_uri):
     try:
         encoded = cert_path.read_bytes()
@@ -174,6 +201,13 @@ async def configure_client_security(client, args):
 
     if (client_cert is None) != (client_key is None):
         raise ValueError('Use both --client-cert and --client-key together')
+    if client_cert is not None:
+        # v0.6.1 devices require the session ApplicationUri to match the
+        # certificate's URI SAN, so an explicit certificate supplies it.
+        cert_uri = client_certificate_application_uri(client_cert)
+        if cert_uri is None:
+            raise ValueError(f'{client_cert} has no URI subjectAltName to use as the ApplicationUri')
+        client.application_uri = cert_uri
 
     if client_cert is None and not args.no_auto_client_cert:
         client_cert, client_key = resolve_auto_client_certificate_paths()
@@ -442,6 +476,22 @@ def serialize_canonical_document(document, pretty=False):
     return json.dumps(document, separators=(',', ':'), ensure_ascii=True)
 
 
+def load_signed_package(package_path):
+    source_path = Path(package_path).resolve()
+    payload_bytes = source_path.read_bytes()
+    if len(payload_bytes) <= 288 or payload_bytes[:8] != CONFIG_PACKAGE_MAGIC:
+        raise ValueError(f'{source_path} is not an RP2CFG01 package')
+    return {
+        'source_path': source_path,
+        'schema_version': CONFIG_PACKAGE_IMPORT_SCHEMA_VERSION,
+        'payload_bytes': payload_bytes,
+        'payload_size': len(payload_bytes),
+        'payload_crc32': zlib.crc32(payload_bytes) & 0xFFFFFFFF,
+        'sequence': int.from_bytes(payload_bytes[32:36], 'little'),
+        'target_device': payload_bytes[104:168].split(b'\0', 1)[0].decode('ascii', 'replace'),
+    }
+
+
 def load_and_prepare_config(config_path, schema_override=None):
     source_path = Path(config_path).resolve()
     source_document = json.loads(source_path.read_text(encoding='utf-8'))
@@ -505,7 +555,13 @@ async def run_import(args):
     if args.chunk_size <= 0 or args.chunk_size > DEFAULT_CHUNK_SIZE:
         raise ValueError('--chunk-size must be between 1 and 4096 bytes')
 
-    config_info = load_and_prepare_config(args.config_path, args.schema_version)
+    if args.package:
+        if args.schema_version is not None or args.write_canonical:
+            raise ValueError('--package cannot be combined with --schema-version or --write-canonical')
+        config_info = load_signed_package(args.config_path)
+        print(f"Package:  sequence={config_info['sequence']} target={config_info['target_device']}")
+    else:
+        config_info = load_and_prepare_config(args.config_path, args.schema_version)
     if args.write_canonical:
         canonical_path = Path(args.write_canonical).resolve()
         canonical_path.parent.mkdir(parents=True, exist_ok=True)

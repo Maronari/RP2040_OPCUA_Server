@@ -342,11 +342,9 @@ bool model_node_is_maintenance_method(const UA_NodeId *method_id)
 
 UA_Byte model_strip_anonymous_write_access(UA_Byte access_level)
 {
-    return access_level &
-           (UA_Byte)~(UA_ACCESSLEVELMASK_WRITE |
-                      UA_ACCESSLEVELMASK_HISTORYWRITE |
-                      UA_ACCESSLEVELMASK_STATUSWRITE |
-                      UA_ACCESSLEVELMASK_TIMESTAMPWRITE);
+    const UA_Byte write_mask = UA_ACCESSLEVELMASK_WRITE | UA_ACCESSLEVELMASK_HISTORYWRITE |
+                               UA_ACCESSLEVELMASK_STATUSWRITE | UA_ACCESSLEVELMASK_TIMESTAMPWRITE;
+    return (UA_Byte)(access_level & ~write_mask);
 }
 
 const UA_ByteString *model_session_get_username_bytes(const void *session_context)
