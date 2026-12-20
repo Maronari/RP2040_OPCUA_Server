@@ -108,14 +108,13 @@ enum {
     BOOTLOADER_VERIFY_LIMIT = 8u,
 };
 
-#if defined(OTA_BOOT_POLICY_TEST_ONLY)
-/* The reference fixture measured a 1.585 s final hash/verification gap. This
- * narrow Debug-only allowance exists to exercise T2 hardware recovery. It is
- * never compiled into a provisioned production loader. */
+/* Longest allowed gap between verifier progress checkpoints.  The manifest
+ * ECDSA verification runs before the first reader call and measured 1.585 s
+ * on the reference board, so a 1 s production limit rejected every signed
+ * image (v0.6.0-t2-verification.md; reproduced with a provisioned loader on
+ * 2026-12-20).  2 s keeps 0.4 s of margin and stays half of the 4 s hardware
+ * watchdog that bounds a hung verification. */
 #define BOOTLOADER_VERIFY_CHECKPOINT_US UINT64_C(2000000)
-#else
-#define BOOTLOADER_VERIFY_CHECKPOINT_US UINT64_C(1000000)
-#endif
 
 typedef struct {
     bool active;

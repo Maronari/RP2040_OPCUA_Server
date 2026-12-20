@@ -113,3 +113,14 @@ anonymous sessions, insecure sessions, unknown identifiers, and prefix/suffix
 collisions have the expected outcome.  It also pins the namespace-0 condition
 paths outside the custom table.  This host test is a policy test; an asyncua
 client and UaExpert remain required release evidence for the live server.
+
+`static/tools/verify_access_matrix.py` is the asyncua check of a live device.
+It reads the method matrix above from this document, browses namespace 1 and
+compares `UserExecutable` of every method and the write bit of
+`UserAccessLevel` of every writable variable for anonymous, Viewer, Operator,
+Service and Admin sessions. It fails on a device method without a matrix entry
+and on a matrix entry missing from the device, and probes refusals with calls
+and writes that change nothing. Reference board, 2026-12-20: 61 methods,
+12 writable variables, 28/28 checks; the secure endpoint refuses an anonymous
+session. Namespace-0 methods and the unconfirmed-OTA mutation block stay with
+the host tests.

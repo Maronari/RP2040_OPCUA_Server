@@ -37,10 +37,15 @@ Build metadata still reports `0.6.0`. Board and live client checks remain open.
 - `stage_config.py` takes the session ApplicationUri from an explicit
   `--client-cert` (its URI SAN), which v0.6.1 devices require to match;
   a certificate without a URI SAN is refused. `export_nodeset.py` does the same.
-- `rotate_identity.py` and `stage_config.py` probe the server every
-  `--timeout` seconds instead of asyncua's default 1 s: the device answers no
-  request while it verifies a staged identity or a signed package (about 2 s),
-  and the 1 s probe closed the session mid-call.
+- `rotate_identity.py`, `stage_config.py` and `stage_ota.py` probe the server
+  every `--timeout` seconds instead of asyncua's default 1 s: the device
+  answers no request while it verifies a staged identity, a signed package or
+  a firmware manifest (about 2-3 s), and the 1 s probe closed the session
+  mid-call.
+- The provisioned OTA loader allows 2 s between verifier checkpoints instead of
+  1 s. The manifest ECDSA check takes 1.585 s before the first image read on the
+  reference board, so the 1 s limit rejected every signed image and the board
+  stayed in the loader. The 4 s hardware watchdog still bounds a hung check.
 - Bench checks moved into `static/tools` from local scripts, each with a host
   test against a fake device or synthetic dumps:
   `verify_signed_config_import.py` (eleven rejections, apply, replay before
@@ -49,6 +54,11 @@ Build metadata still reports `0.6.0`. Board and live client checks remain open.
   records kept or evicted only from the oldest whole sectors) and
   `measure_security_load.py` (heap, PSRAM and stack watermarks per load
   phase, with a reboot before each phase).
+- `verify_access_matrix.py` checks a live device against the method matrix in
+  `docs/security-permissions.md`: UserExecutable of every method and the
+  UserAccessLevel write bit of every writable variable for anonymous and the
+  four roles, a matrix entry for every device method and the reverse, and
+  refusal probes that change nothing.
 
 - Exhaustive method/write authorization matrix and a commissioning window that
   only an Admin opens, for 900 s on the monotonic clock

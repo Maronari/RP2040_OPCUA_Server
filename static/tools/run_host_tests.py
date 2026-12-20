@@ -98,6 +98,7 @@ SUITES = (
     "test_verify_signed_config_import.py",
     "test_compare_security_store_dumps.py",
     "test_measure_security_load.py",
+    "test_verify_access_matrix.py",
     "test_flash_prerequisites.py",
     "test_maintenance_condition_active_state_contract.py",
     "test_maintenance_journal_backend.py",
