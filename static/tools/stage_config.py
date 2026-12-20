@@ -513,7 +513,9 @@ def load_and_prepare_config(config_path, schema_override=None):
 
 async def connect_client(args):
     load_asyncua()
-    client = Client(url=args.server_url, timeout=args.timeout)
+    # ValidateImportedConfig blocks the device for about 2 s (ECDSA verify); the
+    # default 1 s asyncua watchdog probe would close this and other sessions.
+    client = Client(url=args.server_url, timeout=args.timeout, watchdog_intervall=args.timeout)
     await configure_client_security(client, args)
     if args.username:
         client.set_user(args.username)

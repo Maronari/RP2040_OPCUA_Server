@@ -153,6 +153,13 @@ certificate added; no private key).
 4. Change the admin password, sign in again, then rotate the identity (the
    bootstrap identity has no ApplicationUri; the device logs and audits
    `identity-uri-mismatch`) and import further trust entries.
+5. Take a second full dump and compare it with the backup:
+   ```
+   python3 static/tools/compare_security_store_dumps.py before.bin after.bin --expect-reseed --expect-trust-seed
+   ```
+   It requires the configuration, security state and OTA state to be
+   byte-identical, every surviving audit record unchanged, evictions only of
+   the oldest whole sectors, and the boot and reseed records among the new ones.
 
 Verified on the reference board on 2026-12-19 (RP2350 + W5500, image
 `8e23456` with a one-certificate build trust list), using `picotool` in

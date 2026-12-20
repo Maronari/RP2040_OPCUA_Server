@@ -37,6 +37,18 @@ Build metadata still reports `0.6.0`. Board and live client checks remain open.
 - `stage_config.py` takes the session ApplicationUri from an explicit
   `--client-cert` (its URI SAN), which v0.6.1 devices require to match;
   a certificate without a URI SAN is refused. `export_nodeset.py` does the same.
+- `rotate_identity.py` and `stage_config.py` probe the server every
+  `--timeout` seconds instead of asyncua's default 1 s: the device answers no
+  request while it verifies a staged identity or a signed package (about 2 s),
+  and the 1 s probe closed the session mid-call.
+- Bench checks moved into `static/tools` from local scripts, each with a host
+  test against a fake device or synthetic dumps:
+  `verify_signed_config_import.py` (eleven rejections, apply, replay before
+  and after a reboot, secret-free export), `compare_security_store_dumps.py`
+  (P7 dump criteria: unchanged configuration, security and OTA state; audit
+  records kept or evicted only from the oldest whole sectors) and
+  `measure_security_load.py` (heap, PSRAM and stack watermarks per load
+  phase, with a reboot before each phase).
 
 - Exhaustive method/write authorization matrix and a commissioning window that
   only an Admin opens, for 900 s on the monotonic clock

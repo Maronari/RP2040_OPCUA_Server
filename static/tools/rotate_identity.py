@@ -579,7 +579,9 @@ def load_identity_package(certificate_path, private_key_path, schema_version):
 async def build_client(args, server_cert_override=None):
     """A configured, not yet connected client (security and user identity set)."""
     load_asyncua()
-    client = Client(url=args.server_url, timeout=args.timeout)
+    # The device answers no request while it verifies a staged package (seconds);
+    # asyncua's default 1 s watchdog probe would close the session mid-call.
+    client = Client(url=args.server_url, timeout=args.timeout, watchdog_intervall=args.timeout)
     # verify_security_policy.py: the session ApplicationUri must match the client certificate.
     client_application_uri = getattr(args, 'client_application_uri', None)
     if client_application_uri:
