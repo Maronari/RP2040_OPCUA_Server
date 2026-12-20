@@ -48,59 +48,15 @@ Before editing:
 4. Preserve unrelated working-tree changes. Never overwrite or clean files that
    are outside the task.
 
-## Subagent workflow
+## Subagents
 
-Project-scoped subagents are defined in `.codex/agents`. Use them for concrete,
-bounded work that matches their role; do not invent agent names or delegate the
-same responsibility to multiple agents.
-
-- `code-mapper` is the read-only exploration agent. Use it before non-trivial
-  implementation to map files, symbols, state owners, mutation sites, NodeIds,
-  FreeRTOS flow, and affected build/test paths.
-- `embedded-systems` owns bounded firmware/service/driver implementation,
-  synchronization, memory placement, timing, Flash/OTA, and hardware-facing
-  failure behavior.
-- `iot-engineer` owns OPC UA adapters and contracts, DI/AMB semantics,
-  authorization, events, HistoryRead, PubSub/MQTT, interoperability, and
-  asyncua/open62541 verification.
-- `build-engineer` owns CMake/Pico SDK integration, version propagation,
-  reference-target builds, firmware artifacts, size reporting, and scoped CI
-  gate work.
-- `code-reviewer` is the read-only independent reviewer. Use it after
-  implementation and focused verification to review the complete task diff.
-
-The primary agent owns task scope, the implementation plan, integration,
-conflict resolution, final verification, and the user-facing report. Subagents
-must read and follow this file, `ROADMAP.md`, and the applicable release plan in
-`docs/releases/`.
-
-Delegation rules:
-
-1. Give every subagent a concrete deliverable, file/symbol boundary, and explicit
-   read-only or write scope.
-2. Parallelize only independent work. Do not let two write-capable agents edit
-   the same file or subsystem concurrently.
-3. Use `code-mapper` findings as evidence for the implementation plan; do not
-   treat likely paths as confirmed.
-4. Keep service implementation and OPC UA adapter work separate where possible:
-   `embedded-systems` owns service/native code and `iot-engineer` owns model and
-   verification integration.
-5. Use `build-engineer` after the initial implementation exists, unless the task
-   is itself a build-system diagnosis.
-6. Use `code-reviewer` only after the integrated diff and focused tests are
-   ready. Resolve its actionable findings and rerun affected checks.
-7. Inspect and validate every subagent result before integrating or reporting
-   it. Subagent claims are not verification evidence unless commands or code
-   locations support them.
-8. Subagent work does not expand authorization or roadmap scope. Preserve
-   unrelated user changes shared through the working tree.
-
-For v0.6.0, `code-mapper` maps OTA staging, Flash layout, persistent boot
-state, boot handoff, acknowledgement and existing tools/tests before changes.
-`embedded-systems` owns native verification, boot state and fallback/health
-confirmation; `iot-engineer` owns OPC UA adapters and client verification;
-`build-engineer` owns signing/packaging, layout/build integration and CI gates.
-Keep write boundaries disjoint and follow `docs/releases/v0.6.0.md`.
+Do not spawn subagents. The project agents in `.codex/agents` were removed at
+the owner's request on 2026-12-19: they duplicated each other's work at high
+cost. The primary agent maps the code, implements, builds, verifies and
+reviews its own diff before reporting. Names such as `code-mapper`,
+`embedded-systems`, `iot-engineer`, `build-engineer` and `code-reviewer` in
+release plans and design records are historical role labels, not agents to
+launch; the work they describe is done by the primary agent.
 
 ## Architecture boundaries
 

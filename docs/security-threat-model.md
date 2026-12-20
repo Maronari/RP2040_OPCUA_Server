@@ -120,10 +120,11 @@ change device policy; restrict and audit those privileges operationally.
 Availability under power loss and hostile load requires measured tests, not
 static layout estimates. General task supervision belongs to v0.6.2.
 
-Open evidence for the operational policy: the SWD erase-and-reseed recovery
-(P7), the P6 CMake configure path, the P1/P4 behaviour through a real
-open62541 server with asyncua and UaExpert, and the reference Debug build of
-the changed OPC UA sources (host syntax checks only so far).
+Bench evidence of 2026-12-13 to 2026-12-19 on the reference board covers the
+USB erase-and-reseed recovery (P7, which needs a build trust list), the P6
+CMake configure path, the reference Debug build and the P1–P4 behaviour
+through the real open62541 server with asyncua. A UaExpert pass is still
+open.
 
 Before release, verify the selected commissioning first-boot policy, measure
 the signed-config verification cost and the audit journal's stack, SRAM,

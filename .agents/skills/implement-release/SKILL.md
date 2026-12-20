@@ -1,7 +1,7 @@
 ---
 
 name: implement-release
-description: Implement the first unreleased repository version end-to-end using AGENTS.md, ROADMAP.md, the matching release execution plan, project subagents, automated verification, independent review, and release-status reporting.
+description: Implement the first unreleased repository version end-to-end using AGENTS.md, ROADMAP.md, the matching release execution plan, automated verification, self-review, and release-status reporting.
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 # Implement release
@@ -68,129 +68,24 @@ Before delegating or editing:
 
 Do not clean, reset, stash, overwrite, or discard unrelated user changes.
 
-## Subagent orchestration
+## Work phases
 
-Use only project-scoped agents defined in `.codex/agents/`.
+Do not spawn subagents (AGENTS.md). Do the work in order in the primary
+thread:
 
-Do not invent agent names.
-
-Give every subagent:
-
-* one concrete responsibility;
-* an explicit deliverable;
-* a file or subsystem boundary;
-* an explicit read-only or write scope;
-* the applicable release-plan task identifiers.
-
-The primary agent owns:
-
-* release scope;
-* the integrated implementation plan;
-* architecture decisions;
-* conflict resolution;
-* integration;
-* final verification;
-* final reporting.
-
-Subagent output is advisory until the primary agent validates it against source
-code, generated models, build output, or executed tests.
-
-### Analysis phase
-
-Spawn the mandatory read-only analysis agents required by the release plan.
-
-For the current maintenance release, normally begin with `code-mapper`.
-
-Ask it to return:
-
-* relevant files and symbols;
-* code and state-flow paths;
-* mutable-state owners;
-* all mutation sites;
-* public compatibility surfaces;
-* build and verification integration;
-* unresolved unknowns with supporting evidence.
-
-Wait for all required read-only analysis agents before producing the integrated
-implementation plan.
-
-Do not begin code changes while a mandatory pre-coding analysis task remains
-incomplete.
-
-### Design phase
-
-Spawn the design agents assigned by the release plan.
-
-For v0.3.2 these normally include:
-
-* `embedded-systems` for bounded native service state, synchronization,
-  transaction semantics, resource constraints, and the open62541-free service
-  API;
-* `iot-engineer` for OPC UA method contracts, authorization, status-code
-  mapping, DI/AMB semantics, model synchronization, events, and automated client
-  verification.
-
-Design work may run in parallel only when responsibilities do not overlap.
-
-Wait for the required design results.
-
-Reconcile all findings into one file-level implementation plan containing:
-
-* files to create or modify;
-* ownership boundaries;
-* public API changes;
-* state and lifetime semantics;
-* synchronization;
-* argument bounds;
-* error mappings;
-* event behavior;
-* build integration;
-* verification;
-* resource-impact checks.
-
-Resolve contradictions before editing.
-
-If an unresolved contradiction affects a public contract, state ownership,
-safety, resource bounds, or release scope, stop and report it.
-
-### Implementation phase
-
-Freeze the agreed service API and public OPC UA contracts before launching
-parallel write tasks.
-
-Assign disjoint write scopes.
-
-For v0.3.2, prefer:
-
-* `embedded-systems`:
-
-  * `services/include/services/maintenance_service.h`
-  * `services/src/maintenance_service.c`
-  * explicitly assigned service-local files
-
-* `iot-engineer`:
-
-  * explicitly assigned `opcua_model/**` files
-  * the dedicated maintenance runtime verification script
-  * explicitly assigned OPC UA documentation
-
-* `build-engineer`:
-
-  * explicitly assigned CMake files
-  * version-generation files
-  * artifact or scoped CI files
-
-Never allow two agents to edit the same file or subsystem concurrently.
-
-A write-capable subagent must not change another agent's agreed public interface
-without returning the issue to the primary agent.
-
-Wait for all write-capable agents before integration.
-
-Inspect every returned diff before accepting it.
-
-Integrate the results and fix interface, build, ownership, or behavioral
-inconsistencies in the primary thread.
+1. **Analysis.** Map the relevant files and symbols, code and state-flow
+   paths, mutable-state owners, every mutation site, public compatibility
+   surfaces and build/verification integration. Record unknowns with evidence.
+2. **Design.** Write one file-level implementation plan: files to create or
+   modify, public API changes, state and lifetime semantics, synchronization,
+   argument bounds, error mappings, event behavior, build integration,
+   verification and resource-impact checks. If an unresolved contradiction
+   affects a public contract, state ownership, safety, resource bounds or
+   release scope, stop and report it.
+3. **Implementation.** Freeze the service API and public OPC UA contracts
+   before editing, keep service code free of open62541 types where practical,
+   and fix interface, build, ownership and behavioral inconsistencies before
+   verification.
 
 ## Verification
 
@@ -234,32 +129,16 @@ If required verification cannot run, report:
 * which acceptance criteria remain unverified;
 * whether the implementation is still suitable as a release candidate.
 
-## Independent review
+## Review
 
-After implementation is integrated and focused tests pass, spawn
-`code-reviewer`.
-
-Give it the complete integrated diff and require review against:
-
-* `AGENTS.md`;
-* `ROADMAP.md`;
-* the applicable release plan;
-* existing public contracts;
-* architecture boundaries;
-* resource constraints;
-* executed verification.
-
-The reviewer must remain read-only.
-
-Require findings ordered by severity with exact file and line evidence.
-
-Resolve all valid critical and high findings.
-
-Resolve medium findings or document a concrete release-scoped justification.
-
-After every fix, rerun the affected verification.
-
-Do not run the independent final review before the integrated diff is ready.
+After implementation is integrated and focused tests pass, review the
+complete integrated diff yourself against `AGENTS.md`, `ROADMAP.md`, the
+applicable release plan, existing public contracts, architecture boundaries,
+resource constraints and the verification actually executed. List findings
+by severity with file and line evidence, resolve critical and high findings,
+resolve medium findings or document a release-scoped justification, and
+rerun the affected verification after every fix. The owner may request an
+external review separately.
 
 ## Release gate
 
@@ -361,7 +240,7 @@ Return a final report containing:
 1. Completion classification.
 2. Release summary.
 3. Architecture and state-ownership result.
-4. Subagents used and their assigned tasks.
+4. Review findings and their resolution.
 5. Files changed and why.
 6. Public API, OPC UA method, NodeId, BrowseName, schema, and version effects.
 7. Tests and verification added.

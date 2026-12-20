@@ -117,31 +117,51 @@ The commissioning rules are unchanged from step 2 (`security-threat-model.md`
 | Interrupted security write | The last-known-good record is restored at boot; accounts and generations are kept | Automatic, audited |
 | Corrupt store, nothing to restore | Reseed: `admin`/`admin` (Admin methods blocked again, P1), empty trust list and identity, then build assets seeded at the next boot step (P5) | Change the admin password, rotate the identity and re-import trust if the image has no build assets |
 | Rotated identity fails secure start | Reverted once to the previous identity | Automatic, audited |
-| Lost admin password | No remote path | SWD erase-and-reseed (P7), below. *To verify on hardware.* |
+| Lost admin password | No remote path | USB/SWD erase-and-reseed (P7), below; verified on the reference board 2026-12-19 |
 | No usable trust list / client certificate lost | Strict start refuses; commissioning needs an Admin session it cannot get | USB/SWD reflash with a build trust list |
 | Device certificate expired | Served anyway; clients reject it | Rotate before the 7-day HIGH state; afterwards, rotate over a client that tolerates the expired certificate, or reflash |
 | Client certificate expired | Refused while time is GOOD (P4) | Import a renewed client certificate with `stage_trust.py` from another trusted client, or over the commissioning window |
 | Failed or unhealthy OTA candidate | v0.6.0 fallback to the known-good image | Automatic |
 | Audit journal disabled (`FAILED`) | Events counted as dropped, stdout only | Reboot; persistent IO failure needs a hardware investigation |
 
-### SWD erase-and-reseed (P7, to verify on hardware)
+### USB/SWD erase-and-reseed (P7)
 
-Not executed on a board for this document. Intended procedure:
+**Precondition: the running image must carry a build trust list**
+(`DEVICE_TRUST_LIST_FILE`). The erase empties the trust list; without a build
+trust list a Strict device then accepts no client, and the commissioning
+window cannot be opened because it needs an Admin session. The only way out
+is then a USB/SWD reflash with a build trust list. Flash such an image first
+if the device runs one without (it is the same firmware with a public client
+certificate added; no private key).
 
-1. Connect SWD and halt the core (for example OpenOCD with the RP2350 target).
-2. Erase the legacy record and the security transaction record,
-   `0xfa0000`–`0xfcffff` (XIP addresses `0x10fa0000`, length `0x30000`), so no
-   older record can be migrated or restored. Leave the audit journal
+1. Take a full Flash backup, twice, and compare the hashes.
+2. Put the device in BOOTSEL and erase the legacy record and the security
+   transaction record, `0xfa0000`–`0xfcffff` (identity slots 0 and 1, trust
+   slot 0), so no older record can be migrated or restored:
+   ```
+   picotool erase -r 0x10fa0000 0x10fd0000
+   picotool reboot
+   ```
+   Over SWD the same range is XIP `0x10fa0000`, length `0x30000` (an OpenOCD
+   `flash erase_address` line; not run on the bench). Leave the audit journal
    (`0xfd0000`), security state (`0xfe0000`), OTA state (`0xff0000`) and the
    configuration region untouched.
-3. Reset. The firmware reseeds the store (audited), seeds build assets if the
-   image has any, and starts with `admin`/`admin` and the P1 block.
-4. Change the admin password, sign in again, then rotate the identity and import the trust
-   list if the image carries no build assets.
+3. The firmware logs `Store boot action: factory seed`, audits
+   `bootstrap store created`, seeds the build trust list (and a build identity,
+   if any, otherwise the bootstrap identity) and starts Strict with
+   `admin`/`admin` and the P1 block.
+4. Change the admin password, sign in again, then rotate the identity (the
+   bootstrap identity has no ApplicationUri; the device logs and audits
+   `identity-uri-mismatch`) and import further trust entries.
 
-To confirm on hardware: the erase range against `docs/flash-storage.md`, that
-step 3 takes the reseed path rather than restoring a stale record, and that
-the journal records the reseed.
+Verified on the reference board on 2026-12-19 (RP2350 + W5500, image
+`8e23456` with a one-certificate build trust list), using `picotool` in
+BOOTSEL: the erased range read back as `0xFF` and nothing else changed; the
+boot took the reseed path above; `verify_security_policy.py p1` passed 14/14
+against the bootstrap identity; the configuration region was byte-identical
+and the security state and OTA state unchanged; the audit journal kept every
+surviving record unchanged, evicted only its 16 oldest records (the ring had 4
+free pages) and continued the sequence with the boot and reseed records.
 
 ## 8. Operational rules
 
