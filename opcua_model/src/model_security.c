@@ -119,6 +119,14 @@ UA_StatusCode model_refresh_runtime_trust_backends(UA_Server *server)
         refresh_status = security_certificate_group_service_refresh(&config->sessionPKI);
     }
 
+    if (refresh_status != UA_STATUSCODE_GOOD)
+    {
+        /* The new list is persisted, but one verifier may be empty (it then
+         * rejects every certificate) and the other may still use the old list.
+         * Rebuild the server from the persisted list before serving more requests. */
+        g_pending_actions.restart_pending = true;
+    }
+
     return refresh_status;
 }
 

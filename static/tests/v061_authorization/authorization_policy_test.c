@@ -91,7 +91,108 @@ static void *model_allocate_session_username(const UA_String *name)
     abort();
 }
 
+/* One account slot, as security_service exposes it to the adapter. */
+static struct { bool exists; const char *name; uint32_t id; security_user_role_t role; bool factory; } account;
+
+static bool model_copy_session_username(const void *session_context, char *buffer, size_t size)
+{
+    const test_session_t *session = (const test_session_t *)session_context;
+    if (session == NULL || session->base_context == NULL)
+    {
+        return false;
+    }
+    assert(strlen((const char *)session->base_context) < size);
+    strcpy(buffer, (const char *)session->base_context);
+    return true;
+}
+
+static bool security_service_get_account_id(const char *username, uint32_t *out_id)
+{
+    if (!account.exists || strcmp(username, account.name) != 0)
+    {
+        return false;
+    }
+    *out_id = account.id;
+    return true;
+}
+
+static bool security_service_get_role(const char *username, security_user_role_t *out_role)
+{
+    if (!account.exists || strcmp(username, account.name) != 0)
+    {
+        return false;
+    }
+    *out_role = account.role;
+    return true;
+}
+
+static bool security_service_user_has_factory_password(const char *username)
+{
+    return account.exists && strcmp(username, account.name) == 0 && account.factory;
+}
+
+/* The policy tests above use the simplified role stub, so the production role
+ * lookups are compiled under other names. */
+#define model_session_has_role production_session_has_role
+#define model_session_get_role production_session_get_role
+#include "session_roles.inc"
+#undef model_session_has_role
+#undef model_session_get_role
 #include "session_gates.inc"
+
+/* v0.6.1: a session keeps its rights only for the account it logged in to. */
+static void test_recreated_account_gives_no_rights(void)
+{
+    test_session_t old_session = {.base_context = "bob", .account_id = 7u};
+    test_session_t new_session = {.base_context = "bob", .account_id = 8u};
+    test_session_t no_account = {.base_context = "bob"};
+    security_user_role_t role = SECURITY_ROLE_VIEWER;
+
+    account.exists = true;
+    account.name = "bob";
+    account.id = 7u;
+    account.role = SECURITY_ROLE_VIEWER;
+    assert(production_session_has_role(&old_session, SECURITY_ROLE_VIEWER));
+    assert(!production_session_has_role(&old_session, SECURITY_ROLE_ADMIN));
+    account.role = SECURITY_ROLE_OPERATOR; /* SetRole keeps the account and applies at once */
+    assert(production_session_has_role(&old_session, SECURITY_ROLE_OPERATOR));
+
+    account.exists = false; /* DeleteUser */
+    assert(!production_session_has_role(&old_session, SECURITY_ROLE_VIEWER));
+
+    account.exists = true; /* AddUser with the same name */
+    account.id = 8u;
+    account.role = SECURITY_ROLE_ADMIN;
+    assert(!production_session_has_role(&old_session, SECURITY_ROLE_VIEWER));
+    assert(!production_session_get_role(&old_session, &role));
+    assert(production_session_has_role(&new_session, SECURITY_ROLE_ADMIN));
+    assert(production_session_get_role(&new_session, &role) && role == SECURITY_ROLE_ADMIN);
+    assert(!production_session_has_role(&no_account, SECURITY_ROLE_VIEWER));
+    assert(!production_session_has_role(NULL, SECURITY_ROLE_VIEWER));
+}
+
+/* v0.6.1 P1: two sessions opened with the factory password. The first change
+ * ends the ChangePassword exemption for both of them. */
+static void test_factory_session_password_change_limits(void)
+{
+    test_session_t first = {.base_context = "admin", .factory_password_at_login = true};
+    test_session_t second = {.base_context = "admin", .factory_password_at_login = true};
+    test_session_t renewed = {.base_context = "admin"};
+
+    account.exists = true;
+    account.name = "admin";
+    account.factory = true;
+    assert(!model_session_may_change_password(&first, "admin", 0u));  /* old password required */
+    assert(!model_session_may_change_password(&first, "other", 5u));  /* own account only */
+    assert(!model_session_may_change_password(&first, NULL, 5u));
+    assert(model_session_may_change_password(&first, "admin", 5u));
+    account.factory = false; /* the first session changed the password */
+    assert(!model_session_may_change_password(&second, "admin", 0u));
+    assert(!model_session_may_change_password(&second, "admin", 5u));
+    assert(!model_session_may_change_password(&first, "admin", 5u));
+    assert(model_session_may_change_password(&renewed, "admin", 0u)); /* administrative reset kept */
+    assert(model_session_may_change_password(&renewed, "other", 0u));
+}
 
 static void test_login_rejection_logging(void)
 {
@@ -268,6 +369,8 @@ int main(void)
     test_namespace_zero_policy();
     test_role_lattice_and_write_policy();
     test_factory_password_admin_policy();
+    test_recreated_account_gives_no_rights();
+    test_factory_session_password_change_limits();
     test_login_rejection_logging();
     assert(model_required_role_for_method(NULL) == SECURITY_ROLE_ADMIN);
     return 0;

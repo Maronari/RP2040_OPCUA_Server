@@ -9,6 +9,7 @@ import subprocess
 
 LAYOUT = "generated/ota_layout/ota_layout.json"
 POLICY = "generated/ota_layout/ota_policy.json"
+CONFIG_POLICY = "generated/config_signing/config_signing_policy.json"
 APP = "app/basic_profile/device_profile_basic_bank_a"
 LOADER = "bootloader/ota_bootloader"
 REQUIRED = (LAYOUT, "config_export.json", *(
@@ -32,7 +33,7 @@ def build_inputs(build, commit, toolchain, require_policy):
         raise ValueError("Signing inputs require the reference base profile")
     files = {}
     sizes = {}
-    for relative in (*REQUIRED, *((POLICY,) if require_policy else ())):
+    for relative in (*REQUIRED, *((POLICY, CONFIG_POLICY) if require_policy else ())):
         path = build / relative
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"Missing regular artifact {relative}")
@@ -52,6 +53,15 @@ def build_inputs(build, commit, toolchain, require_policy):
             raise ValueError(f"Invalid JSON object {relative}")
         files[relative] = hashlib.sha256(payload).hexdigest()
         sizes[relative] = len(payload)
+    if require_policy:
+        ota = json.loads((build / POLICY).read_text(encoding="utf-8"))
+        signing = json.loads((build / CONFIG_POLICY).read_text(encoding="utf-8"))
+        for field in ("hardware_profile_id", "firmware_profile_id"):
+            if not ota.get(field) or signing.get(field) != ota[field]:
+                raise ValueError(f"Configuration and OTA policies disagree on {field}")
+        keys = [str(key.get("public_key_sec1", "")).lower() for key in signing.get("keys", [])]
+        if not keys or "" in keys or str(ota.get("public_key_sec1", "")).lower() in keys:
+            raise ValueError("Configuration signing needs its own public keys, not the OTA key")
     if sizes[f"{APP}.bin"] > layout["constraints"]["bank_payload_size_bytes"] or (
         sizes[f"{LOADER}.bin"] > layout["regions"]["bootloader"]["size_bytes"]
     ):

@@ -247,7 +247,7 @@ typedef struct {{
     uint8_t identifierType;
     union {{ UA_String string; uint32_t numeric; }} identifier;
 }} UA_NodeId;
-typedef struct {{ security_user_role_t role; bool secure; bool authenticated; bool factory_password_at_login; void *base_context; }} test_session_t;
+typedef struct {{ security_user_role_t role; bool secure; bool authenticated; bool factory_password_at_login; void *base_context; uint32_t account_id; }} test_session_t;
 #define UA_NODEIDTYPE_NUMERIC 1u
 #define UA_NODEIDTYPE_STRING 3u
 #define UA_NS0ID_CONDITIONTYPE_CONDITIONREFRESH 3875u
@@ -372,6 +372,20 @@ def verify_inventory(policy: str, access: str, header: str, address_space: str, 
     if "model_require_method_role(session_context, method_id" not in change or \
             "model_require_admin_session(" in change:
         raise AssertionError("ChangePassword must use the method-table gate so the P1 exemption applies")
+    permitted = change.find("if (!model_session_may_change_password(session_context, username, old_password->length))")
+    applied = change.find("security_service_change_password(")
+    if permitted < 0 or applied < permitted or \
+            "return UA_STATUSCODE_BADUSERACCESSDENIED;" not in change[permitted:applied]:
+        raise AssertionError("ChangePassword must apply the factory-session limits before the service call")
+    activate = strip_c_comments(extract_between(
+        access, "UA_StatusCode model_activate_session_secure_wrapper(", "void model_close_session_secure_wrapper("))
+    if "security_service_get_account_id(username, &wrapped_context->account_id)" not in activate:
+        raise AssertionError("the account identity must be captured when the session opens")
+    # Every other role decision has to go through the account-bound lookups.
+    for name, source in model_sources.items():
+        allowed = 2 if name.endswith("model_access.c") else 0
+        if len(re.findall(r"\bsecurity_service_get_role\s*\(", strip_c_comments(source))) != allowed:
+            raise AssertionError(f"{name}: role lookup by name outside the account-bound session helpers")
     if "return model_session_may_execute_method(session_context, method_id);" not in access:
         raise AssertionError("UserExecutable wrappers must share the secure method gate")
     user_executable = strip_c_comments(extract_between(
@@ -432,6 +446,8 @@ def compile_and_run(access: str, header: str) -> None:
                                "/* Implementation note: beyond the header's anonymous-session summary")
     factory_check = extract_between(access, "bool model_session_has_factory_password(",
                                     "const char *model_session_role_to_string(")
+    roles = extract_between(access, "static bool model_session_account_username(",
+                            "bool model_session_has_factory_password(")
     login = extract_between(access, "UA_StatusCode model_login_callback(",
                             "UA_StatusCode model_activate_session_secure_wrapper(")
     source = host_preamble(c_string_macros(header), node_kind_labels(header)) + policy + fixture
@@ -441,6 +457,7 @@ def compile_and_run(access: str, header: str) -> None:
         generated = path / "authorization_policy_generated.c"
         executable = path / "authorization_policy_test.exe"
         (path / "session_gates.inc").write_text(factory_check + wrappers + login, encoding="utf-8")
+        (path / "session_roles.inc").write_text(roles, encoding="utf-8")
         generated.write_text(source, encoding="utf-8")
         subprocess.run([
             "gcc", "-std=c11", "-Wall", "-Wextra", "-Werror",

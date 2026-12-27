@@ -15,7 +15,10 @@ service remains the owner of the underlying state.
 Every mutation below requires an authenticated, secure session.  A session
 using `SecurityPolicy#None` cannot perform a role above Viewer except in the
 explicit benchmark-security test profile.  Anonymous sessions do not receive
-custom maintenance-method execution.  The commissioning lifecycle determines
+custom maintenance-method execution or write access, but they are not refused:
+a client whose certificate is trusted can open the encrypted endpoint with an
+anonymous user token and read every node not hidden from anonymous sessions
+(unchanged since v0.5.2).  The commissioning lifecycle determines
 when unsecured endpoints exist; it does not make an anonymous or insecure
 session eligible for a protected mutation.
 
@@ -104,6 +107,21 @@ Every other writable custom node kind is Admin-only.  This default is
 intentional: adding a new writable node requires an explicit policy-table entry
 and a test update before it can be granted a lower role.
 
+### Writable variable inventory
+
+The exact writable variables of the `base` firmware. A channel's `Value` is
+writable in addition only when that channel is configured writable; the
+factory configuration has none. That node is in the channel namespace
+`urn:maronari:rp2-industrial-opcua:channel-model` as
+`Device.Channels.c_<hex of the channel ID>.Value`; the namespace-1
+`Device.Channels.<name>.Value` is always read-only. All of them require
+Operator.
+
+| Scope | Nodes |
+| --- | --- |
+| Fixed | `Device.Identification.AssetId`, `Device.Time.TimeZoneOffsetMinutes`, `Device.Configuration.SamplingPeriodMs`, `Device.Configuration.PublishPeriodMs`, `Device.Configuration.TempOffset`, `Device.Configuration.TempScale`, `Device.Configuration.HighAlarm`, `Device.Configuration.HighHighAlarm` |
+| Every channel | `UpdatePeriodMs`, `HistoryIntervalMs` |
+
 ## Verification
 
 `static/tools/test_v061_authorization.py` checks that every custom method
@@ -115,12 +133,19 @@ paths outside the custom table.  This host test is a policy test; an asyncua
 client and UaExpert remain required release evidence for the live server.
 
 `static/tools/verify_access_matrix.py` is the asyncua check of a live device.
-It reads the method matrix above from this document, browses namespace 1 and
+It reads the method matrix above from this document, browses every device namespace
+except namespace 0 and
 compares `UserExecutable` of every method and the write bit of
 `UserAccessLevel` of every writable variable for anonymous, Viewer, Operator,
 Service and Admin sessions. It fails on a device method without a matrix entry
-and on a matrix entry missing from the device, and probes refusals with calls
-and writes that change nothing. Reference board, 2026-12-20: 61 methods,
-12 writable variables, 37/37 checks (an unreadable attribute fails the run); the secure endpoint refuses an anonymous
-session. Namespace-0 methods and the unconfirmed-OTA mutation block stay with
+and on a matrix entry missing from the device, and on any difference between
+the writable variables and the inventory above. These are attribute reads; only
+a handful of refusals are also probed with calls and writes that change nothing.
+Reference board, 2026-12-20: 61 methods, 12 writable variables, 37/37 checks
+with an older version (the 12 nodes of that run are the inventory above). That
+run did not test the anonymous role: its anonymous client used an open channel,
+and the device refused the channel (`BadSecurityPolicyRejected`). The tool now
+uses the encrypted channel for the anonymous session, checks separately that no
+open endpoint exists, and takes writable channels by ID (`--writable-channel`).
+The changed tool has not run on the board yet. Namespace-0 methods and the unconfirmed-OTA mutation block stay with
 the host tests.

@@ -25,6 +25,7 @@
 
 #include "drivers/config_transaction_backend.h"
 #include "services/audit_journal_service.h"
+#include "mbedtls/pem.h"
 #include "mbedtls/sha1.h"
 #include "mbedtls/x509_crt.h"
 #include "ota_layout.h"
@@ -76,6 +77,9 @@ static bool g_security_storage_override_set = false;
 static security_boot_action_t g_security_boot_action = SECURITY_BOOT_FAIL;
 /** Login-backoff state indexed by user-record slot index (parallel array to `security_service_store_t::users`). */
 static security_service_auth_runtime_t g_user_auth_runtime[SECURITY_SERVICE_MAX_USERS];
+/** RAM-only account identity per user slot; see security_service_get_account_id(). */
+static uint32_t g_user_account_id[SECURITY_SERVICE_MAX_USERS];
+static uint32_t g_last_account_id;
 /** Shared login-backoff bucket for unknown usernames, so timing does not reveal whether a username exists. */
 static security_service_auth_runtime_t g_unknown_auth_runtime = {0u, 0u};
 /** Total authentication failures since boot; not persisted, exposed via `security_service_get_failed_login_count()`. */
@@ -229,10 +233,24 @@ static void security_service_reset_user_runtime_by_index(int index)
     security_service_reset_auth_runtime(&g_user_auth_runtime[index]);
 }
 
+/** @brief Gives a user slot a new account identity, so sessions of its previous occupant lose their role. */
+static void security_service_renew_account_id(int index)
+{
+    if (++g_last_account_id == 0u)
+    {
+        g_last_account_id = 1u; /* 0 means "no account" */
+    }
+    g_user_account_id[index] = g_last_account_id;
+}
+
 /** @brief Resets all per-user and unknown-username login-backoff state and failure counters; called from `security_service_init()`. */
 static void security_service_reset_all_runtime_state(void)
 {
     memset(g_user_auth_runtime, 0, sizeof(g_user_auth_runtime));
+    for (int index = 0; index < (int)SECURITY_SERVICE_MAX_USERS; ++index)
+    {
+        security_service_renew_account_id(index);
+    }
     security_service_reset_auth_runtime(&g_unknown_auth_runtime);
     g_failed_login_count = 0u;
     g_last_auth_failure_epoch_s = 0u;
@@ -1555,17 +1573,37 @@ uint32_t security_service_get_failed_login_count(void)
 
 uint32_t security_service_get_trusted_client_count(void)
 {
+    static uint32_t last_count = 0u;
     security_service_blob_view_t trust_list = {0};
     mbedtls_x509_crt certificates;
+    uint8_t *terminated = NULL;
     uint32_t count = 0u;
+    int rc;
 
     if (!security_service_get_trust_list(&trust_list) || trust_list.length == 0u)
     {
+        last_count = 0u;
         return 0u;
     }
 
+    /* mbedTLS recognizes PEM only with its terminating NUL in the length; the
+     * running verifiers add it in the same way. */
+    if (trust_list.data[0] == '-' && trust_list.data[trust_list.length - 1u] != 0u)
+    {
+        terminated = pvPortMalloc(trust_list.length + 1u);
+        if (terminated == NULL)
+        {
+            return last_count;
+        }
+        memcpy(terminated, trust_list.data, trust_list.length);
+        terminated[trust_list.length] = 0u;
+        trust_list.data = terminated;
+        ++trust_list.length;
+    }
+
     mbedtls_x509_crt_init(&certificates);
-    if (mbedtls_x509_crt_parse(&certificates, trust_list.data, trust_list.length) == 0)
+    rc = mbedtls_x509_crt_parse(&certificates, trust_list.data, trust_list.length);
+    if (rc == 0)
     {
         for (const mbedtls_x509_crt *cursor = &certificates; cursor != NULL; cursor = cursor->next)
         {
@@ -1576,13 +1614,17 @@ uint32_t security_service_get_trusted_client_count(void)
         }
     }
     mbedtls_x509_crt_free(&certificates);
-
-    if (count == 0u)
+    if (terminated != NULL)
     {
-        return 1u;
+        vPortFree(terminated);
     }
 
-    return count;
+    /* A memory shortage says nothing about the list: keep the last result. */
+    if (rc != MBEDTLS_ERR_X509_ALLOC_FAILED && rc != MBEDTLS_ERR_PEM_ALLOC_FAILED)
+    {
+        last_count = count;
+    }
+    return last_count;
 }
 
 bool security_service_get_device_certificate_thumbprint(char *buffer, size_t buffer_size)
@@ -1867,6 +1909,26 @@ bool security_service_get_role(const char *username, security_user_role_t *out_r
     return true;
 }
 
+bool security_service_get_account_id(const char *username, uint32_t *out_account_id)
+{
+    const security_service_store_t *store = security_service_store();
+    int index;
+
+    if (store == NULL || username == NULL || out_account_id == NULL)
+    {
+        return false;
+    }
+
+    index = security_service_find_user_index(store, username);
+    if (index < 0)
+    {
+        return false;
+    }
+
+    *out_account_id = g_user_account_id[index];
+    return true;
+}
+
 bool security_service_user_has_factory_password(const char *username)
 {
     const security_service_store_t *store = security_service_store();
@@ -1942,6 +2004,7 @@ bool security_service_add_user(const char *username,
     }
 
     security_service_reset_user_runtime_by_index(index);
+    security_service_renew_account_id(index);
     vPortFree(image);
     return true;
 }
@@ -2132,6 +2195,7 @@ bool security_service_delete_user(const char *username)
     }
 
     security_service_reset_user_runtime_by_index(index);
+    security_service_renew_account_id(index);
     vPortFree(image);
     return true;
 }

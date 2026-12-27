@@ -787,6 +787,32 @@ static void test_factory_password_and_minimum_length(void)
     CHECK(!security_service_user_has_factory_password("admin"));
 }
 
+/* v0.6.1: a deleted and recreated account has another identity, even in the
+ * same slot; password and role changes keep it. */
+static void test_account_identity(void)
+{
+    uint32_t admin_id = 0u;
+    uint32_t first = 0u;
+    uint32_t now = 0u;
+
+    reset_world();
+    CHECK(boot());
+    CHECK(security_service_get_account_id("admin", &admin_id) && admin_id != 0u);
+    CHECK(!security_service_get_account_id("bob", &first));
+    CHECK(!security_service_get_account_id(NULL, &first));
+    CHECK(!security_service_get_account_id("admin", NULL));
+    CHECK(security_service_add_user("bob", (const uint8_t *)"12345678", 8u, SECURITY_ROLE_VIEWER));
+    CHECK(security_service_get_account_id("bob", &first) && first != 0u && first != admin_id);
+    CHECK(security_service_set_role("bob", SECURITY_ROLE_OPERATOR));
+    CHECK(security_service_change_password("bob", NULL, 0u, (const uint8_t *)"87654321", 8u));
+    CHECK(security_service_get_account_id("bob", &now) && now == first);
+    CHECK(security_service_delete_user("bob"));
+    CHECK(!security_service_get_account_id("bob", &now));
+    CHECK(security_service_add_user("bob", (const uint8_t *)"12345678", 8u, SECURITY_ROLE_ADMIN));
+    CHECK(security_service_get_account_id("bob", &now) && now != first && now != 0u);
+    CHECK(security_service_get_account_id("admin", &now) && now == admin_id);
+}
+
 /* v0.6.1 P5: build assets seed an empty store only.  Replays the boot-time
  * provisioning sequence of app/basic_profile/main.c after a remote rotation,
  * a pending rotation and a remote trust-list import: nothing is rolled back,
@@ -1217,6 +1243,7 @@ int main(void)
     test_config_sequence_floor();
     test_unknown_login_actor_redacted();
     test_factory_password_and_minimum_length();
+    test_account_identity();
     test_build_assets_seed_empty_store_only();
     test_identity_application_uri();
     sweep("add-user", false, op_add_user);

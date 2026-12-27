@@ -118,7 +118,8 @@ The commissioning rules are unchanged from step 2 (`security-threat-model.md`
 | Corrupt store, nothing to restore | Reseed: `admin`/`admin` (Admin methods blocked again, P1), empty trust list and identity, then build assets seeded at the next boot step (P5) | Change the admin password, rotate the identity and re-import trust if the image has no build assets |
 | Rotated identity fails secure start | Reverted once to the previous identity | Automatic, audited |
 | Lost admin password | No remote path | USB/SWD erase-and-reseed (P7), below; verified on the reference board 2026-12-19 |
-| No usable trust list / client certificate lost | Strict start refuses; commissioning needs an Admin session it cannot get | USB/SWD reflash with a build trust list |
+| Trust list empty | Strict start refuses; commissioning needs an Admin session it cannot get | USB/SWD reflash with a build trust list; it seeds an empty store (P5) |
+| Trust list present, but no trusted client is left (certificate or key lost) | The server runs and refuses every client. A reflash alone does not help: P5 keeps a non-empty stored list | Import a new list from another trusted client if there is one. Otherwise flash an image with the new build trust list, then erase-and-reseed (P7), below. This also deletes all accounts, the device identity and the signed-configuration sequence floor |
 | Device certificate expired | Served anyway; clients reject it | Rotate before the 7-day HIGH state; afterwards, rotate over a client that tolerates the expired certificate, or reflash |
 | Client certificate expired | Refused while time is GOOD (P4) | Import a renewed client certificate with `stage_trust.py` from another trusted client, or over the commissioning window |
 | Failed or unhealthy OTA candidate | v0.6.0 fallback to the known-good image | Automatic |
@@ -193,7 +194,21 @@ free pages) and continued the sequence with the boot and reseed records.
 Bench verification of sections 1, 2, 3 (P4), 6 and 7 (P7) uses
 `static/tools/verify_security_policy.py` in the order of
 `releases/v0.6.1-bench-policy-verification-design.md` §5 (owner decisions
-B1–B6, 2026-12-13). Not yet run on a board.
+B1–B6, 2026-12-13). Run on the reference board from 2026-12-13 to 2026-12-19;
+results are in `releases/v0.6.1-verification.md`.
+
+P1 detail added after the external review of 2026-12-27: a session opened with
+the factory password may call `ChangePassword` only for its own account, with
+the old password, and only while that account still has the factory password.
+A second session left open therefore cannot replace the new password. Admin
+sessions opened with a changed password keep the administrative reset.
+
+Trust-list content (second review, 2026-12-27): both remote paths accept one
+DER certificate, or PEM certificate blocks with only whitespace between them.
+Remove comments and other blocks from a PEM bundle before the import; never
+send a private key. A list stored by an earlier version is not rechecked:
+export it once after the update and import a clean one if it holds anything
+else. The build file `DEVICE_TRUST_LIST_FILE` is not checked either.
 
 ## 9. Owner decisions (accepted 2026-12-12: every proposal below)
 
@@ -208,6 +223,9 @@ B1–B6, 2026-12-13). Not yet run on a board.
 | P7 | Admin recovery | Document the SWD erase-and-reseed procedure (section 7), marked *to verify on hardware*; no new firmware path | A physical recovery input (none exists on the reference board) |
 
 ## 10. Implementation and evidence (2026-12-12)
+
+This section records the state of that date. Later board results are in
+`releases/v0.6.1-verification.md`.
 
 | ID | Implementation | Host evidence |
 |---|---|---|

@@ -15,20 +15,20 @@ The current development target is `v0.6.1` (Security and Provisioning Hardening)
 See [the implementation plan](docs/releases/v0.6.1.md),
 [permission matrix](docs/security-permissions.md) and
 [working threat model](docs/security-threat-model.md). The owner confirmed
-v0.6.0 completion on 2026-12-08; its implementation remains partly uncommitted
-and no release SHA is established. Build metadata still reports `0.6.0` until
-the v0.6.1 version transition is integrated; this is not a v0.6.1 release.
+v0.6.0 completion on 2026-12-08; it has no separate commit or release SHA.
+Build metadata reports `0.6.1`, but v0.6.1 is not released yet. The
+[verification report](docs/releases/v0.6.1-verification.md) lists the evidence
+and the accepted exceptions: no UaExpert pass and no hardware power-cut test.
 
 The [T0 design freeze](docs/releases/v0.6.0-t0-freeze.md) fixes the signed-OTA
-contracts and checked engineering budgets. Integrated signature, watchdog,
-confirmation and recovery validation remains required before release.
+contracts and checked engineering budgets.
 
 The [T1 native verifier](docs/releases/v0.6.0-t1-verification.md) adds bounded
 signed-manifest/image verification using isolated vendored mbedTLS primitives.
 T2 adds the A/B/C Flash layout, redundant boot metadata and authenticated
 loader recovery. The loader requires an explicitly provisioned verification
-policy. OTA service activation, health confirmation and target recovery
-qualification remain pending.
+policy. On 2026-12-20 a bench-signed image was installed and confirmed on the
+reference board, and an unhealthy candidate was rolled back.
 
 The opt-in [T0 measurement builds and collection procedure](docs/releases/v0.6.0-measurements.md)
 cover startup timestamps, stack observations and a separately guarded RAM
@@ -113,7 +113,7 @@ configuration. The reference board passed all 100 Heap and 100 PSRAM cycles on
   schedule a reboot. Both signed-manifest attachment and activation require
   an authenticated Admin session over a secure channel. Production signing
   and provisioning remain release gates.
-- v0.6.1 (in progress): remote configuration import accepts a signed
+- v0.6.1: remote configuration import accepts a signed
   `RP2CFG01` package (`sign_config.py sign`, then
   `stage_config.py import --package`) bound to the device's
   `productInstanceUri`, hardware/firmware profile and a replay-protected
@@ -122,14 +122,14 @@ configuration. The reference board passed all 100 Heap and 100 PSRAM cycles on
   Firmware without a `CONFIG_SIGNING_POLICY` accepts no signed package
   (`NO_CONFIG_KEYS`). See
   [the signed configuration design](docs/releases/v0.6.1-signed-config-design.md).
-- v0.6.1 (in progress): security audit events are also kept in a bounded
+- v0.6.1: security audit events are also kept in a bounded
   persistent journal in Flash (trust slot 1, at least the 240 newest records,
   rate limited, with counted drops). It has no OPC UA read path in v0.6.1:
   dump the region over USB or SWD and decode it with
   `static/tools/dump_audit_journal.py`. Unknown usernames in failed logins are
   recorded as `<unknown-user>`. See
   [the audit journal design](docs/releases/v0.6.1-audit-journal-design.md).
-- v0.6.1 (in progress): operational security policy
+- v0.6.1: operational security policy
   ([security-operations-policy.md](docs/security-operations-policy.md)).
   Change the factory `admin`/`admin` password and sign in again. Sessions
   opened with the factory password receive `BadUserAccessDenied` for every
@@ -140,8 +140,9 @@ configuration. The reference board passed all 100 Heap and 100 PSRAM cycles on
   (`BadCertificateTimeInvalid`). Build-embedded identity and trust assets only
   seed an empty store, so they no longer undo a remote rotation, and a build
   with `OTA_RELEASE_POLICY` refuses an embedded device private key. Lost admin
-  password: SWD erase-and-reseed, not yet verified on hardware.
-- v0.6.1 (in progress): the server certificate must carry the device
+  password: erase-and-reseed over USB (verified on the reference board) or SWD
+  (not run); the image must carry a build trust list.
+- v0.6.1: the server certificate must carry the device
   ApplicationUri (`urn:rp2-opcua:<serial>` unless configured) as its URI SAN.
   `GetCertificateState` and `ExportCertificateMetadata` now also report
   `certificateApplicationUri` and `applicationUriMatches`. A mismatch is

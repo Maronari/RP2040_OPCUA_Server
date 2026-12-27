@@ -2,6 +2,7 @@
 #ifndef SECURITY_STORE_ROTATION_X509_STUB_H
 #define SECURITY_STORE_ROTATION_X509_STUB_H
 #include <stddef.h>
+#define MBEDTLS_ERR_X509_ALLOC_FAILED -0x2880
 typedef struct { int year, mon, day, hour, min, sec; } mbedtls_x509_time;
 typedef struct { const unsigned char *p; size_t len; } mbedtls_x509_buf;
 typedef struct mbedtls_x509_crt

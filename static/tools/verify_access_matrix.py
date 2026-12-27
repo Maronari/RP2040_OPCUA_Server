@@ -2,7 +2,7 @@
 """Check a live device against the v0.6.1 access matrix (docs/security-permissions.md).
 
 The method matrix is read from the document's "Custom method matrix" table.
-The tool browses the device's namespace-1 address space and, for an
+The tool browses the device's own namespaces (all but namespace 0) and, for an
 anonymous session and for one session per role (Viewer, Operator, Service
 as temporary v061-bench-* users, Admin), reads:
 
@@ -13,7 +13,20 @@ as temporary v061-bench-* users, Admin), reads:
     "Writable variable matrix", and only for Admin on every other one.
 
 It also checks that every method on the device has a matrix entry and every
-matrix entry exists on the device, and probes the gate itself with calls and
+matrix entry exists on the device, and that the writable variables are exactly
+the documented "Writable variable inventory" for the device's channels
+(--channel, --writable-channel): a variable that lost its write bit fails as
+well as one that gained it. The writable Value of a channel lives in the
+channel namespace, found by its URI, under a NodeId made from the channel ID.
+
+The anonymous session uses the same Basic256Sha256/SignAndEncrypt channel and
+client certificate as the others; only its user token differs. Separately, the
+device must offer no endpoint without encryption and refuse an open channel.
+Run it outside the commissioning window, which opens such an endpoint.
+
+Coverage: the attributes are read for every method and writable variable; an
+operation is attempted only for a few of them. The report states both counts.
+The operation probes test the gate itself with calls and
 writes that change nothing even if a device wrongly accepted them: a
 read-only Service method from Viewer, Operator and anonymous sessions,
 ExitCommissioningMode from Service (a closed window stays closed), and
@@ -41,6 +54,7 @@ import rotate_identity  # noqa: E402
 import verify_security_policy as policy  # noqa: E402
 
 ROOT_NODE = 'ns=1;s=Device'
+CHANNEL_NAMESPACE_URI = 'urn:maronari:rp2-industrial-opcua:channel-model'  # MODEL_CHANNEL_NAMESPACE_URI
 MATRIX_DOC = Path(__file__).resolve().parents[2] / 'docs' / 'security-permissions.md'
 ROLES = ('Anonymous', 'Viewer', 'Operator', 'Service', 'Admin')
 RANK = {name: index for index, name in enumerate(ROLES)}
@@ -50,14 +64,15 @@ OPERATOR_WRITABLE = frozenset(('Value', 'AssetId', 'UpdatePeriodMs', 'HistoryInt
                                'SamplingPeriodMs', 'PublishPeriodMs', 'TempOffset', 'TempScale', 'HighAlarm',
                                'HighHighAlarm'))
 WRITE_BIT = 0x02
+DEFAULT_CHANNELS = ('Temperature1', 'GpioOutput1')  # reference board, factory configuration
 PROBE_READ_METHOD = ('ns=1;s=Device.Maintenance.Configuration', 'ns=1;s=Device.Maintenance.GetConfigState')
 PROBE_ADMIN_METHOD = (policy.COMMISSIONING_OBJECT, policy.METHOD_EXIT_COMMISSIONING)
 PROBE_WRITE_NODE = 'ns=1;s=Device.Identification.AssetId'
 DENIED = ('BadUserAccessDenied', 'BadNotWritable', 'BadSecurityModeInsufficient', 'BadNotExecutable')
-# ActivateSession refusals of the anonymous token (the reference board answers
-# BadSecurityPolicyRejected: no anonymous token policy on the secure endpoint).
-ANONYMOUS_REFUSED = ('BadIdentityTokenRejected', 'BadIdentityTokenInvalid', 'BadSecurityPolicyRejected',
-                     'BadUserAccessDenied')
+# ActivateSession refusals of the anonymous token. BadSecurityPolicyRejected is
+# not one: it refuses the channel and says nothing about the token.
+ANONYMOUS_REFUSED = ('BadIdentityTokenRejected', 'BadIdentityTokenInvalid', 'BadUserAccessDenied')
+OPEN_CHANNEL_REFUSED = ('BadSecurityPolicyRejected', 'BadSecurityModeRejected', 'BadSecurityModeInsufficient')
 
 
 class ToolError(policy.ToolError):
@@ -84,6 +99,34 @@ def parse_matrix(text):
     return matrix
 
 
+def parse_writable_inventory(text):
+    """(fixed writable NodeIds, per-channel writable suffixes) from the writable variable inventory table."""
+    section = text.split('### Writable variable inventory', 1)
+    if len(section) != 2:
+        raise ToolError('security-permissions.md has no "Writable variable inventory" section')
+    rows = {}
+    for line in section[1].split('\n## ', 1)[0].splitlines():
+        cells = [cell.strip() for cell in line.strip().strip('|').split('|')]
+        if len(cells) == 2 and cells[0] in ('Fixed', 'Every channel'):
+            rows[cells[0]] = re.findall(r'`([^`]+)`', cells[1])
+    if not rows.get('Fixed') or not rows.get('Every channel'):
+        raise ToolError('the writable variable inventory needs a Fixed and an Every channel row')
+    return ['ns=1;s=' + node for node in rows['Fixed']], rows['Every channel']
+
+
+def channel_value_node(channel_id, namespace):
+    """NodeId of a channel's generic Value, as model_build_channel_node_id() makes it."""
+    return f'ns={namespace};s=Device.Channels.c_{channel_id.encode("utf-8").hex().upper()}.Value'
+
+
+def expected_writable(text, channels, writable_channel_ids, namespace):
+    fixed, suffixes = parse_writable_inventory(text)
+    expected = set(fixed)
+    expected.update(f'ns=1;s=Device.Channels.{name}.{suffix}' for name in channels for suffix in suffixes)
+    expected.update(channel_value_node(channel_id, namespace) for channel_id in writable_channel_ids)
+    return expected
+
+
 def write_role(node_id):
     return 'Operator' if node_id.rsplit('.', 1)[-1] in OPERATOR_WRITABLE else 'Admin'
 
@@ -93,22 +136,44 @@ class AsyncuaMatrixSession(policy.AsyncuaSession):
 
     @classmethod
     async def open_anonymous(cls, args):
+        """Anonymous user token on the secure channel."""
         options = policy.session_options(args, None, None)
+        options.secure_anonymous = True
+        return await cls._connect(options)
+
+    @classmethod
+    async def open_unsecured(cls, args):
+        """Anonymous session on an open channel (SecurityPolicy None)."""
+        return await cls._connect(policy.session_options(args, None, None))
+
+    @classmethod
+    async def _connect(cls, options):
         try:
             client = await rotate_identity.connect_client(options)
         except Exception as exc:
             raise policy.StatusError(policy.status_name_of(exc) or type(exc).__name__) from None
         return cls(client)
 
+    async def channel_namespace(self):
+        namespaces = await self._client.get_namespace_array()
+        if CHANNEL_NAMESPACE_URI not in namespaces:
+            raise ToolError(f'the device has no namespace {CHANNEL_NAMESPACE_URI}')
+        return namespaces.index(CHANNEL_NAMESPACE_URI)
+
+    async def endpoint_modes(self):
+        """Security mode names of every endpoint the device offers."""
+        return sorted(rotate_identity.ua.MessageSecurityMode(endpoint.SecurityMode).name
+                      for endpoint in await self._client.get_endpoints())
+
     async def browse(self, root=ROOT_NODE, limit=5000):
-        """(method NodeIds, variable NodeIds) under root, namespace 1, objects descended."""
+        """(method NodeIds, variable NodeIds) under root, objects descended, namespace 0 left out."""
         ua = rotate_identity.ua
         methods, variables, seen, queue = set(), set(), {root}, [root]
         while queue:
             node_id = queue.pop()
             for ref in await self._client.get_node(node_id).get_children_descriptions():
                 child = ref.NodeId.to_string()
-                if ref.NodeId.NamespaceIndex != 1 or child in seen:
+                if ref.NodeId.NamespaceIndex == 0 or child in seen:
                     continue
                 seen.add(child)
                 if len(seen) > limit:
@@ -191,6 +256,7 @@ def compare_writes(report, role, writable, user_access):
 
 
 async def expect_denied(report, name, coroutine):
+    report.operation_probes = getattr(report, 'operation_probes', 0) + 1
     try:
         result = await coroutine
         report.check(name, False, f'accepted ({result!r})')
@@ -199,7 +265,9 @@ async def expect_denied(report, name, coroutine):
 
 
 async def run_matrix(args, report, admin_password):
-    matrix = parse_matrix(Path(args.matrix).read_text(encoding='utf-8'))
+    document = Path(args.matrix).read_text(encoding='utf-8')
+    matrix = parse_matrix(document)
+    channels = args.channel or DEFAULT_CHANNELS
     report.check('matrix parsed', True, f"{len(matrix)} methods from {Path(args.matrix).name}: "
                  + ', '.join(f'{r} {sum(v == r for v in matrix.values())}' for r in ('Operator', 'Service', 'Admin')))
     users = policy.BenchUsers(report)
@@ -208,6 +276,10 @@ async def run_matrix(args, report, admin_password):
     if not report.check('admin login', admin is not None, status if admin is None else 'accepted'):
         return
     try:
+        expected = expected_writable(document, channels, args.writable_channel, await admin.channel_namespace())
+        modes = await admin.endpoint_modes()
+        report.check('only encrypted endpoints offered', bool(modes) and set(modes) == {'SignAndEncrypt'},
+                     ', '.join(modes) or 'none')
         methods, variables = await admin.browse()
         unlisted = [node for node in methods if node not in matrix]
         absent = [node for node in matrix if node not in methods]
@@ -216,9 +288,12 @@ async def run_matrix(args, report, admin_password):
         report.check('every matrix entry exists on the device', not absent, f'absent: {absent[:8]}')
         access = await admin.read_attribute(variables, 'AccessLevel')
         check_readable(report, 'AccessLevel readable', access)
-        writable = sorted(node for node, level in access.items() if (level or 0) & WRITE_BIT)
-        report.check('writable custom variables found', bool(writable),
-                     f"{len(writable)}: {sum(write_role(n) == 'Operator' for n in writable)} Operator kinds")
+        found = {node for node, level in access.items() if (level or 0) & WRITE_BIT}
+        report.check('writable variables match the inventory', found == expected,
+                     f'{len(found)} on the device, {len(expected)} expected; '
+                     f'missing: {sorted(expected - found)[:8]}; unexpected: {sorted(found - expected)[:8]}')
+        # Both sides, so a node missing on one of them still gets its role check.
+        writable = sorted((expected & set(variables)) | found)
         for role in ('Viewer', 'Operator', 'Service'):
             _, added = await users.add(admin, role.lower(), passwords[role], role)
             report.check(f'bench {role} user created', added)
@@ -228,9 +303,24 @@ async def run_matrix(args, report, admin_password):
         raise
     await admin.close()
     try:
+        await check_open_channel(args, report)
         await check_roles(args, report, users, admin_password, passwords, matrix, methods, writable)
+        probes = getattr(report, 'operation_probes', 0)
+        report.check('coverage', probes > 0, f'UserExecutable of {len(methods)} methods and UserAccessLevel of '
+                     f'{len(writable)} variables read per session; operations attempted: {probes} '
+                     '(all other rights are shown by attributes only)')
     finally:
         await users.cleanup(args, admin_password)
+
+
+async def check_open_channel(args, report):
+    try:
+        session = await SESSION.open_unsecured(args)
+    except policy.StatusError as exc:
+        report.check('open channel refused', exc.name in OPEN_CHANNEL_REFUSED, f'status {exc.name}')
+        return
+    await session.close()
+    report.check('open channel refused', False, 'accepted')
 
 
 async def check_roles(args, report, users, admin_password, passwords, matrix, methods, writable):
@@ -268,6 +358,11 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], parents=[common])
     parser.add_argument('--admin-user', default=policy.FACTORY_USERNAME)
     parser.add_argument('--matrix', default=str(MATRIX_DOC), help='Path of security-permissions.md')
+    parser.add_argument('--channel', action='append', default=[],
+                        help=f'Channel name on the device, repeatable; default: {", ".join(DEFAULT_CHANNELS)}')
+    parser.add_argument('--writable-channel', action='append', default=[],
+                        help='Stable ID (not name) of a channel whose Value is configured writable, '
+                             'repeatable; default: none')
     parser.add_argument('--report', help='Also write the JSON report to this path')
     parser.add_argument('--test-state', action='store_true',
                         help='Required: confirms bench users may be created and deleted')

@@ -5,12 +5,15 @@ Design: docs/releases/v0.6.1-signed-config-design.md.  One run:
 
 1. exports the configuration and checks that the export is secret-free;
 2. uploads eleven malformed, mis-signed, mis-targeted or unsigned packages
-   and expects each rejection result before any sequence floor advance;
+   and expects each rejection result before any sequence floor advance.
+   Every rejected package is also sent to ApplyImportedConfig, which must
+   refuse it, and the export must be unchanged afterwards;
 3. applies sequence N (the export with a changed assetId) and checks that
    the export shows exactly that change, then expects REPLAYED for N
    re-uploaded and for N re-signed over the original document;
-4. applies sequence N+1 (the original document), reboots, and expects the
-   original export and REPLAYED for N and N+1 after the reboot.
+4. applies sequence N+1 (the original document), reboots, checks from the
+   device uptime that it really restarted, and expects the original export
+   and REPLAYED for N and N+1 after the reboot.
 
 The device must have been built with the public key of --signer-key
 (CONFIG_SIGNING_POLICY) under --key-id.  N must be above the device floor;
@@ -89,8 +92,22 @@ class AsyncuaConfigDevice:
         finally:
             await self._close(client)
 
+    async def boot(self, attempts=1):
+        """Device start on this host's monotonic clock; a server restart keeps it, a reboot moves it."""
+        client = await self._session(attempts)
+        try:
+            uptime = await client.get_node(policy.UPTIME_NODE).read_value()
+            return time.monotonic() - float(uptime)
+        finally:
+            await self._close(client)
+
     async def upload(self, blob, schema, apply=False):
-        """Begin, write, validate (timed) and apply or abort: (report, validate_s, applied)."""
+        """Begin, write, validate (timed), then apply: (report, validate_s, applied).
+
+        A valid package is applied only with @p apply and aborted otherwise.
+        An invalid one is always sent to Apply too, because a client may skip
+        Validate; applied is then the device's answer to that call.
+        """
         ua = stage_config.ua
         client = await self._session()
         applied = None
@@ -119,6 +136,11 @@ class AsyncuaConfigDevice:
                     applied = policy.status_name_of(exc) or type(exc).__name__
                 report['apply_s'] = round(time.monotonic() - started, 2)
             else:
+                if not report.get('valid'):
+                    try:
+                        applied = await stage_config.call_bool_method(node, stage_config.METHOD_APPLY_IMPORTED_CONFIG)
+                    except Exception as exc:
+                        applied = policy.status_name_of(exc) or type(exc).__name__
                 await stage_config.call_bool_method(node, stage_config.METHOD_ABORT_CONFIG_IMPORT)
             return report, validate_s, applied
         except Exception:
@@ -235,10 +257,17 @@ def rejection_cases(packages, original, changed, sequence):
 
 
 async def expect_reject(report, device, name, blob, schema, accepted):
-    result, validate_s, _ = await device.upload(blob, schema)
+    result, validate_s, applied = await device.upload(blob, schema)
     outcome = result.get('result')
-    return report.check(f'reject {name}', not result.get('valid') and outcome in accepted,
-                        f'result={outcome} expected one of {sorted(accepted)} validate={validate_s:.2f} s')
+    return report.check(f'reject {name}', not result.get('valid') and outcome in accepted and applied is False,
+                        f'result={outcome} expected one of {sorted(accepted)} apply={applied} '
+                        f'validate={validate_s:.2f} s')
+
+
+async def expect_unchanged(report, device, name, expected):
+    document = export_document(report, name, await device.export(attempts=12))
+    return document is not None and report.check(name, canonical(document) == canonical(expected),
+                                                 f"assetId={document['device'].get('assetId')!r}")
 
 
 def export_document(report, name, raw):
@@ -270,6 +299,8 @@ async def run(args, report, device, packages, password):
     changed['device']['assetId'] = 'v061-cfg-' + datetime.datetime.now().strftime('%H%M%S')
     for name, blob, schema, accepted in rejection_cases(packages, original, changed, first):
         await expect_reject(report, device, name, blob, schema, accepted)
+    if not await expect_unchanged(report, device, 'export unchanged by the rejected packages', original):
+        return
 
     package_first = packages.build(changed, first)
     result, validate_s, applied = await device.upload(package_first, PACKAGE_SCHEMA, apply=True)
@@ -287,15 +318,21 @@ async def run(args, report, device, packages, password):
     await expect_reject(report, device, f'replay of sequence {first}', package_first, PACKAGE_SCHEMA, {'REPLAYED'})
     await expect_reject(report, device, f'sequence {first} re-signed over the original',
                         packages.build(original, first), PACKAGE_SCHEMA, {'REPLAYED'})
+    await expect_unchanged(report, device, 'export unchanged by the replays', changed)
 
     package_second = packages.build(original, second)
     result, validate_s, applied = await device.upload(package_second, PACKAGE_SCHEMA, apply=True)
     if not report.check(f'sequence {second} (original document) applied', applied is True,
                         f"result={result.get('result')} validate={validate_s:.2f} s apply={result.get('apply_s')} s"):
         return
+    baseline = await device.boot(attempts=12)
     rebooted = await device.reboot()
     report.check('reboot requested', rebooted is True, str(rebooted))
     await asyncio.sleep(args.reboot_wait)
+    boot = await device.boot(attempts=24)
+    if not report.check('device restarted', boot > baseline + policy.BOOT_TOLERANCE_S,
+                        policy.boot_detail(boot, baseline)):
+        return
     raw2 = await device.export(attempts=24)
     after = export_document(report, 'export after reboot', raw2)
     if after is None:
@@ -306,6 +343,7 @@ async def run(args, report, device, packages, password):
                         PACKAGE_SCHEMA, {'REPLAYED'})
     await expect_reject(report, device, f'replay of sequence {first} after reboot', package_first,
                         PACKAGE_SCHEMA, {'REPLAYED'})
+    await expect_unchanged(report, device, 'export unchanged by the replays after reboot', original)
 
 
 def sequence_value(text):

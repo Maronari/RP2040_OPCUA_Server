@@ -3,7 +3,8 @@
 
 A compliant fake device must pass; each injected defect (accepted high-S
 signature, no replay check, floor lost on reboot, secret in the export,
-apply without effect, wrong target accepted, rogue signer accepted) must
+apply without effect, wrong target accepted, rogue signer accepted, Apply
+that skips validation, a reboot that never happens) must
 fail the run.  Also checks argument refusals and that the admin password
 never reaches the report.
 """
@@ -53,7 +54,8 @@ class FakeDevice:
     def reset(cls, document, public_keys, defects=()):
         cls.defects = set(defects)
         cls.public_keys = public_keys
-        cls.state = {'config': json.loads(json.dumps(document)), 'floor': 0, 'persisted_floor': 0}
+        cls.state = {'config': json.loads(json.dumps(document)), 'floor': 0, 'persisted_floor': 0,
+                     'boot': 1000.0}
 
     def _verdict(self, blob, schema):
         if schema != tool.PACKAGE_SCHEMA:
@@ -104,6 +106,13 @@ class FakeDevice:
         verdict = self._verdict(bytes(blob), schema)
         report = {'valid': verdict['valid'], 'result': verdict['result']}
         applied = None
+        if not verdict['valid']:
+            applied = False
+            if 'apply_skips_validation' in self.defects and blob[:8] == sign_config.MAGIC:
+                try:
+                    self.state['config'] = json.loads(bytes(blob)[sign_config.HEADER_BYTES:])
+                except ValueError:
+                    pass
         if apply and verdict['valid']:
             if 'apply_noop' not in self.defects:
                 self.state['config'] = verdict['document']
@@ -113,7 +122,13 @@ class FakeDevice:
             report['apply_s'] = 0.0
         return report, 0.01, applied
 
+    async def boot(self, attempts=1):
+        return self.state['boot']
+
     async def reboot(self):
+        if 'reboot_ignored' in self.defects:
+            return True  # as seen with a lost or refused reset: the method answers, nothing restarts
+        self.state['boot'] += 60.0
         if 'floor_lost_on_reboot' in self.defects:
             self.state['floor'] = 0
         else:
@@ -153,14 +168,14 @@ def main():
         checks = len(report['checks'])
         if code != 0 or not report['passed']:
             failures.append('compliant device: ' + '; '.join(c['check'] for c in report['checks'] if not c['ok']))
-        if checks != 26:
-            failures.append(f'compliant device: {checks} checks, expected 26')
+        if checks != 30:
+            failures.append(f'compliant device: {checks} checks, expected 30')
         if FakeDevice.state['floor'] != 8 or FakeDevice.state['config'] != json.loads(json.dumps(document)):
             failures.append('compliant device: run must leave floor N+1 and the original configuration')
         print(f'compliant device: exit {code}, {checks} checks')
 
         for defect in ('accept_high_s', 'no_replay', 'floor_lost_on_reboot', 'leak_secret', 'apply_noop',
-                       'accept_any_target', 'accept_any_signer'):
+                       'accept_any_target', 'accept_any_signer', 'apply_skips_validation', 'reboot_ignored'):
             code, out = run_tool(base, document, keys, {defect})
             text = report_path.read_text(encoding='utf-8')
             failed = [c['check'] for c in json.loads(text)['checks'] if not c['ok']]

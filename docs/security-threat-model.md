@@ -1,8 +1,8 @@
-# Device security threat model — v0.6.1 working baseline
+# Device security threat model — v0.6.1
 
 This document distinguishes inspected implementation from release requirements.
-It is not a declaration that v0.6.1 acceptance has passed. See the release plan
-in releases/v0.6.1.md, the permission matrix in security-permissions.md and the
+It is not a declaration that v0.6.1 acceptance has passed; evidence and exceptions
+are in releases/v0.6.1-verification.md. See the release plan in releases/v0.6.1.md, the permission matrix in security-permissions.md and the
 operational policy (lockout, passwords, certificate expiry, time trust,
 provisioning, recovery) in security-operations-policy.md.
 
@@ -29,7 +29,7 @@ for 15 minutes. A runtime monotonic timer is authoritative; MCU reboot closes
 the window and a server-only restart preserves its original deadline. Repeated
 entry must not extend an existing window.
 
-Current implementation (working tree, not release evidence): security_service
+Current implementation: security_service
 owns a runtime-only flag and a `time_us_64()` deadline; nothing reads the
 legacy persisted commissioning flag or deadline, and the persisted snapshot is
 synchronized closed. Enter opens exactly 900 s only for an initialized store
@@ -43,24 +43,26 @@ bridged. The existing Exit adapter still refuses to close while the trust list
 is empty; expiry closes regardless, and strict startup without a trust list
 stops the OPC UA server task (BadConfigurationError) until USB/SWD recovery.
 Diagnostics report the runtime window, not the persisted flag. Host tests cover
-these service transitions; live endpoint behavior still needs device/client
-verification.
+these service transitions; on the reference board the window closed by Exit, by
+reboot and after 900 s, with and without NTP (2026-12-17 to 2026-12-18).
 
 ## Threats and required controls
 
 | Threat | Required control and evidence |
 |---|---|
 | Unauthorized write or method call | Exhaustive explicit permissions, secure-channel checks, callback enforcement and all-role positive/negative tests. |
+| Open session outliving its account | Roles are looked up on every call, and a session is bound to the account identity it logged in to: after DeleteUser and AddUser with the same name the old session has no role. Host-tested, not yet run on a board. |
 | Prefix collision or newly registered unreviewed method | Exact NodeId matching, conservative unknown-method role and inventory completeness gate. |
 | Interception or hostile commissioning client | Production encrypted endpoints, explicitly authorized finite commissioning and defined reboot/time-unavailable behavior. |
-| Tampered/replayed remote configuration | Signed bounded package with frozen coverage, key authorization and replay/compatibility policy before apply. CRC alone is not authentication. Implemented 2026-12-12 (releases/v0.6.1-signed-config-design.md): RP2CFG01 ECDSA P-256/SHA-256 package bound to productInstanceUri, hardware/firmware profile and a sequence floor persisted in the security record and advanced before the configuration commit; unsigned import only in the open commissioning window or test firmware. `Set*` methods and presets stay session-authorized (D7). Host evidence only; Debug build, cppcheck, hardware and live-client evidence are pending. |
-| Power interruption during identity/trust rotation | Recoverable storage transaction and migration preserving accounts, commissioning state and previous valid identity/trust. Implemented 2026-12-09 (releases/v0.6.1-rotation-design.md): identity, fallback identity, trust, users and generations commit as one record through the staged/running/last-known-good backend; a torn write restores the previous record instead of reseeding. A rotated identity stays pending until a secure server start confirms it and is reverted once otherwise. Host power-cut sweeps pass; hardware power-cut and live-client evidence are pending. |
+| Tampered/replayed remote configuration | Signed bounded package with frozen coverage, key authorization and replay/compatibility policy before apply. CRC alone is not authentication. Implemented 2026-12-12 (releases/v0.6.1-signed-config-design.md): RP2CFG01 ECDSA P-256/SHA-256 package bound to productInstanceUri, hardware/firmware profile and a sequence floor persisted in the security record and advanced before the configuration commit; unsigned import only in the open commissioning window or test firmware. `Set*` methods and presets stay session-authorized (D7). The target is an editable configuration value, not a hardware identity: a Service user can give device A the productInstanceUri of device B and then apply a package signed for B, if its sequence is above A's floor. A valid signature is still required, and the same user can already change those settings through `Set*`. Accepted by the owner for v0.6.1 (2026-12-27). Verified on the reference board with asyncua (26/26, 2026-12-20); a power cut between the floor and the commit is host-tested only. |
+| Power interruption during identity/trust rotation | Recoverable storage transaction and migration preserving accounts, commissioning state and previous valid identity/trust. Implemented 2026-12-09 (releases/v0.6.1-rotation-design.md): identity, fallback identity, trust, users and generations commit as one record through the staged/running/last-known-good backend; a torn write restores the previous record instead of reseeding. A rotated identity stays pending until a secure server start confirms it and is reverted once otherwise. Host power-cut sweeps pass and rotations were confirmed on the reference board. No hardware power cut was performed (accepted exception, 2026-12-27). The revert was not provoked on the board. |
+| Unusable or half-applied trust list | `SetTrustList` and the chunked import accept X.509 certificates and nothing else: one DER certificate, or PEM certificate blocks separated by whitespace. Other text, a private key or trailing bytes are refused, because the stored bytes can be read back with `ExportTrustList` (Service). An empty list is refused in Strict mode, because the server does not start without one. If a runtime verifier cannot be rebuilt after the commit, a restart in place from the stored list is requested. The host test covers the parsing with the real mbedTLS and the request, not the restart itself; not yet run on a board. |
 | Secret disclosure | Normal configuration export excludes credentials, salts and private keys; provisioning/logging/artifact paths need separate validation. The export service cannot reach the security store (structural gate), its key set is an allow-list checked by a host test, and credentials in `mqtt.brokerUrl` are rejected on import and make export fail closed (D6). |
-| Login guessing or client exhaustion | Existing bounded account/backoff resources plus negative/capacity tests; define lockout/recovery policy. Policy accepted 2026-12-12 (security-operations-policy.md): volatile 1–32 s backoff kept (P3); new passwords ≥ 8 bytes (P2); Admin methods other than ChangePassword refused while an account has the factory password (P1). |
+| Login guessing or client exhaustion | Existing bounded account/backoff resources plus negative/capacity tests; define lockout/recovery policy. Policy accepted 2026-12-12 (security-operations-policy.md): volatile 1–32 s backoff kept (P3); new passwords ≥ 8 bytes (P2); Admin methods other than ChangePassword refused while an account has the factory password (P1). A session opened with it may only replace its own password, must send the old one, and loses that right once any session has changed it. |
 | Factory credentials on a reachable device | P1 block above, re-armed after every reseed; tested in the authorization matrix and the store suite. The login itself still succeeds, so `admin`/`admin` remains a Viewer-to-Service credential until changed. |
 | Expired, not-yet-valid or malformed client certificate | P4: period enforced after the trust decision while time quality is GOOD (`BadCertificateTimeInvalid`, audited); unparsable period refused at any time quality; not compared with UNCERTAIN/BAD time or in the commissioning window (AcceptAll). |
 | Rotation rolled back by build assets; device key in a fleet image | P5: build identity/trust seed an empty store only. P6: CMake error when `OTA_RELEASE_POLICY` meets a device private key. |
-| Audit flooding, interruption or storage exhaustion | Bounded durable journal, explicit retention/drop and Flash-failure policy, redaction and power-loss tests. Implemented 2026-12-12 (releases/v0.6.1-audit-journal-design.md): one-page records in a 64 KiB ring in trust slot 1 (≥ 240 newest kept), an 8-entry queue that drops the newest and counts it, a 60/h persistence bucket with 8 tokens reserved for non-failure events, deferral while the OTA boot is unconfirmed, and unknown login names recorded as `<unknown-user>`. The journal is not tamper-evident against Flash/SWD access and has no OPC UA read path until v0.8.1. Host evidence only; board measurements, hardware power cuts and the 100 000-cycle endurance assumption are open. |
+| Audit flooding, interruption or storage exhaustion | Bounded durable journal, explicit retention/drop and Flash-failure policy, redaction and power-loss tests. Implemented 2026-12-12 (releases/v0.6.1-audit-journal-design.md): one-page records in a 64 KiB ring in trust slot 1 (≥ 240 newest kept), an 8-entry queue that drops the newest and counts it, a 60/h persistence bucket with 8 tokens reserved for non-failure events (RAM only: a reboot loop refills it, see section 6 of that design), deferral while the OTA boot is unconfirmed, and unknown login names recorded as `<unknown-user>`. The journal is not tamper-evident against Flash/SWD access and has no OPC UA read path until v0.8.1. The journal was read back from the reference board without invalid records or gaps; the lowest AuditTask stack margin under load was 696 of 2 048 B. Write/erase latency and recovery time are not measured, no hardware power cut was performed, and the 100 000-cycle endurance is an assumption. |
 | Modified firmware or failed candidate boot | Preserve v0.6.0 signed verification, compatibility checks, known-good fallback and unconfirmed-boot mutation restrictions. |
 
 ## Inspected credential and provisioning assumptions
@@ -117,18 +119,21 @@ diagnostic data as a pass.
 Signed OTA does not establish hardware secure boot or resistance to physical
 Flash/debug access. An authorized administrator or compromised trusted build can
 change device policy; restrict and audit those privileges operationally.
-Availability under power loss and hostile load requires measured tests, not
-static layout estimates. General task supervision belongs to v0.6.2.
+Recovery from a power cut is shown by host fault injection only: the owner
+decided on 2026-12-27 to release v0.6.1 without a hardware power-cut test, so
+the behaviour of the physical QSPI Flash during a cut is a residual risk.
+While the device verifies a signed package, an identity or a firmware manifest
+(about 2-3 s) it answers no other client; only authenticated Service or Admin
+sessions can start these checks. General task supervision belongs to v0.6.2.
 
 Bench evidence of 2026-12-13 to 2026-12-19 on the reference board covers the
 USB erase-and-reseed recovery (P7, which needs a build trust list), the P6
 CMake configure path, the reference Debug build and the P1–P4 behaviour
-through the real open62541 server with asyncua. A UaExpert pass is still
-open.
+through the real open62541 server with asyncua. On 2026-12-20 the access matrix,
+the signed import, memory and stack use under load and the signed OTA install and
+rollback followed. No UaExpert pass is made for v0.6.1 (owner decision,
+2026-12-27).
 
-Before release, verify the selected commissioning first-boot policy, measure
-the signed-config verification cost and the audit journal's stack, SRAM,
-recovery time and Flash latency on the reference board. Record
-actual hardware, asyncua/open62541, UaExpert, memory/stack and platform signing
-protection evidence. Existing owner acceptance of v0.6.0 does not supply missing
-measurements or a release commit SHA.
+Still open: protection of the release signing environment on GitHub, and the
+audit journal's recovery time and Flash latency. Existing owner acceptance of
+v0.6.0 does not supply missing measurements or a release commit SHA.

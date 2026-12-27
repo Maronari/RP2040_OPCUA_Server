@@ -214,7 +214,9 @@ def resolve_auto_client_certificate_paths():
 
 
 async def configure_client_security(client, args):
-    if not args.username:
+    # No user name means an open channel, unless the caller asks for an
+    # anonymous user token on the secure channel (verify_access_matrix.py).
+    if not args.username and not getattr(args, 'secure_anonymous', False):
         return
 
     client_cert = Path(args.client_cert) if args.client_cert else None

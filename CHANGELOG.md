@@ -1,15 +1,41 @@
 # Changelog
 
 This file tracks the firmware release line through owner-confirmed completed
-`v0.5.2`, plus the in-progress `v0.6.0` line. Historical tag SHAs below are resolved from peeled
+`v0.5.2`, plus the unreleased `v0.6.0` and `v0.6.1` lines. Historical tag SHAs below are resolved from peeled
 Git tags, so annotated tags are reported by their target commit SHA rather than
 the tag-object SHA.
 
-## v0.6.1 (unreleased, in progress)
+## v0.6.1 (unreleased)
 
-Reference and industrial Debug builds, reference cppcheck and focused host tests passed.
-Build metadata still reports `0.6.0`. Board and live client checks remain open.
+Build metadata reports `0.6.1`. Evidence, ROADMAP status and open items are in
+`docs/releases/v0.6.1-verification.md`. By owner decision (2026-12-27) there is
+no UaExpert pass and no hardware power-cut test; both are recorded exceptions.
 
+- Fixes after the external review of 2026-12-27 (host-tested; not yet run on a
+  board):
+  - A session opened with the factory password can change only its own password,
+    must send the old one, and loses that right once the password was changed.
+  - A session keeps its role only while the account it logged in to exists. A
+    deleted and recreated account of the same name gives it no rights.
+  - `SetTrustList` parses the certificates like the chunked import. Data that
+    does not parse is refused, and so is an empty list outside the
+    commissioning window.
+  - Trust-list imports refuse everything that is not a certificate: comments,
+    private keys and trailing bytes used to be stored and exported with it.
+    PEM bundles must contain certificate blocks and whitespace only.
+  - `GetTrustState` and `TrustedClientCount` report the real number of
+    certificates in a PEM list, and 0 for a list that does not parse.
+  - If the running certificate verifiers cannot be rebuilt after a trust-list
+    change, the server restarts in place from the stored list.
+  - The loader no longer treats a slow but completed state write as a failure.
+    After a failed step that did store a newer state it resets once into the
+    next recovery step instead of stopping; a failed RESTORE still stops.
+  - Tag builds require the public variable `CONFIG_PUBLIC_POLICY_JSON`, so a
+    release cannot ship without configuration signing keys.
+  - `verify_signed_config_import.py` also sends rejected packages to Apply and
+    proves the reboot from the uptime. `verify_access_matrix.py` compares the
+    writable variables, channel values included, with a documented list and
+    tests the anonymous role on the encrypted endpoint.
 - Preserve stored PEM identities and their fallback across server startup.
 - Require fresh authentication after changing the factory password. Audit
   blocked calls and omit submitted names from login rejection messages.
@@ -74,8 +100,8 @@ Build metadata still reports `0.6.0`. Board and live client checks remain open.
   except `ChangePassword` are refused while an account has the factory
   password; new passwords need 8 bytes; client certificate validity is
   enforced while SNTP time is trusted; build assets seed an empty store only;
-  OTA release builds refuse an embedded device private key. The SWD admin
-  recovery procedure is documented but not verified on hardware.
+  OTA release builds refuse an embedded device private key. Admin recovery by
+  erase-and-reseed is verified on the reference board over USB, not over SWD.
 - ApplicationUri and server certificate
   (`docs/releases/v0.6.1-application-uri-design.md`): the certificate's URI
   SAN is compared with the server ApplicationUri at every server start; a

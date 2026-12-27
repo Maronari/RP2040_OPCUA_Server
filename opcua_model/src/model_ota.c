@@ -1417,10 +1417,10 @@ UA_StatusCode model_clear_diagnostics(UA_Server *server,
     return UA_STATUSCODE_GOOD;
 }
 
-/* Same degraded-success pattern as model_apply_imported_trust_list(): a
- * runtime PKI refresh failure after a successful `security_service_set_trust_list`
- * write is only logged, not reflected in the boolean method output (`result`
- * stays true), since the trust list itself was persisted successfully. */
+/* The boolean output reports whether the list was validated and persisted, as
+ * in model_apply_imported_trust_list(). If the runtime PKI refresh then fails,
+ * model_refresh_runtime_trust_backends() has already armed the controlled
+ * restart that rebuilds both verifiers from the persisted list. */
 UA_StatusCode model_set_trust_list(UA_Server *server,
                                           const UA_NodeId *session_id,
                                           void *session_context,
@@ -1454,7 +1454,8 @@ UA_StatusCode model_set_trust_list(UA_Server *server,
         return UA_STATUSCODE_BADINVALIDARGUMENT;
     }
 
-    result = security_service_set_trust_list(trust_list->data, trust_list->length);
+    result = security_trust_import_service_apply_direct(trust_list->data, trust_list->length) ==
+             SECURITY_TRUST_IMPORT_RESULT_OK;
     if (result && server != NULL)
     {
         refresh_status = model_refresh_runtime_trust_backends(server);
@@ -1717,6 +1718,15 @@ UA_StatusCode model_change_password(UA_Server *server,
     {
         model_set_boolean_method_output(output_size, output, false);
         return UA_STATUSCODE_BADINVALIDARGUMENT;
+    }
+
+    if (!model_session_may_change_password(session_context, username, old_password->length))
+    {
+        char actor[SECURITY_SERVICE_USERNAME_MAX_LEN];
+        security_service_audit_factory_password_block(
+            model_session_actor_name(session_context, actor, sizeof(actor)));
+        model_set_boolean_method_output(output_size, output, false);
+        return UA_STATUSCODE_BADUSERACCESSDENIED;
     }
 
     result = security_service_change_password(username,

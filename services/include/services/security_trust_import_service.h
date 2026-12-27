@@ -102,6 +102,16 @@ typedef struct
  */
 void security_trust_import_service_init(void);
 /**
+ * @brief Validates and commits a complete trust list in one call
+ * (`Device.Security.SetTrustList`), independent of any staged import session.
+ *
+ * Applies the same certificate parsing as `validate_staged()`. An empty list
+ * clears the stored one, but only inside the commissioning window; in Strict
+ * mode it is refused with `_INVALID_ARGUMENT`.
+ */
+security_trust_import_service_result_t security_trust_import_service_apply_direct(const uint8_t *trust_list,
+                                                                                size_t size);
+/**
  * @brief Starts a new import session and allocates a `payload_size + 1`
  * byte staging buffer.
  * @param payload_size Total expected payload size in bytes, `1..SECURITY_SERVICE_TRUST_LIST_MAX_LEN`.

@@ -173,12 +173,26 @@ void model_free_session_username(void *base_context)
     UA_free(stored_username);
 }
 
+/* Copies the session's username only while the account it logged in to still
+ * exists. Roles are looked up by name, so a deleted and recreated account must
+ * not grant its role to the previous owner's open session. */
+static bool model_session_account_username(const void *session_context, char *username, size_t username_size)
+{
+    const model_session_context_t *context = (const model_session_context_t *)session_context;
+    uint32_t account_id = 0u;
+
+    return context != NULL && context->account_id != 0u &&
+           model_copy_session_username(session_context, username, username_size) &&
+           security_service_get_account_id(username, &account_id) &&
+           account_id == context->account_id;
+}
+
 bool model_session_has_role(const void *session_context, security_user_role_t required_role)
 {
     char username[SECURITY_SERVICE_USERNAME_MAX_LEN];
     security_user_role_t current_role = SECURITY_ROLE_VIEWER;
 
-    if (!model_copy_session_username(session_context, username, sizeof(username)))
+    if (!model_session_account_username(session_context, username, sizeof(username)))
     {
         return false;
     }
@@ -200,7 +214,7 @@ bool model_session_get_role(const void *session_context, security_user_role_t *o
         return false;
     }
 
-    if (!model_copy_session_username(session_context, username, sizeof(username)))
+    if (!model_session_account_username(session_context, username, sizeof(username)))
     {
         return false;
     }
@@ -213,6 +227,25 @@ bool model_session_has_factory_password(const void *session_context)
     const model_session_context_t *context = (const model_session_context_t *)session_context;
 
     return context != NULL && context->factory_password_at_login;
+}
+
+bool model_session_may_change_password(const void *session_context,
+                                       const char *username,
+                                       size_t old_password_length)
+{
+    char own_username[SECURITY_SERVICE_USERNAME_MAX_LEN];
+
+    if (!model_session_has_factory_password(session_context))
+    {
+        return true;
+    }
+
+    /* The last condition closes the exemption for every other session that
+     * logged in with the factory password as soon as one of them changed it. */
+    return username != NULL && old_password_length > 0u &&
+           model_copy_session_username(session_context, own_username, sizeof(own_username)) &&
+           strcmp(username, own_username) == 0 &&
+           security_service_user_has_factory_password(own_username);
 }
 
 const char *model_session_role_to_string(const void *session_context)
@@ -993,9 +1026,11 @@ UA_StatusCode model_activate_session_secure_wrapper(UA_Server *server,
                                       !UA_ByteString_equal(&endpoint_description->securityPolicyUri,
                                                            &UA_SECURITY_POLICY_NONE_URI);
     char username[SECURITY_SERVICE_USERNAME_MAX_LEN];
-    wrapped_context->factory_password_at_login =
-        model_copy_session_username(wrapped_context, username, sizeof(username)) &&
-        security_service_user_has_factory_password(username);
+    if (model_copy_session_username(wrapped_context, username, sizeof(username)))
+    {
+        (void)security_service_get_account_id(username, &wrapped_context->account_id);
+        wrapped_context->factory_password_at_login = security_service_user_has_factory_password(username);
+    }
     *session_context = wrapped_context;
     if (wrapped_context->secure_channel)
     {

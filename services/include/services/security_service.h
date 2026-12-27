@@ -379,9 +379,9 @@ uint32_t security_service_get_failed_login_count(void);
 /**
  * @brief Counts entries in the stored trust list by parsing it as a
  * concatenated X.509 certificate chain.
- * @return 0 if the trust list is empty; 1 if the trust list is non-empty but
- * fails to parse as valid certificates (conservative non-zero fallback);
- * otherwise the number of parsed certificates.
+ * @return The number of certificates in the stored list, DER or PEM; 0 if the
+ * list is empty or does not parse, because no client is trusted then either.
+ * If memory runs out while parsing, the last determined number.
  */
 uint32_t security_service_get_trusted_client_count(void);
 /**
@@ -453,6 +453,17 @@ security_auth_result_t security_service_authenticate_user(const char *username,
  * @return false if the user does not exist or is disabled.
  */
 bool security_service_get_role(const char *username, security_user_role_t *out_role);
+
+/**
+ * @brief Identity of the account currently stored under @p username.
+ *
+ * RAM-only and unique for this boot: adding or deleting a user gives the slot
+ * a new value, so a session that remembers the value from its login can tell
+ * a recreated account of the same name from the one it authenticated as.
+ * Password and role changes keep the value.
+ * @return false if the store is not ready or the user does not exist.
+ */
+bool security_service_get_account_id(const char *username, uint32_t *out_account_id);
 
 /**
  * @brief Reports whether @p username still has the factory password

@@ -297,6 +297,10 @@ typedef struct
      * change cannot elevate another already-open factory-password session.
      * That client must authenticate again to obtain a fresh session context. */
     bool factory_password_at_login;
+    /* security_service account identity at login (0: none). A deleted and
+     * recreated account of the same name has another identity, so this
+     * session gets no role from it. */
+    uint32_t account_id;
     /* Fixed per-session rejected-call limiter. This belongs to the OPC UA
      * adapter session, never to maintenance service state. */
     bool maintenance_reject_limiter_initialized;
@@ -1325,6 +1329,12 @@ void model_free_session_username(void *base_context);
 bool model_session_has_role(const void *session_context, security_user_role_t required_role);
 /** v0.6.1 P1: true for the lifetime of a session opened with the factory password. */
 bool model_session_has_factory_password(const void *session_context);
+/** @brief v0.6.1 P1: whether this session may call ChangePassword for
+ *         @p username. A session opened with the factory password may only
+ *         replace its own password, must send the old one, and only while the
+ *         account still has the factory password. Other Admin sessions keep
+ *         the administrative reset. */
+bool model_session_may_change_password(const void *session_context, const char *username, size_t old_password_length);
 /** @brief Resolves the session's `security_user_role_t` into @p out_role.
  *  @return false if the session has no username or the service lookup fails. */
 bool model_session_get_role(const void *session_context, security_user_role_t *out_role);
@@ -2547,8 +2557,8 @@ UA_StatusCode model_self_test(UA_Server *server, const UA_NodeId *session_id, vo
  *         counters (fault code, min-ever-free-heap, etc.) via `diag_service`. */
 UA_StatusCode model_clear_diagnostics(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
 /** @brief `Device.Security.SetTrustList`: one-shot (non-chunked) trust-list
- *         replacement for small trust lists, via
- *         `security_certificate_group_service`. */
+ *         replacement for small trust lists, validated like the chunked import
+ *         via `security_trust_import_service_apply_direct()`. */
 UA_StatusCode model_set_trust_list(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
 /** @brief `Device.Security.EnterCommissioningMode`: relaxes strict identity/
  *         trust requirements via `security_state_service`, gated by
