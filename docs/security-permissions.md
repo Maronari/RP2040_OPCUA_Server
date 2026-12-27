@@ -121,6 +121,6 @@ compares `UserExecutable` of every method and the write bit of
 Service and Admin sessions. It fails on a device method without a matrix entry
 and on a matrix entry missing from the device, and probes refusals with calls
 and writes that change nothing. Reference board, 2026-12-20: 61 methods,
-12 writable variables, 28/28 checks; the secure endpoint refuses an anonymous
+12 writable variables, 37/37 checks (an unreadable attribute fails the run); the secure endpoint refuses an anonymous
 session. Namespace-0 methods and the unconfirmed-OTA mutation block stay with
 the host tests.

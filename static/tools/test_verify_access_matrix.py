@@ -84,6 +84,9 @@ class FakeSession:
                 if 'operator_writes_admin_node' in FakeDevice.defects and self.role == 'Operator' and need:
                     bit = True
                 values[node] = 3 if bit else 1
+        if 'viewer_reads_fail' in FakeDevice.defects and self.role == 'Viewer' and attribute != 'AccessLevel':
+            # A failed read must not pass as a refusal (BadUserAccessDenied on the attribute).
+            values = {node: None for node in values}
         return values
 
     async def call(self, object_id, method_id, *inputs):
@@ -134,7 +137,7 @@ def main():
                 failures.append(f'compliant device {defects}: bench users left {sorted(FakeDevice.users)}')
             print(f'compliant {defects}: exit {code}, {len(data["checks"])} checks')
         for defect in ('viewer_executes_service', 'operator_writes_admin_node', 'unlisted_method', 'missing_method',
-                       'calls_ungated', 'anonymous_timeout'):
+                       'calls_ungated', 'anonymous_timeout', 'viewer_reads_fail'):
             code, out = run(base, {defect})
             text = report.read_text(encoding='utf-8')
             bad = [c['check'] for c in json.loads(text)['checks'] if not c['ok']]

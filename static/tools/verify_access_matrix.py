@@ -165,18 +165,27 @@ async def open_role(args, role, users, admin_password, passwords):
     return await SESSION.open(args, policy.BENCH_PREFIX + role.lower(), passwords[role])
 
 
+def check_readable(report, name, values):
+    """Fails the check when an attribute read failed: an unreadable value is no evidence of a refusal."""
+    unreadable = sorted(node for node, value in values.items() if value is None)
+    return report.check(name, not unreadable, f'{len(values)} read; unreadable: {unreadable[:8]}'
+                        + (' ...' if len(unreadable) > 8 else ''))
+
+
 def compare_methods(report, role, matrix, executable):
     rank = RANK[role]
+    check_readable(report, f'{role}: UserExecutable readable', executable)
     wrong = sorted(node for node, minimum in matrix.items()
-                   if node in executable and bool(executable[node]) != (rank >= RANK[minimum]))
+                   if executable.get(node) is not None and bool(executable[node]) != (rank >= RANK[minimum]))
     report.check(f'{role}: UserExecutable matches the matrix', not wrong,
                  f'{len(executable)} methods; wrong: {wrong[:8]}' + (' ...' if len(wrong) > 8 else ''))
 
 
 def compare_writes(report, role, writable, user_access):
     rank = RANK[role]
-    wrong = sorted(node for node in writable
-                   if bool((user_access.get(node) or 0) & WRITE_BIT) != (rank >= RANK[write_role(node)]))
+    check_readable(report, f'{role}: UserAccessLevel readable', {node: user_access.get(node) for node in writable})
+    wrong = sorted(node for node in writable if user_access.get(node) is not None
+                   and bool(user_access[node] & WRITE_BIT) != (rank >= RANK[write_role(node)]))
     report.check(f'{role}: UserAccessLevel write bit matches the matrix', not wrong,
                  f'{len(writable)} writable nodes; wrong: {wrong[:8]}')
 
@@ -206,6 +215,7 @@ async def run_matrix(args, report, admin_password):
                      f'unlisted: {unlisted[:8]}')
         report.check('every matrix entry exists on the device', not absent, f'absent: {absent[:8]}')
         access = await admin.read_attribute(variables, 'AccessLevel')
+        check_readable(report, 'AccessLevel readable', access)
         writable = sorted(node for node, level in access.items() if (level or 0) & WRITE_BIT)
         report.check('writable custom variables found', bool(writable),
                      f"{len(writable)}: {sum(write_role(n) == 'Operator' for n in writable)} Operator kinds")
