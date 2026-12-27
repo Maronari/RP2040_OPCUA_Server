@@ -59,6 +59,58 @@ def export_shaped_document() -> dict:
     }
 
 
+def check_explicit_certificate_uri(stage_config) -> None:
+    """An explicit --client-cert supplies the session ApplicationUri (v0.6.1 match rule)."""
+    import asyncio
+    import datetime
+    import tempfile
+    import types
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    def certificate(uri):
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "stage-config test")])
+        now = datetime.datetime.now(datetime.timezone.utc)
+        builder = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+                   .public_key(key.public_key()).serial_number(1)
+                   .not_valid_before(now).not_valid_after(now + datetime.timedelta(days=1)))
+        if uri is not None:
+            builder = builder.add_extension(
+                x509.SubjectAlternativeName([x509.UniformResourceIdentifier(uri)]), critical=False)
+        return builder.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+
+    class FakeClient:
+        application_uri = "unset"
+
+        async def set_security(self, *args, **kwargs):
+            self.security = (args, kwargs)
+
+    stage_config.load_asyncua()
+    with tempfile.TemporaryDirectory() as directory:
+        base = pathlib.Path(directory)
+        key_path = base / "client_key.pem"
+        key_path.write_bytes(b"not read by the fake client")
+        for uri in ("urn:example.org:FreeOpcUa:opcua-asyncio", None):
+            cert_path = base / "client_cert.der"
+            cert_path.write_bytes(certificate(uri))
+            args = types.SimpleNamespace(
+                username="admin", client_cert=str(cert_path), client_key=str(key_path),
+                server_cert=str(cert_path), no_auto_client_cert=True,
+                security_policy="Basic256Sha256", security_mode="SignAndEncrypt")
+            client = FakeClient()
+            try:
+                asyncio.run(stage_config.configure_client_security(client, args))
+            except ValueError as exc:
+                assert uri is None and "URI subjectAltName" in str(exc), exc
+                continue
+            assert uri is not None, "a certificate without a URI SAN must be refused"
+            assert client.application_uri == uri, client.application_uri
+
+
 def main() -> int:
     stage_config = load_stage_config()
     exported = export_shaped_document()
@@ -74,6 +126,7 @@ def main() -> int:
         assert item["alarmHysteresis"] == 0.25 + slot
         assert item["alarmDebounceMs"] == 50 + slot
 
+    check_explicit_certificate_uri(stage_config)
     print("stage-config-roundtrip: PASS")
     return 0
 

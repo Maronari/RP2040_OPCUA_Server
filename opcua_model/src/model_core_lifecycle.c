@@ -421,16 +421,6 @@ bool model_core_init(const opcua_model_config_t *config)
 }
 
 #ifdef UA_ENABLE_ENCRYPTION_MBEDTLS
-bool model_certificate_view_is_pem(const security_service_blob_view_t *certificate)
-{
-    static const char pem_prefix[] = "-----BEGIN CERTIFICATE-----";
-
-    return certificate != NULL &&
-           certificate->data != NULL &&
-           certificate->length >= (sizeof(pem_prefix) - 1u) &&
-           memcmp(certificate->data, pem_prefix, sizeof(pem_prefix) - 1u) == 0;
-}
-
 void model_clear_runtime_security_config(UA_ServerConfig *config)
 {
     if (config == NULL)
@@ -608,25 +598,10 @@ UA_StatusCode model_configure_application_uri(UA_ServerConfig *config)
 
 UA_StatusCode model_seed_bootstrap_identity_if_needed(void)
 {
-    security_service_blob_view_t existing_certificate = {0};
-
+    /* The mbedTLS policy loads both PEM and DER into its own DER copy.
+     * Preserve the stored bytes, thumbprint and pending fallback on restart. */
     if (security_service_has_device_identity())
     {
-        if (security_service_get_device_certificate(&existing_certificate) &&
-            model_certificate_view_is_pem(&existing_certificate))
-        {
-            if (!security_service_set_device_identity(g_bootstrap_device_certificate,
-                                                      sizeof(g_bootstrap_device_certificate),
-                                                      g_bootstrap_device_private_key,
-                                                      sizeof(g_bootstrap_device_private_key) - 1u))
-            {
-                return UA_STATUSCODE_BADINTERNALERROR;
-            }
-
-            printf("[OPC UA]\tMigrated legacy PEM bootstrap certificate to DER\n");
-            fflush(stdout);
-        }
-
         return UA_STATUSCODE_GOOD;
     }
 
@@ -926,7 +901,12 @@ UA_StatusCode model_configure_secure_server(UA_ServerConfig *config)
     security_service_blob_view_t certificate = {0};
     security_service_blob_view_t private_key = {0};
     security_service_blob_view_t trust_list = {0};
-    const bool commissioning_mode = security_service_is_commissioning_mode();
+    /* Consume an expiry edge that elapsed before this rebuild: the endpoints
+     * built below already reflect it, so the loop poll must not schedule a
+     * second restart for the same transition. */
+    const bool expired_before_rebuild = security_service_expire_commissioning_window();
+    const bool commissioning_mode =
+        !expired_before_rebuild && security_service_is_commissioning_mode();
     const bool have_trust_list = security_service_get_trust_list(&trust_list);
     UA_ByteString local_certificate = UA_BYTESTRING_NULL;
     UA_ByteString local_private_key = UA_BYTESTRING_NULL;
@@ -1069,6 +1049,25 @@ UA_StatusCode model_configure_secure_server(UA_ServerConfig *config)
 #endif
 }
 #endif
+
+/* ApplicationUri follow-up U2: after the identity for this server lifetime is
+ * settled, let the security service report a certificate whose URI SAN does
+ * not carry the server's ApplicationUri.  Reporting never stops the start, so
+ * a mismatched identity can still be rotated remotely. */
+static void model_report_identity_application_uri(const UA_ServerConfig *config)
+{
+    char application_uri[CONFIG_SERVICE_URI_MAX_LEN];
+    const UA_String *configured = &config->applicationDescription.applicationUri;
+
+    if (configured->data == NULL || configured->length == 0u || configured->length >= sizeof(application_uri))
+    {
+        return;
+    }
+
+    memcpy(application_uri, configured->data, configured->length);
+    application_uri[configured->length] = '\0';
+    security_service_report_identity_uri(application_uri);
+}
 
 void model_bind_open62541_allocators(void)
 {
@@ -1355,9 +1354,21 @@ void model_core_task(void *argument)
                UA_StatusCode_name(status));
         fflush(stdout);
         UA_ServerConfig_clear(config);
+        /* v0.6.1 one-shot identity recovery: a pending rotated identity that
+         * cannot configure the secure server is replaced by its confirmed
+         * fallback and this server lifetime is rebuilt once. The restored
+         * record is confirmed, so a second failure ends here as before.
+         * is_restart is deliberately left unchanged: on a cold boot the
+         * boot-only steps after this point (maintenance_service_init) have
+         * not run yet and must still run on the rebuilt pass. */
+        if (security_service_revert_unconfirmed_identity())
+        {
+            continue;
+        }
         vTaskDelete(NULL);
     }
     log_opcua_heap("Secure policies and access control configured");
+    model_report_identity_application_uri(config);
 #else
     if (config->accessControl.clear != NULL)
     {
@@ -1613,6 +1624,19 @@ void model_core_task(void *argument)
                UA_StatusCode_name(status));
         fflush(stdout);
         model_context_delete_server(server);
+        server = NULL;
+        /* v0.6.1 one-shot identity recovery, second site: a pending rotated
+         * identity is only confirmed after a successful startup, so a failed
+         * startup restores the confirmed fallback and rebuilds once. Unlike
+         * the configure-failure site, boot-only steps (maintenance_service_init)
+         * already ran on this pass, so the rebuild is a restart, as for the
+         * address-space rollback above. The restored record is confirmed, so
+         * a second failure ends here as before. */
+        if (security_service_revert_unconfirmed_identity())
+        {
+            is_restart = true;
+            continue;
+        }
         vTaskDelete(NULL);
     }
     else
@@ -1699,6 +1723,13 @@ void model_core_task(void *argument)
 
     while (1)
     {
+        /* Close permissive endpoint/PKI state before another iterate call.
+         * Service owns the monotonic deadline; rebuilding keeps it intact. */
+        if (security_service_expire_commissioning_window())
+        {
+            g_pending_actions.restart_pending = true;
+        }
+
         if (g_pending_actions.reboot_pending &&
             xTaskGetTickCount() >= g_pending_actions.reboot_due_tick)
         {

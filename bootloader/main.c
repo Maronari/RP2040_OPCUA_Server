@@ -108,14 +108,15 @@ enum {
     BOOTLOADER_VERIFY_LIMIT = 8u,
 };
 
-#if defined(OTA_BOOT_POLICY_TEST_ONLY)
-/* The reference fixture measured a 1.585 s final hash/verification gap. This
- * narrow Debug-only allowance exists to exercise T2 hardware recovery. It is
- * never compiled into a provisioned production loader. */
+/* Longest allowed gap between verifier progress checkpoints.  The manifest
+ * ECDSA verification runs before the first reader call and measured 1.585 s
+ * on the reference board, so a 1 s production limit rejected every signed
+ * image (v0.6.0-t2-verification.md; reproduced with a provisioned loader on
+ * 2026-12-20).  2 s keeps 0.4 s of margin and stays half of the 4 s hardware
+ * watchdog that bounds a hung verification.  Those figures are from builds
+ * without the verifier options of ota/cmake/verifier.cmake; with them v0.6.0
+ * passed a 1 s limit on the board (v0.6.0-t6-verification.md). */
 #define BOOTLOADER_VERIFY_CHECKPOINT_US UINT64_C(2000000)
-#else
-#define BOOTLOADER_VERIFY_CHECKPOINT_US UINT64_C(1000000)
-#endif
 
 typedef struct {
     bool active;
@@ -1134,9 +1135,13 @@ static bool bootloader_commit_v2(ota_boot_state_v2_record_t *current,
         return false;
     }
     *current = *next;
-    /* The durable readback is complete at this point. A late timing failure
-     * cannot make the in-memory owner pretend the older generation survived. */
-    return bootloader_watchdog_checkpoint();
+    /* The successor is durable and read back: this is completed work, so a
+     * slow commit is not reported as a failure of the transition. The caller
+     * would otherwise stop although the new state is recoverable. The total
+     * transaction budget still stops the next step. */
+    watchdog_update();
+    g_bootloader_transaction_watchdog.last_checkpoint_us = time_us_64();
+    return true;
 }
 
 static bool bootloader_mark_recovery_required(ota_boot_state_v2_record_t *state)
@@ -1360,6 +1365,44 @@ static bool bootloader_process_v2(ota_boot_state_v2_record_t *state,
     }
 }
 
+/** @brief Runs the state machine for this reset; true if Bank A may be started. */
+static bool bootloader_run_boot_state(ota_boot_state_v2_record_t *state,
+                                      const ota_verifier_policy_t *policy, bool watchdog_reboot)
+{
+    if (state->phase == OTA_BOOT_STATE_V2_PHASE_RESTORE)
+    {
+        if (state->failure_reason == OTA_BOOT_STATE_V2_REASON_RECOVERY_REQUIRED)
+        {
+            return false;
+        }
+        if (watchdog_reboot)
+        {
+            (void)bootloader_mark_recovery_required(state);
+            return false;
+        }
+    }
+    return bootloader_process_v2(state, policy) &&
+           !(state->phase == OTA_BOOT_STATE_V2_PHASE_RESTORE &&
+             state->failure_reason == OTA_BOOT_STATE_V2_REASON_RECOVERY_REQUIRED);
+}
+
+/**
+ * @brief After a failed boot attempt, tells whether another reset would run a
+ * different recovery step.
+ *
+ * True only if this boot committed a newer state, read back from Flash. Every
+ * transition moves the finite update state machine forward, so the number of
+ * resets is bounded; a boot that changed nothing stops in the loader. RESTORE
+ * is excluded: a reset during RESTORE deliberately ends in RECOVERY_REQUIRED.
+ */
+static bool bootloader_reset_can_recover(uint64_t generation_at_boot)
+{
+    static ota_boot_state_v2_record_t stored;
+
+    return ota_flash_read_boot_state_v2(&stored) && stored.generation > generation_at_boot &&
+           stored.phase != OTA_BOOT_STATE_V2_PHASE_RESTORE;
+}
+
 /**
  * @brief Bootloader entry point. Runs once per device reset before any
  *        application code; either jumps into Bank A or hangs blinking the
@@ -1390,6 +1433,8 @@ int main(void)
     ota_boot_state_v2_record_t boot_state;
     ota_verifier_policy_t boot_policy;
     bool bootable = false;
+    bool state_loaded = false;
+    uint64_t generation_at_boot = 0u;
     uint32_t stack_pointer = 0u;
     uint32_t reset_handler = 0u;
     const bool watchdog_reboot = watchdog_caused_reboot();
@@ -1424,22 +1469,9 @@ int main(void)
     if (ota_boot_policy_get(&boot_policy) && ota_flash_read_boot_state_v2(&boot_state) &&
         bootloader_arm_transaction_watchdog())
     {
-        if (boot_state.phase == OTA_BOOT_STATE_V2_PHASE_RESTORE &&
-            boot_state.failure_reason == OTA_BOOT_STATE_V2_REASON_RECOVERY_REQUIRED)
-        {
-            bootable = false;
-        }
-        else if (watchdog_reboot && boot_state.phase == OTA_BOOT_STATE_V2_PHASE_RESTORE)
-        {
-            bootable = bootloader_mark_recovery_required(&boot_state);
-            bootable = false;
-        }
-        else
-        {
-            bootable = bootloader_process_v2(&boot_state, &boot_policy) &&
-                       !(boot_state.phase == OTA_BOOT_STATE_V2_PHASE_RESTORE &&
-                         boot_state.failure_reason == OTA_BOOT_STATE_V2_REASON_RECOVERY_REQUIRED);
-        }
+        state_loaded = true;
+        generation_at_boot = boot_state.generation;
+        bootable = bootloader_run_boot_state(&boot_state, &boot_policy, watchdog_reboot);
     }
     else
     {
@@ -1493,6 +1525,18 @@ int main(void)
            (unsigned long)reset_handler,
            (unsigned long)stack_pointer);
     fflush(stdout);
+
+    if (state_loaded && bootloader_reset_can_recover(generation_at_boot))
+    {
+        printf("[BOOT] update state advanced; resetting to continue recovery\n");
+        fflush(stdout);
+        sleep_ms(100);
+        watchdog_enable(1u, false);
+        while (true)
+        {
+            tight_loop_contents();
+        }
+    }
 
     watchdog_disable();
 

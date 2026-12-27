@@ -119,55 +119,39 @@ UA_StatusCode model_refresh_runtime_trust_backends(UA_Server *server)
         refresh_status = security_certificate_group_service_refresh(&config->sessionPKI);
     }
 
+    if (refresh_status != UA_STATUSCODE_GOOD)
+    {
+        /* The new list is persisted, but one verifier may be empty (it then
+         * rejects every certificate) and the other may still use the old list.
+         * Rebuild the server from the persisted list before serving more requests. */
+        g_pending_actions.restart_pending = true;
+    }
+
     return refresh_status;
 }
 
 void model_finalize_identity_generation_after_startup(void)
 {
-    security_state_service_snapshot_t snapshot = {0};
-    security_service_blob_view_t certificate = {0};
-    security_service_blob_view_t private_key = {0};
-    bool have_identity = false;
-    uint32_t next_active_generation = 0u;
-    uint32_t next_pending_generation = 0u;
+    /* v0.6.1: the secure server started with the current identity, so a
+     * pending rotation is confirmed (fallback dropped, generation promoted)
+     * in one security_service transaction. A failed commit leaves the
+     * rotation pending; it is retried at the next server start. */
+    security_service_generations_t before = {0};
+    security_service_generations_t after = {0};
+    const bool have_before = security_service_get_generations(&before);
 
-    if (!security_state_service_get_snapshot(&snapshot))
+    if (!security_service_confirm_device_identity() || !have_before ||
+        !security_service_get_generations(&after))
     {
         return;
     }
 
-    have_identity = security_service_get_device_certificate(&certificate) &&
-                    security_service_get_device_private_key(&private_key) &&
-                    certificate.length > 0u &&
-                    private_key.length > 0u;
-
-    next_active_generation = snapshot.active_identity_generation;
-    next_pending_generation = snapshot.pending_identity_generation;
-
-    if (snapshot.pending_identity_generation > snapshot.active_identity_generation)
-    {
-        next_active_generation = snapshot.pending_identity_generation;
-        next_pending_generation = 0u;
-    }
-    else if (snapshot.active_identity_generation == 0u &&
-             snapshot.pending_identity_generation == 0u &&
-             have_identity)
-    {
-        next_active_generation = 1u;
-    }
-
-    if (next_active_generation == snapshot.active_identity_generation &&
-        next_pending_generation == snapshot.pending_identity_generation)
-    {
-        return;
-    }
-
-    if (security_state_service_set_identity_generations(next_active_generation,
-                                                        next_pending_generation))
+    if (after.active_identity_generation != before.active_identity_generation ||
+        after.pending_identity_generation != before.pending_identity_generation)
     {
         printf("[OPC UA]\tIdentity generation active=%lu pending=%lu\n",
-               (unsigned long)next_active_generation,
-               (unsigned long)next_pending_generation);
+               (unsigned long)after.active_identity_generation,
+               (unsigned long)after.pending_identity_generation);
         fflush(stdout);
     }
 }
@@ -217,6 +201,7 @@ void model_write_certificate_metadata_json(char *buffer, size_t buffer_size)
     uint32_t days_until_expiry = 0u;
     bool time_check_performed = false;
     bool expiry_known = false;
+    security_service_identity_uri_status_t uri_status;
     const model_certificate_expiry_state_t expiry_state =
         model_get_certificate_expiry_state(&days_until_expiry, &time_check_performed);
 
@@ -236,13 +221,19 @@ void model_write_certificate_metadata_json(char *buffer, size_t buffer_size)
     }
 
     (void)security_state_service_get_snapshot(&snapshot);
+    if (config == NULL || !security_service_get_identity_uri_status(config->product_instance_uri, &uri_status))
+    {
+        memset(&uri_status, 0, sizeof(uri_status));
+    }
     snprintf(buffer,
              buffer_size,
-             "{\"haveDeviceIdentity\":%s,\"certificateSizeBytes\":%lu,\"privateKeySizeBytes\":%lu,\"applicationUri\":\"%s\",\"thumbprint\":\"%s\",\"notBeforeEpochS\":%lu,\"notAfterEpochS\":%lu,\"expiryKnown\":%s,\"timeCheckPerformed\":%s,\"daysUntilExpiry\":%lu,\"expiryState\":\"%s\",\"commissioningState\":\"%s\",\"activeIdentityGeneration\":%lu,\"pendingIdentityGeneration\":%lu,\"activeTrustGeneration\":%lu,\"pendingTrustGeneration\":%lu,\"rebootRequired\":%s}",
+             "{\"haveDeviceIdentity\":%s,\"certificateSizeBytes\":%lu,\"privateKeySizeBytes\":%lu,\"applicationUri\":\"%s\",\"certificateApplicationUri\":\"%s\",\"applicationUriMatches\":%s,\"thumbprint\":\"%s\",\"notBeforeEpochS\":%lu,\"notAfterEpochS\":%lu,\"expiryKnown\":%s,\"timeCheckPerformed\":%s,\"daysUntilExpiry\":%lu,\"expiryState\":\"%s\",\"commissioningState\":\"%s\",\"activeIdentityGeneration\":%lu,\"pendingIdentityGeneration\":%lu,\"activeTrustGeneration\":%lu,\"pendingTrustGeneration\":%lu,\"rebootRequired\":%s}",
              have_identity ? "true" : "false",
              (unsigned long)certificate.length,
              (unsigned long)private_key.length,
              (config != NULL) ? config->product_instance_uri : "",
+             uri_status.certificate_uri,
+             (uri_status.have_identity && uri_status.result == SECURITY_CERT_URI_MATCH) ? "true" : "false",
              thumbprint,
              (unsigned long)not_before_epoch_s,
              (unsigned long)not_after_epoch_s,
@@ -262,7 +253,8 @@ void model_write_certificate_state_json(char *buffer, size_t buffer_size)
 {
     security_identity_import_service_status_t import_status = {0};
     security_identity_import_service_report_t report = {0};
-    char metadata[768] = {0};
+    /* Worst case ~811 B with the URI fields (test_identity_application_uri.py). */
+    char metadata[1024] = {0};
     const char *validation_result = "NONE";
     bool validation_valid = false;
 
@@ -719,7 +711,7 @@ void model_write_trust_state_json(char *buffer, size_t buffer_size)
     snprintf(buffer,
              buffer_size,
              "{\"commissioningMode\":%s,\"commissioningState\":\"%s\",\"haveTrustList\":%s,\"trustListSizeBytes\":%lu,\"trustListVersion\":%lu,\"activeTrustGeneration\":%lu,\"pendingTrustGeneration\":%lu,\"trustedClientCount\":%lu,\"maxChunkBytes\":%u,\"import\":{\"sessionActive\":%s,\"expectedPayloadSizeBytes\":%lu,\"payloadCrc32\":%lu,\"schemaVersion\":%lu,\"bytesWritten\":%lu,\"remainingBytes\":%lu,\"payloadComplete\":%s,\"payloadCrc32Matches\":%s,\"lastResult\":\"%s\"},\"stagedValidation\":{\"available\":%s,\"valid\":%s,\"certificateCount\":%lu,\"result\":\"%s\"}}",
-             snapshot.commissioning_mode ? "true" : "false",
+             security_service_is_commissioning_mode() ? "true" : "false",
              model_security_commissioning_state_to_string(),
              have_trust_list ? "true" : "false",
              (unsigned long)trust_list.length,

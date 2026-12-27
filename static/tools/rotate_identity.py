@@ -3,11 +3,15 @@
 
 import argparse
 import asyncio
+import datetime
 import getpass
+import hashlib
+import ipaddress
 import json
 import os
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import zlib
@@ -63,10 +67,31 @@ METHOD_VALIDATE_STAGED_IDENTITY = 'ns=1;s=Device.Maintenance.Security.ValidateSt
 METHOD_APPLY_STAGED_IDENTITY = 'ns=1;s=Device.Maintenance.Security.ApplyStagedIdentity'
 METHOD_REBOOT = 'ns=1;s=Device.Maintenance.Reboot'
 
+# Outcomes reported by classify_identity_rotation(). Only CONFIRMED means the
+# requested identity is the one the device serves and will keep serving.
+OUTCOME_CONFIRMED = 'confirmed'
+OUTCOME_PENDING = 'pending_confirmation'
+OUTCOME_NOT_ACTIVE = 'not_active'
+OUTCOME_UNAVAILABLE = 'unavailable'
+DEFAULT_CONFIRMATION_POLL_INTERVAL_S = 5.0
+# ApplicationUri follow-up U5 (docs/releases/v0.6.1-application-uri-design.md).
+DEFAULT_GENERATED_VALIDITY_DAYS = 365
+MAX_GENERATED_VALIDITY_DAYS = 3650
+GENERATED_RSA_KEY_BITS = 2048
+# Matches CONFIG_SERVICE_URI_MAX_LEN - 1: the device cannot hold a longer URI.
+MAX_APPLICATION_URI_LENGTH = 63
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
-def build_common_parser():
+
+def build_common_parser(server_url_optional=False):
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument('server_url', help='OPC UA endpoint, e.g. opc.tcp://192.168.1.100:4840')
+    if server_url_optional:
+        parser.add_argument(
+            '--server-url', dest='server_url',
+            help='Read the ApplicationUri from this device (GetCertificateState)',
+        )
+    else:
+        parser.add_argument('server_url', help='OPC UA endpoint, e.g. opc.tcp://192.168.1.100:4840')
     parser.add_argument('--username', default=os.getenv('OPCUA_USERNAME'), help='Username')
     parser.add_argument('--password', default=os.getenv('OPCUA_PASSWORD'), help='Password')
     parser.add_argument('--timeout', type=float, default=30.0, help='Client timeout in seconds')
@@ -111,10 +136,47 @@ def parse_args():
     )
     import_parser.add_argument('--reboot-after-apply', action='store_true')
     import_parser.add_argument(
+        '--wait-confirmation',
+        type=float,
+        metavar='SECONDS',
+        help=(
+            'With --reboot-after-apply: reconnect until the device reports the rotation '
+            'confirmed or reverted, at most SECONDS; exits nonzero unless the new identity is confirmed'
+        ),
+    )
+    import_parser.add_argument(
         '--write-package',
         help='Optional path to write the exact binary SID1 package that is sent to the device',
     )
+    import_parser.add_argument(
+        '--allow-uri-mismatch',
+        action='store_true',
+        help=(
+            'Negative tests only: upload even when the certificate URI SAN does not carry the '
+            "device ApplicationUri (the device still refuses it)"
+        ),
+    )
     import_parser.set_defaults(handler=run_import)
+
+    generate_parser = subparsers.add_parser(
+        'generate',
+        parents=[build_common_parser(server_url_optional=True)],
+        help='Create an RSA-2048 key and a self-signed certificate for the device ApplicationUri',
+    )
+    generate_parser.add_argument('certificate_path', help='Output DER certificate (must not exist)')
+    generate_parser.add_argument(
+        'private_key_path',
+        help='Output DER private key (must not exist, must be outside the repository)',
+    )
+    generate_parser.add_argument(
+        '--application-uri',
+        help='Offline: URI to embed, e.g. urn:rp2-opcua:<serial>; otherwise read via --server-url',
+    )
+    generate_parser.add_argument('--common-name', help='Subject CN (default: derived from the URI)')
+    generate_parser.add_argument('--dns', action='append', default=[], help='DNS SAN; repeatable')
+    generate_parser.add_argument('--ip', action='append', default=[], help='IP address SAN; repeatable')
+    generate_parser.add_argument('--days', type=int, default=DEFAULT_GENERATED_VALIDITY_DAYS)
+    generate_parser.set_defaults(handler=run_generate)
 
     return parser.parse_args()
 
@@ -152,7 +214,9 @@ def resolve_auto_client_certificate_paths():
 
 
 async def configure_client_security(client, args):
-    if not args.username:
+    # No user name means an open channel, unless the caller asks for an
+    # anonymous user token on the secure channel (verify_access_matrix.py).
+    if not args.username and not getattr(args, 'secure_anonymous', False):
         return
 
     client_cert = Path(args.client_cert) if args.client_cert else None
@@ -235,6 +299,245 @@ def print_progress(sent_bytes, total_bytes):
     print(f'\rUploaded {sent_bytes}/{total_bytes} bytes ({percent:5.1f}%)', end='', flush=True)
 
 
+def certificate_thumbprint(certificate_bytes):
+    """Device-compatible thumbprint: uppercase SHA-1 hex over the certificate bytes as uploaded."""
+    return hashlib.sha1(certificate_bytes).hexdigest().upper()
+
+
+def classify_identity_rotation(metadata, expected_thumbprint=None):
+    """Classify ExportCertificateMetadata() JSON using only existing public fields.
+
+    Returns (outcome, detail):
+    - pending_confirmation: pendingIdentityGeneration is set. v0.6.1 firmware
+      keeps a rotated identity pending (fallback retained) until its first
+      successful secure server start; v0.6.0 until the next server start.
+    - confirmed: nothing pending and, when expected_thumbprint is given, the
+      served certificate is the uploaded one.
+    - not_active: nothing pending but another certificate is served. After a
+      rotation this means the one-shot recovery restored the previous identity
+      because the new one failed its first secure server start.
+    """
+    if not isinstance(metadata, dict):
+        return OUTCOME_UNAVAILABLE, 'metadata is not a JSON object'
+    try:
+        have_identity = bool(metadata['haveDeviceIdentity'])
+        thumbprint = str(metadata['thumbprint']).upper()
+        active = int(metadata['activeIdentityGeneration'])
+        pending = int(metadata['pendingIdentityGeneration'])
+    except (KeyError, TypeError, ValueError) as exc:
+        return OUTCOME_UNAVAILABLE, f'metadata lacks identity/generation fields: {exc}'
+    if not have_identity:
+        return OUTCOME_UNAVAILABLE, 'device reports no identity'
+    generations = f'active generation={active} pending generation={pending}'
+    if pending != 0:
+        return OUTCOME_PENDING, f'new identity awaiting its first secure server start ({generations})'
+    if expected_thumbprint is not None and thumbprint != expected_thumbprint.upper():
+        return OUTCOME_NOT_ACTIVE, (
+            f'device serves thumbprint={thumbprint}, expected {expected_thumbprint.upper()}; '
+            f'the previous identity was restored or the identity was replaced ({generations})'
+        )
+    return OUTCOME_CONFIRMED, f'identity confirmed ({generations}, thumbprint={thumbprint})'
+
+
+def print_rotation_summary(metadata, expected_thumbprint=None):
+    outcome, detail = classify_identity_rotation(metadata, expected_thumbprint)
+    print(f'Identity rotation: {outcome}: {detail}')
+    return outcome
+
+
+def load_x509_certificate(certificate_bytes):
+    from cryptography import x509
+
+    if certificate_bytes.lstrip().startswith(b'-----BEGIN'):
+        return x509.load_pem_x509_certificate(certificate_bytes)
+    return x509.load_der_x509_certificate(certificate_bytes)
+
+
+def certificate_application_uris(certificate_bytes):
+    """URI entries of the subjectAltName, in order; [] without the extension."""
+    from cryptography import x509
+
+    certificate = load_x509_certificate(certificate_bytes)
+    try:
+        san = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except x509.ExtensionNotFound:
+        return []
+    return list(san.get_values_for_type(x509.UniformResourceIdentifier))
+
+
+def check_certificate_application_uri(certificate_bytes, application_uri):
+    """U6: same rule as the device (any URI SAN equal). Returns (ok, detail)."""
+    try:
+        uris = certificate_application_uris(certificate_bytes)
+    except ValueError as exc:
+        return False, f'certificate cannot be parsed: {exc}'
+    if application_uri in uris:
+        return True, f'certificate URI SAN carries {application_uri}'
+    if not uris:
+        return False, f'certificate has no URI SAN; the device requires {application_uri}'
+    return False, f'certificate URI SAN {uris} does not include the device ApplicationUri {application_uri}'
+
+
+def validate_application_uri(application_uri):
+    if not application_uri:
+        raise ValueError('ApplicationUri is empty')
+    if len(application_uri) > MAX_APPLICATION_URI_LENGTH:
+        raise ValueError(f'ApplicationUri is longer than {MAX_APPLICATION_URI_LENGTH} characters')
+    if any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in application_uri) or ':' not in application_uri:
+        raise ValueError(f'ApplicationUri is not a printable ASCII URI: {application_uri!r}')
+    return application_uri
+
+
+def path_is_inside(path, directory):
+    try:
+        path.relative_to(directory)
+    except ValueError:
+        return False
+    return True
+
+
+def validate_generate_outputs(certificate_path, private_key_path, repository_root=REPOSITORY_ROOT):
+    """Refuse a key inside the repository or any existing output file."""
+    certificate_target = Path(certificate_path).expanduser().resolve()
+    key_target = Path(private_key_path).expanduser().resolve()
+    if path_is_inside(key_target, Path(repository_root).resolve()):
+        raise ValueError(
+            f'Refusing to write a private key inside the repository ({key_target}); '
+            'choose a path outside it'
+        )
+    if certificate_target == key_target:
+        raise ValueError('Certificate and private key paths must differ')
+    for target in (certificate_target, key_target):
+        if target.exists():
+            raise ValueError(f'Refusing to overwrite existing file {target}')
+        if not target.parent.is_dir():
+            raise ValueError(f'Output directory does not exist: {target.parent}')
+    return certificate_target, key_target
+
+
+def generate_identity(application_uri, common_name=None, dns_names=(), ip_addresses=(),
+                      days=DEFAULT_GENERATED_VALIDITY_DAYS, now=None):
+    """U5: RSA-2048 key and self-signed SHA-256 OPC UA application certificate.
+
+    Returns (certificate_der, private_key_der).
+    """
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID as eku_oid, NameOID
+
+    validate_application_uri(application_uri)
+    if days <= 0 or days > MAX_GENERATED_VALIDITY_DAYS:
+        raise ValueError(f'--days must be between 1 and {MAX_GENERATED_VALIDITY_DAYS}')
+    names = [x509.UniformResourceIdentifier(application_uri)]
+    names.extend(x509.DNSName(name) for name in dns_names)
+    names.extend(x509.IPAddress(ipaddress.ip_address(address)) for address in ip_addresses)
+    # X.520 caps CN at 64 characters; the derived name is cut, an explicit one is not.
+    common_name = common_name or f'RP2 OPC UA Server {application_uri.rsplit(":", 1)[-1]}'[:64]
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=GENERATED_RSA_KEY_BITS)
+    public_key = key.public_key()
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(public_key)
+        .serial_number(x509.random_serial_number())
+        # One hour back tolerates small clock differences after time sync.
+        .not_valid_before(now - datetime.timedelta(hours=1))
+        .not_valid_after(now + datetime.timedelta(days=days))
+        .add_extension(x509.SubjectAlternativeName(names), critical=False)
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True, content_commitment=True, key_encipherment=True,
+                data_encipherment=True, key_agreement=False, key_cert_sign=True,
+                crl_sign=False, encipher_only=False, decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(
+            x509.ExtendedKeyUsage([eku_oid.SERVER_AUTH, eku_oid.CLIENT_AUTH]), critical=False)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(public_key), critical=False)
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(public_key), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    certificate_der = certificate.public_bytes(serialization.Encoding.DER)
+    private_key_der = key.private_bytes(
+        serialization.Encoding.DER,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    return certificate_der, private_key_der
+
+
+# Replaces the whole DACL (protected, no inherited entries) with one Allow
+# FullControl entry for the current user's SID, makes that SID the owner,
+# then reads the DACL back and fails unless exactly that entry remains.
+# SIDs, not account names, so localized names ("СИСТЕМА") do not matter.
+WINDOWS_OWNER_ONLY_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+$path = $env:RP2_OWNER_ONLY_PATH
+$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$acl = Get-Acl -LiteralPath $path
+$acl.SetAccessRuleProtection($true, $false)
+foreach ($rule in @($acl.Access)) { [void]$acl.RemoveAccessRuleSpecific($rule) }
+$acl.SetOwner($sid)
+$acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+    $sid, [System.Security.AccessControl.FileSystemRights]::FullControl,
+    [System.Security.AccessControl.AccessControlType]::Allow)))
+Set-Acl -LiteralPath $path -AclObject $acl
+$check = Get-Acl -LiteralPath $path
+$rules = @($check.Access)
+if (-not $check.AreAccessRulesProtected -or $rules.Count -ne 1 -or
+    $rules[0].AccessControlType -ne 'Allow' -or
+    $rules[0].IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) {
+    throw "DACL is not owner-only: $($rules.Count) entries"
+}
+Write-Output ('OWNER-ONLY ' + $sid.Value)
+"""
+
+
+def restrict_to_owner_windows(path, runner=subprocess.run):
+    """Windows: exactly one ACE, FullControl for the current user (mode bits do not apply).
+
+    The script verifies the result itself; its exit code and the OWNER-ONLY
+    line are both required, so an ignored error can never pass.
+    """
+    result = runner(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_OWNER_ONLY_SCRIPT],
+                    capture_output=True, text=True, env=dict(os.environ, RP2_OWNER_ONLY_PATH=str(path)))
+    lines = (result.stdout or '').strip().splitlines()
+    if result.returncode != 0 or not lines or not lines[-1].startswith('OWNER-ONLY S-'):
+        raise OSError(f'could not restrict {path} to the current user: '
+                      f'{(result.stdout or "").strip()} {(result.stderr or "").strip()}')
+
+
+def write_private_key_file(path, data, os_name=None, runner=subprocess.run):
+    """Create the key exclusively and owner-only before any key byte is written.
+
+    POSIX: mode 0600.  Windows: while the empty file is still open, its DACL
+    is replaced by a single entry for the current user and verified; the key
+    is then written through the same handle (no reopen by name).  On any
+    failure the file is removed.
+    """
+    os_name = os_name or os.name
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0), 0o600)
+    try:
+        if os_name == 'nt':
+            restrict_to_owner_windows(path, runner)
+        with os.fdopen(descriptor, 'wb') as handle:
+            descriptor = None
+            handle.write(data)
+    except BaseException:
+        if descriptor is not None:
+            os.close(descriptor)
+        os.remove(path)
+        raise
+
+
 def build_identity_package(certificate_bytes, private_key_bytes, schema_version):
     if not certificate_bytes:
         raise ValueError('Certificate file is empty')
@@ -270,17 +573,33 @@ def load_identity_package(certificate_path, private_key_path, schema_version):
         'payload_size': len(payload_bytes),
         'payload_crc32': payload_crc32,
         'schema_version': int(schema_version),
+        'certificate_bytes': certificate_bytes,
+        'certificate_thumbprint': certificate_thumbprint(certificate_bytes),
     }
 
 
-async def connect_client(args):
+async def build_client(args, server_cert_override=None):
+    """A configured, not yet connected client (security and user identity set)."""
     load_asyncua()
-    client = Client(url=args.server_url, timeout=args.timeout)
+    # The device answers no request while it verifies a staged package (seconds);
+    # asyncua's default 1 s watchdog probe would close the session mid-call.
+    client = Client(url=args.server_url, timeout=args.timeout, watchdog_intervall=args.timeout)
+    # verify_security_policy.py: the session ApplicationUri must match the client certificate.
+    client_application_uri = getattr(args, 'client_application_uri', None)
+    if client_application_uri:
+        client.application_uri = client_application_uri
+    if server_cert_override is not None:
+        args = argparse.Namespace(**{**vars(args), 'server_cert': str(server_cert_override)})
     await configure_client_security(client, args)
     if args.username:
         client.set_user(args.username)
         client.set_password(args.password or '')
         print(f'Using authenticated session for user: {args.username}')
+    return client
+
+
+async def connect_client(args, server_cert_override=None):
+    client = await build_client(args, server_cert_override)
     print(f'Connecting to {args.server_url}...')
     await client.connect()
     print('Connected')
@@ -291,7 +610,9 @@ async def run_status(args):
     client = await connect_client(args)
     try:
         security = client.get_node(ua.NodeId.from_string(SECURITY_NODE_ID))
-        print_json('Certificate state', await get_certificate_state(security))
+        state = await get_certificate_state(security)
+        print_json('Certificate state', state)
+        print_rotation_summary(state.get('metadata'))
     finally:
         await client.disconnect()
         print('Disconnected')
@@ -307,9 +628,89 @@ async def run_metadata(args):
         print('Disconnected')
 
 
+async def read_metadata_after_reboot(args, server_cert_candidates):
+    """One reconnect attempt per candidate server certificate; returns metadata or None."""
+    last_error = None
+    for candidate in server_cert_candidates:
+        try:
+            client = await connect_client(args, server_cert_override=candidate)
+        except Exception as exc:  # device still restarting, or a different server certificate
+            last_error = exc
+            continue
+        try:
+            security = client.get_node(ua.NodeId.from_string(SECURITY_NODE_ID))
+            return await export_certificate_metadata(security)
+        finally:
+            await client.disconnect()
+    if last_error is not None:
+        print(f'Reconnect not yet possible: {type(last_error).__name__}: {last_error}')
+    return None
+
+
+async def wait_for_rotation_outcome(args, identity_info):
+    """Poll until the rotation leaves PENDING_CONFIRMATION or the deadline passes."""
+    expected = identity_info['certificate_thumbprint']
+    with tempfile.TemporaryDirectory(prefix='rotate-identity-') as directory:
+        new_server_cert = Path(directory) / 'new_server_cert'
+        new_server_cert.write_bytes(identity_info['certificate_bytes'])
+        # The device restarts with the new identity, or with the previous one after a revert.
+        candidates = [new_server_cert]
+        original = Path(args.server_cert) if args.server_cert else resolve_default_server_cert()
+        candidates.append(original)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + args.wait_confirmation
+        outcome = OUTCOME_UNAVAILABLE
+        while loop.time() < deadline:
+            await asyncio.sleep(min(DEFAULT_CONFIRMATION_POLL_INTERVAL_S, max(0.0, deadline - loop.time())))
+            metadata = await read_metadata_after_reboot(args, candidates)
+            if metadata is None:
+                continue
+            outcome = print_rotation_summary(metadata, expected)
+            if outcome in (OUTCOME_CONFIRMED, OUTCOME_NOT_ACTIVE):
+                break
+    if outcome != OUTCOME_CONFIRMED:
+        raise RuntimeError(f'Identity rotation not confirmed: {outcome}')
+    print('Identity rotation confirmed on the device')
+
+
+async def read_device_application_uri(args):
+    client = await connect_client(args)
+    try:
+        security = client.get_node(ua.NodeId.from_string(SECURITY_NODE_ID))
+        state = await get_certificate_state(security)
+    finally:
+        await client.disconnect()
+    try:
+        return str(state['metadata']['applicationUri'])
+    except (KeyError, TypeError) as exc:
+        raise RuntimeError(f'GetCertificateState lacks metadata.applicationUri: {exc}') from exc
+
+
+async def run_generate(args):
+    if bool(args.application_uri) == bool(args.server_url):
+        raise ValueError('Give exactly one of --application-uri or --server-url')
+    certificate_target, key_target = validate_generate_outputs(args.certificate_path, args.private_key_path)
+    application_uri = args.application_uri or await read_device_application_uri(args)
+    certificate_der, private_key_der = generate_identity(
+        application_uri, args.common_name, args.dns, args.ip, args.days)
+    write_private_key_file(key_target, private_key_der)
+    with open(certificate_target, 'xb') as handle:
+        handle.write(certificate_der)
+    print(f'ApplicationUri: {application_uri}')
+    print(f'Certificate:    {certificate_target} thumbprint={certificate_thumbprint(certificate_der)}')
+    print(f'Private key:    {key_target} (keep outside Git; delete after a confirmed rotation)')
+
+
 async def run_import(args):
     if args.chunk_size <= 0 or args.chunk_size > DEFAULT_CHUNK_SIZE:
         raise ValueError('--chunk-size must be between 1 and 4096 bytes')
+    if args.wait_confirmation is not None:
+        if not args.reboot_after_apply:
+            raise ValueError('--wait-confirmation requires --reboot-after-apply')
+        if args.validate_only:
+            raise ValueError('--wait-confirmation cannot be combined with --validate-only')
+        if args.wait_confirmation <= 0:
+            raise ValueError('--wait-confirmation must be a positive number of seconds')
 
     identity_info = load_identity_package(args.certificate_path, args.private_key_path, args.schema_version)
     if args.write_package:
@@ -337,6 +738,7 @@ async def run_import(args):
         security = client.get_node(ua.NodeId.from_string(SECURITY_NODE_ID))
         system = client.get_node(ua.NodeId.from_string(SYSTEM_NODE_ID))
 
+        status_before = None
         if not args.skip_pre_status:
             status_before = await get_certificate_state(security)
             print_json('Pre-import status', status_before)
@@ -345,6 +747,18 @@ async def run_import(args):
                 raise ValueError(
                     f'Requested chunk size {args.chunk_size} exceeds device limit {max_chunk_bytes}'
                 )
+
+        # U6: stop before BeginIdentityRotation; the device check stays authoritative.
+        if not args.allow_uri_mismatch:
+            if status_before is None:
+                status_before = await get_certificate_state(security)
+            device_uri = str((status_before.get('metadata') or {}).get('applicationUri', ''))
+            uri_ok, uri_detail = check_certificate_application_uri(
+                identity_info['certificate_bytes'], device_uri)
+            print(f'ApplicationUri check: {uri_detail}')
+            if not uri_ok:
+                raise ValueError(
+                    f'{uri_detail}; issue a certificate with "rotate_identity.py generate"')
 
         begin_ok = await call_bool_method(
             security,
@@ -402,9 +816,12 @@ async def run_import(args):
 
         upload_started = False
         print('Identity rotation applied successfully; reboot required for activation')
+        print(f"New certificate thumbprint: {identity_info['certificate_thumbprint']}")
 
         if not args.skip_post_status:
-            print_json('Post-import status', await get_certificate_state(security))
+            status_after = await get_certificate_state(security)
+            print_json('Post-import status', status_after)
+            print_rotation_summary(status_after.get('metadata'))
 
         if args.reboot_after_apply:
             reboot_ok = await request_reboot(system)
@@ -423,9 +840,11 @@ async def run_import(args):
         await client.disconnect()
         print('Disconnected')
 
+    if args.wait_confirmation is not None and not args.validate_only:
+        await wait_for_rotation_outcome(args, identity_info)
+
 
 def main():
-    load_asyncua()
     args = parse_args()
     if args.username and args.password is None:
         args.password = getpass.getpass(f'Password for {args.username}: ')

@@ -5,9 +5,12 @@
  */
 #include "services/security_certificate_group_service.h"
 
+#include <stdio.h>
 #include <string.h>
 
+#include "services/security_certificate_validity.h"
 #include "services/security_service.h"
+#include "services/time_service.h"
 
 #define SECURITY_CERTIFICATE_GROUP_SERVICE_CONTEXT_MAGIC 0x53434731u /* "SCG1" */
 
@@ -301,6 +304,52 @@ static UA_StatusCode security_certificate_group_service_get_certificate_crls(UA_
 }
 
 /**
+ * @brief v0.6.1 P4: enforces the certificate validity period after the trust
+ * decision, only while the time service reports quality GOOD (SNTP set the
+ * RTC this boot).  Without trusted time the certificate is accepted and the
+ * skipped check is logged; a rejection is audited.
+ * @return `UA_STATUSCODE_BADCERTIFICATETIMEINVALID` outside the period,
+ * `UA_STATUSCODE_BADCERTIFICATEINVALID` when no validity period parses.
+ */
+static UA_StatusCode security_certificate_group_service_check_validity(const UA_ByteString *certificate)
+{
+    time_service_status_t time_status;
+    uint64_t now_us = 0u;
+    bool time_trusted;
+    security_cert_validity_t result;
+
+    if (certificate == NULL)
+    {
+        return UA_STATUSCODE_BADCERTIFICATEINVALID;
+    }
+
+    memset(&time_status, 0, sizeof(time_status));
+    time_service_get_status(&time_status);
+    time_trusted = time_status.quality == SERVICE_QUALITY_GOOD && time_service_get_utc_time_us(&now_us);
+    result = security_certificate_check_validity(certificate->data,
+                                                 certificate->length,
+                                                 time_trusted,
+                                                 (int64_t)(now_us / 1000000u));
+    if (result == SECURITY_CERT_VALIDITY_NOT_CHECKED_TIME_UNTRUSTED)
+    {
+        printf("[SECURITY]\tClient certificate validity not checked: wall time not synchronized\n");
+        return UA_STATUSCODE_GOOD;
+    }
+    if (!security_cert_validity_rejects(result))
+    {
+        return UA_STATUSCODE_GOOD;
+    }
+
+    security_service_audit_log("certificate-validity",
+                               "system",
+                               "client-certificate",
+                               false,
+                               security_cert_validity_to_string(result));
+    return result == SECURITY_CERT_VALIDITY_MALFORMED ? UA_STATUSCODE_BADCERTIFICATEINVALID
+                                                      : UA_STATUSCODE_BADCERTIFICATETIMEINVALID;
+}
+
+/**
  * @brief `UA_CertificateGroup.verifyCertificate` implementation; delegates
  * directly to the wrapped `UA_CertificateGroup_Memorystore` instance, which
  * performs the actual X.509 chain-of-trust verification against the trust
@@ -318,12 +367,20 @@ static UA_StatusCode security_certificate_group_service_verify_certificate(UA_Ce
     security_certificate_group_service_context_t *context =
         security_certificate_group_service_context_from_group(cert_group);
 
+    UA_StatusCode status;
+
     if (context == NULL || context->store.verifyCertificate == NULL)
     {
         return UA_STATUSCODE_BADNOTSUPPORTED;
     }
 
-    return context->store.verifyCertificate(&context->store, certificate);
+    status = context->store.verifyCertificate(&context->store, certificate);
+    if (status != UA_STATUSCODE_GOOD)
+    {
+        return status;
+    }
+
+    return security_certificate_group_service_check_validity(certificate);
 }
 
 /**

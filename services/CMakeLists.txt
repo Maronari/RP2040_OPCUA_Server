@@ -1,9 +1,14 @@
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/config_signing_policy.cmake)
+
 set(FIRMWARE_SERVICES_SOURCES
         src/alarm_service.c
         src/channel_manager.c
         src/config_export_service.c
         src/config_compat.c
         src/config_import_service.c
+        src/config_package_format.c
+        src/config_package_service.c
+        ${CONFIG_SIGNING_POLICY_SOURCE}
         src/config_presets.c
         src/config_reset_service.c
         src/benchmark_profile.c
@@ -22,7 +27,10 @@ set(FIRMWARE_SERVICES_SOURCES
         src/opcua_resource_service.c
         src/ota_boot_window.c
         src/security_service.c
+        src/security_certificate_validity.c
+        src/audit_journal_service.c
         src/security_state_service.c
+        src/security_store_format.c
         src/security_trust_expiry_service.c
         src/security_trust_import_service.c
         src/sensor_manager.c
@@ -71,6 +79,10 @@ ota_layout_apply_to_target(FIRMWARE_SERVICES)
 target_compile_definitions(FIRMWARE_SERVICES PUBLIC
         MBEDTLS_USER_CONFIG_FILE="ssl_config.h"
         )
+
+if(FIRMWARE_ALLOW_UNSIGNED_CONFIG_IMPORT)
+    target_compile_definitions(FIRMWARE_SERVICES PRIVATE CONFIG_IMPORT_ALLOW_UNSIGNED_DEVELOPMENT=1)
+endif()
 
 target_link_libraries(FIRMWARE_SERVICES PUBLIC
         FIRMWARE_DRIVERS

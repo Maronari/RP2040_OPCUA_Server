@@ -424,7 +424,8 @@ UA_StatusCode model_validate_imported_config(UA_Server *server,
         return status_code;
     }
 
-    (void)config_validate_service_validate_imported(&report, NULL);
+    /* v0.6.1: signed RP2CFG01 packages, unsigned only per D4. */
+    (void)config_package_service_validate_imported(&report, NULL, NULL);
     if (!config_validate_service_write_report_json(payload, sizeof(payload), &report))
     {
         model_set_string_method_output(output_size, output, "{}");
@@ -438,14 +439,8 @@ UA_StatusCode model_validate_imported_config(UA_Server *server,
     return UA_STATUSCODE_GOOD;
 }
 
-/* Four-stage chain, each stage attributing a distinct `details` message on
- * failure: (1) re-validate the staged import into a fresh candidate
- * `device_profile_config_t` (`config_validate_service_validate_imported`),
- * (2) persist it via `config_service_replace_and_save` (Flash write), (3)
- * refresh the AMB location model to match, (4) discard the now-applied
- * import session. Only success at all four stages clears the import session
- * and reports `result == UA_TRUE`; any earlier failure leaves the staged
- * import session intact so the caller can inspect/retry it. */
+/* A successful commit consumes the import. Rebuild the server if the live
+ * AMB tree cannot be refreshed from the committed configuration. */
 UA_StatusCode model_apply_imported_config(UA_Server *server,
                                                  const UA_NodeId *session_id,
                                                  void *session_context,
@@ -462,6 +457,8 @@ UA_StatusCode model_apply_imported_config(UA_Server *server,
     UA_Boolean result = false;
     config_validate_service_report_t report = {0};
     device_profile_config_t candidate = {0};
+    uint32_t package_sequence = 0u;
+    config_package_commit_result_t commit_result = CONFIG_PACKAGE_COMMIT_OK;
     const char *details = "imported configuration validation failed";
     (void)session_id;
     (void)method_context;
@@ -476,27 +473,30 @@ UA_StatusCode model_apply_imported_config(UA_Server *server,
         return status_code;
     }
 
-    if (config_validate_service_validate_imported(&report, &candidate) != CONFIG_VALIDATE_RESULT_OK)
+    if (config_package_service_validate_imported(&report, &candidate, &package_sequence) != CONFIG_VALIDATE_RESULT_OK)
     {
         if (report.message[0] != '\0')
         {
             details = report.message;
         }
     }
-    else if (!config_service_replace_and_save(&candidate, true))
+    else if ((commit_result = config_package_service_commit(&candidate, package_sequence)) !=
+             CONFIG_PACKAGE_COMMIT_OK)
     {
-        details = "failed to persist imported configuration";
-    }
-    else if ((status_code = model_refresh_amb_locations(server,
-                                                        config_service_get())) != UA_STATUSCODE_GOOD)
-    {
-        details = "configuration persisted but location model refresh failed";
+        details = (commit_result == CONFIG_PACKAGE_COMMIT_CONFIG_FAILED)
+                      ? "failed to persist imported configuration"
+                      : config_package_service_commit_result_to_string(commit_result);
     }
     else
     {
         (void)config_import_service_abort();
         result = true;
         details = "imported configuration applied";
+        if (model_refresh_amb_locations(server, config_service_get()) != UA_STATUSCODE_GOOD)
+        {
+            g_pending_actions.restart_pending = true;
+            details = "configuration persisted but location model refresh failed";
+        }
     }
 
     if (result == UA_TRUE)
@@ -1417,10 +1417,10 @@ UA_StatusCode model_clear_diagnostics(UA_Server *server,
     return UA_STATUSCODE_GOOD;
 }
 
-/* Same degraded-success pattern as model_apply_imported_trust_list(): a
- * runtime PKI refresh failure after a successful `security_service_set_trust_list`
- * write is only logged, not reflected in the boolean method output (`result`
- * stays true), since the trust list itself was persisted successfully. */
+/* The boolean output reports whether the list was validated and persisted, as
+ * in model_apply_imported_trust_list(). If the runtime PKI refresh then fails,
+ * model_refresh_runtime_trust_backends() has already armed the controlled
+ * restart that rebuilds both verifiers from the persisted list. */
 UA_StatusCode model_set_trust_list(UA_Server *server,
                                           const UA_NodeId *session_id,
                                           void *session_context,
@@ -1454,7 +1454,8 @@ UA_StatusCode model_set_trust_list(UA_Server *server,
         return UA_STATUSCODE_BADINVALIDARGUMENT;
     }
 
-    result = security_service_set_trust_list(trust_list->data, trust_list->length);
+    result = security_trust_import_service_apply_direct(trust_list->data, trust_list->length) ==
+             SECURITY_TRUST_IMPORT_RESULT_OK;
     if (result && server != NULL)
     {
         refresh_status = model_refresh_runtime_trust_backends(server);
@@ -1484,6 +1485,7 @@ UA_StatusCode model_enter_commissioning_mode(UA_Server *server,
 {
     UA_StatusCode status;
     UA_Boolean result = false;
+    security_commissioning_result_t commissioning;
     (void)server;
     (void)session_id;
     (void)method_context;
@@ -1498,10 +1500,14 @@ UA_StatusCode model_enter_commissioning_mode(UA_Server *server,
         return status;
     }
 
-    result = security_service_set_commissioning_mode(true);
-    if (result)
+    commissioning = security_service_request_commissioning(true);
+    result = security_service_commissioning_result_succeeded(commissioning);
+    if (security_service_commissioning_result_changed(commissioning))
     {
-        model_schedule_reboot(250u);
+        /* Only a real transition rebuilds endpoints, after this callback
+         * returns; the service-owned monotonic deadline survives it. A
+         * repeated Enter keeps sessions and the original deadline. */
+        g_pending_actions.restart_pending = true;
     }
     printf("[OPC UA]\tEnterCommissioningMode %s\n", result ? "succeeded" : "failed");
     fflush(stdout);
@@ -1509,7 +1515,7 @@ UA_StatusCode model_enter_commissioning_mode(UA_Server *server,
                               "commissioning-enter",
                               "device-security",
                               result,
-                              result ? "commissioning mode enabled" : "commissioning enable failed");
+                              security_service_commissioning_result_to_string(commissioning));
 #ifdef UA_ENABLE_SUBSCRIPTIONS_EVENTS
     {
         char actor[SECURITY_SERVICE_USERNAME_MAX_LEN];
@@ -1525,8 +1531,7 @@ UA_StatusCode model_enter_commissioning_mode(UA_Server *server,
     return UA_STATUSCODE_GOOD;
 }
 
-/* Unlike security_service_set_commissioning_mode()'s other callers, this
- * callback itself checks that a non-empty trust list exists before allowing
+/* Unlike the EnterCommissioningMode adapter, this callback itself checks that a non-empty trust list exists before allowing
  * strict mode to be re-armed (a dedicated audit event + rejection, not a
  * generic UA_STATUSCODE_BAD*, is used when that precondition fails), since
  * exiting commissioning with an empty trust list would lock out every
@@ -1545,6 +1550,7 @@ UA_StatusCode model_exit_commissioning_mode(UA_Server *server,
 {
     UA_StatusCode status;
     UA_Boolean result = false;
+    security_commissioning_result_t commissioning;
     security_service_blob_view_t trust_list = {0};
     (void)server;
     (void)session_id;
@@ -1584,10 +1590,13 @@ UA_StatusCode model_exit_commissioning_mode(UA_Server *server,
         return UA_STATUSCODE_GOOD;
     }
 
-    result = security_service_set_commissioning_mode(false);
-    if (result)
+    commissioning = security_service_request_commissioning(false);
+    result = security_service_commissioning_result_succeeded(commissioning);
+    if (security_service_commissioning_result_changed(commissioning))
     {
-        model_schedule_reboot(250u);
+        /* Strict endpoints are rebuilt by a controlled server restart after
+         * this callback returns; no MCU reboot is involved. */
+        g_pending_actions.restart_pending = true;
     }
     printf("[OPC UA]\tExitCommissioningMode %s\n", result ? "succeeded" : "failed");
     fflush(stdout);
@@ -1595,7 +1604,7 @@ UA_StatusCode model_exit_commissioning_mode(UA_Server *server,
                               "commissioning-exit",
                               "device-security",
                               result,
-                              result ? "strict mode scheduled after reboot" : "commissioning disable failed");
+                              security_service_commissioning_result_to_string(commissioning));
 #ifdef UA_ENABLE_SUBSCRIPTIONS_EVENTS
     {
         char actor[SECURITY_SERVICE_USERNAME_MAX_LEN];
@@ -1690,12 +1699,13 @@ UA_StatusCode model_change_password(UA_Server *server,
     const UA_String *new_password = NULL;
     (void)server;
     (void)session_id;
-    (void)method_id;
     (void)method_context;
     (void)object_id;
     (void)object_context;
 
-    status = model_require_admin_session(session_context, output_size, output);
+    /* Method-table gate (Admin), which also exempts ChangePassword from the
+     * v0.6.1 P1 factory-password block: it is the way out of that state. */
+    status = model_require_method_role(session_context, method_id, output_size, output);
     if (status != UA_STATUSCODE_GOOD)
     {
         return status;
@@ -1708,6 +1718,15 @@ UA_StatusCode model_change_password(UA_Server *server,
     {
         model_set_boolean_method_output(output_size, output, false);
         return UA_STATUSCODE_BADINVALIDARGUMENT;
+    }
+
+    if (!model_session_may_change_password(session_context, username, old_password->length))
+    {
+        char actor[SECURITY_SERVICE_USERNAME_MAX_LEN];
+        security_service_audit_factory_password_block(
+            model_session_actor_name(session_context, actor, sizeof(actor)));
+        model_set_boolean_method_output(output_size, output, false);
+        return UA_STATUSCODE_BADUSERACCESSDENIED;
     }
 
     result = security_service_change_password(username,

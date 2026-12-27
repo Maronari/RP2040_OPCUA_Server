@@ -13,9 +13,11 @@
  * - Verifies/authenticates local users with salted SHA-256 password hashes
  *   and applies exponential login backoff per username (and for unknown
  *   usernames, to avoid leaking which usernames exist).
- * - Mirrors commissioning-mode / trust-list-version / generation counters
- *   into `security_state_service` (`security_service.c:591`) so that other
- *   security modules do not need to parse this store directly.
+ * - Mirrors trust-list-version / generation counters into
+ *   `security_state_service` (`security_service.c`) so that other security
+ *   modules do not need to parse this store directly. The commissioning
+ *   window is deliberately runtime-only and is never restored from this
+ *   Flash-backed diagnostic snapshot.
  * - Emits an audit trail (`security_service_audit_log`) for login,
  *   certificate and trust-list mutations.
  *
@@ -39,14 +41,23 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "services/security_certificate_validity.h"
+
 #define SECURITY_SERVICE_MAX_USERS 8u
 #define SECURITY_SERVICE_USERNAME_MAX_LEN 32u
 #define SECURITY_SERVICE_SALT_LEN 16u
 #define SECURITY_SERVICE_PASSWORD_HASH_LEN 32u
+/* v0.6.1 P2 (docs/security-operations-policy.md): minimum length of a new or
+ * changed password.  Stored records are verified at any length 1..128, so
+ * existing accounts keep working; the factory seed is exempt and blocked by P1. */
+#define SECURITY_SERVICE_PASSWORD_MIN_LEN 8u
+#define SECURITY_SERVICE_PASSWORD_MAX_LEN 128u
 #define SECURITY_SERVICE_CERT_MAX_LEN 3072u
 #define SECURITY_SERVICE_KEY_MAX_LEN 3072u
 #define SECURITY_SERVICE_TRUST_LIST_MAX_LEN 2048u
 #define SECURITY_SERVICE_CERT_THUMBPRINT_LEN 40u
+/** Fixed, non-configurable commissioning window requested by the v0.6.1 policy. */
+#define SECURITY_SERVICE_COMMISSIONING_WINDOW_SECONDS 900u
 
 /** Local-user role, persisted per user record and returned by authentication. */
 typedef enum
@@ -70,10 +81,12 @@ typedef enum
  * @brief Non-owning view into a byte blob stored inside the Flash-resident
  * security store (device certificate, private key, or trust list).
  *
- * @note `data` points directly into the XIP-mapped Flash store returned by
- * `security_service_store()`; it is only valid until the next Flash commit
- * (`security_service_commit_store()`), which may relocate/replace the
- * underlying image. Do not retain the pointer across a mutating call.
+ * @note `data` points directly into the current record (the XIP-mapped
+ * backend role, or a RAM conversion of the legacy record during an
+ * unconfirmed OTA boot). It is only valid until the next mutating
+ * `security_service_*` call or `security_service_init()`, which may erase or
+ * free the bytes it points to. Callers must copy (as the inspected consumers
+ * do, in OpcUaTask) and never retain the pointer across such a call.
  */
 typedef struct
 {
@@ -104,23 +117,25 @@ typedef void (*security_service_audit_callback_t)(const char *event,
                                                   void *context);
 
 /**
- * @brief Loads or bootstraps the on-Flash security store and syncs
- * `security_state_service`.
+ * @brief Loads, migrates or bootstraps the transactional security record
+ * (docs/releases/v0.6.1-rotation-design.md, section 3.4).
  *
- * If the store at `OTA_LAYOUT_SECURITY_STORE_ORIGIN` is valid (magic/version/
- * CRC32) and has at least one enabled admin account, it is adopted as-is.
- * Otherwise a fresh store is created (or the invalid store is best-effort
- * repaired) with a bootstrap `admin`/`admin` account and committed to Flash.
- * Always re-derives the `security_state_service` snapshot from the adopted
- * store afterward.
+ * Recovers the security backend (identity slot 1 + trust slot 0) and decides
+ * with `security_store_boot_decide()`: use RUNNING; restore LAST_KNOWN_GOOD
+ * after an interrupted write; migrate a valid legacy v1 record (identity slot
+ * 0, never erased); seed the bootstrap `admin`/`admin` store on never
+ * provisioned Flash; or, on genuine corruption, reseed it with an audit entry
+ * (owner decision D4). During an unconfirmed OTA boot nothing is written: a
+ * valid LAST_KNOWN_GOOD or legacy record is served read-only and unusable
+ * storage fails init. A committed record this image cannot decode (for
+ * example a newer format) fails init instead of being overwritten.
  *
- * @return true if a valid store is in place and state sync succeeded; false
- * on Flash commit failure or out-of-memory while building the bootstrap image.
+ * @return true if a valid record is in place; false otherwise (see above, or
+ * Flash/allocation failure).
  *
  * @pre Must be called once, before any other `security_service_*` function,
  * typically from `InitTask` (see `app/basic_profile/main.c:491`).
- * @note Performs Flash erase/program via `flash_operation_coordinator` when
- * (re)seeding the store.
+ * @note Performs backend Flash writes only on confirmed boots.
  */
 bool security_service_init(void);
 
@@ -143,20 +158,46 @@ bool security_service_seed_device_identity_if_missing(const uint8_t *certificate
                                                       const uint8_t *private_key,
                                                       size_t private_key_length);
 /**
+ * @brief v0.6.1 P5 (docs/security-operations-policy.md): stores a build-time
+ * trust list only while the stored trust list is empty; a non-empty stored
+ * trust list (for example one imported remotely) is never replaced.
+ * @return true if a trust list is now present (pre-existing or seeded);
+ * false on invalid arguments, unconfirmed OTA boot or commit failure.
+ */
+bool security_service_seed_trust_list_if_empty(const uint8_t *trust_list, size_t trust_list_length);
+/**
  * @brief Unconditionally overwrites the stored device certificate/private key.
  *
  * @param certificate DER/PEM certificate bytes, `1..SECURITY_SERVICE_CERT_MAX_LEN`.
  * @param certificate_length Length of @p certificate in bytes.
  * @param private_key DER/PEM private key bytes, `1..SECURITY_SERVICE_KEY_MAX_LEN`.
  * @param private_key_length Length of @p private_key in bytes.
- * @return true on success; false on invalid arguments or Flash commit failure.
- * @note Emits a "certificate-update" audit log entry on success. Commits a
- * full store image to Flash (erase-then-program).
+ * Atomic rotation (v0.6.1): when an identity already exists, the new one is
+ * committed PENDING_CONFIRMATION together with the previous confirmed
+ * identity as fallback and a new pending generation. The next successful
+ * secure server start confirms it (`security_service_confirm_device_identity()`);
+ * a failed one restores the fallback once
+ * (`security_service_revert_unconfirmed_identity()`). Without a current
+ * identity it is installed confirmed.
+ * @return true on success; false on invalid arguments, unconfirmed OTA boot
+ * or Flash commit failure (previous record unchanged).
+ * @note Emits a "certificate-update" audit log entry on success.
  */
 bool security_service_set_device_identity(const uint8_t *certificate,
                                           size_t certificate_length,
                                           const uint8_t *private_key,
                                           size_t private_key_length);
+/**
+ * @brief Installs a build-time/USB-provisioned identity, or re-encodes the
+ * same identity, as CONFIRMED without a fallback (not a remote rotation).
+ * Clears any pending rotation. Boot-time provisioning uses this so that a
+ * provisioned identity never re-enters the pending/revert cycle on every boot.
+ * @return false on invalid arguments, unconfirmed OTA boot or commit failure.
+ */
+bool security_service_provision_device_identity(const uint8_t *certificate,
+                                                size_t certificate_length,
+                                                const uint8_t *private_key,
+                                                size_t private_key_length);
 /**
  * @brief Returns a view of the stored device certificate.
  * @param out_view Receives a pointer/length into the Flash-mapped store; see
@@ -182,44 +223,151 @@ bool security_service_get_trust_list(security_service_blob_view_t *out_view);
  * @brief Replaces the stored trust list and bumps `trust_list_version`.
  *
  * Passing `trust_list == NULL` or `trust_list_length == 0` clears the trust
- * list and re-enters commissioning mode (mirrors into
- * `security_state_service`). No-op (returns true without writing) if the
- * supplied bytes are byte-identical to the current trust list.
+ * list. It never opens commissioning: production provisioning is through the
+ * separately authorized, finite commissioning window. No-op (returns true
+ * without writing) if the supplied bytes are byte-identical to the current
+ * trust list.
  *
  * @param trust_list New trust list bytes, or NULL to clear.
  * @param trust_list_length Length of @p trust_list, `<= SECURITY_SERVICE_TRUST_LIST_MAX_LEN`.
- * @return true on success; false if too large, Flash commit fails, or the
- * `security_state_service` sync fails.
+ * @return true on success; false if too large, unconfirmed OTA boot, or the
+ * Flash commit fails (previous record unchanged). The list, its version and
+ * the trust generations commit as one record.
  * @note Emits a "trust-list-update" audit log entry on success.
  */
 bool security_service_set_trust_list(const uint8_t *trust_list, size_t trust_list_length);
 /**
- * @brief Reads the trust list version counter.
- * Prefers the `security_state_service` mirror; falls back to the Flash
- * store's own counter if the state service has not been initialized.
- * @return false if neither source is available.
+ * @brief Reads the trust list version counter from the current record.
+ * @return false if the store is not ready.
  */
 bool security_service_get_trust_list_version(uint32_t *out_version);
+
+/** @brief Generation metadata owned by the security record (read-through source for security_state_service). */
+typedef struct
+{
+    uint32_t trust_list_version;
+    uint32_t active_identity_generation;
+    uint32_t pending_identity_generation;
+    uint32_t active_trust_generation;
+    uint32_t pending_trust_generation;
+    /** A rotated identity is active but not yet confirmed by a secure server start. */
+    bool identity_pending_confirmation;
+    /** security_identity_rotation_result_t of the most recent rotation. */
+    uint32_t identity_rotation_result;
+    /** The current record is served without being the writable RUNNING record (unconfirmed OTA boot). */
+    bool store_read_only;
+} security_service_generations_t;
+
+/** @return false if @p out_generations is NULL or the store is not ready. */
+bool security_service_get_generations(security_service_generations_t *out_generations);
+
 /**
- * @brief Reports whether the device is in commissioning mode.
+ * @brief Reads the highest accepted signed-configuration sequence (v0.6.1 D5).
+ * @return false if @p out_floor is NULL or the store is not ready.
+ */
+bool security_service_get_config_sequence_floor(uint32_t *out_floor);
+
+/**
+ * @brief Commits @p sequence as the new floor in one security-store
+ * transaction. Called before the configuration commit, so an interruption
+ * burns the sequence but never re-enables an accepted package.
+ * @return false (nothing written) if the store is not ready, the OTA boot is
+ * unconfirmed, @p sequence does not exceed the floor, allocation fails, or
+ * the commit fails.
+ */
+bool security_service_advance_config_sequence_floor(uint32_t sequence);
+
+/**
+ * @brief Confirms the current identity after a successful secure server start:
+ * clears the fallback identity of a pending rotation and promotes its
+ * generation (or assigns generation 1 to an identity that never had one).
+ * @return true if there was nothing to confirm or the confirmation committed;
+ * false if the store is not ready, the OTA boot is unconfirmed, or the commit
+ * failed (the rotation stays pending).
+ * @note Caller: OpcUaTask, after `UA_Server_run_startup()` succeeded.
+ */
+bool security_service_confirm_device_identity(void);
+
+/**
+ * @brief One-shot recovery when a pending rotated identity cannot start the
+ * secure server: restores the fallback identity in one transaction and records
+ * the rotation as reverted. The restored record is confirmed, so a second call
+ * returns false; there is no automatic retry of the rejected identity.
+ * @return true only if a pending rotation was reverted and committed.
+ * @note Caller: OpcUaTask, on secure configuration or server startup failure.
+ */
+bool security_service_revert_unconfirmed_identity(void);
+
+/** @return Stable text of the boot action the last `security_service_init()` took; never NULL. */
+const char *security_service_store_boot_action_to_string(void);
+
+/**
+ * @brief Reports whether the commissioning window is open now.
  *
- * Prefers the `security_state_service` mirror. Falls back to: "no store"
- * or "empty trust list" both imply commissioning mode is (conceptually)
- * active, since an OPC UA server with no trust list cannot validate client
- * certificates.
+ * This is a runtime-only finite window. It is false on every MCU boot and
+ * never becomes true merely because a trust list is empty or legacy Flash
+ * records contain a commissioning flag. It also reports false as soon as
+ * the monotonic deadline is reached, even before
+ * security_service_expire_commissioning_window() consumes the closing edge.
+ *
+ * @note Commissioning state is owned by the OPC UA server task: the method
+ * callbacks, endpoint configuration and the server loop's expiry poll all
+ * run there. Other tasks must not call the commissioning functions.
  */
 bool security_service_is_commissioning_mode(void);
+
+/** Deterministic outcome of security_service_request_commissioning(). */
+typedef enum
+{
+    /** The window was closed and is now open for the fixed duration. */
+    SECURITY_COMMISSIONING_RESULT_OPENED = 0,
+    /** The window was already open; its original deadline is unchanged. */
+    SECURITY_COMMISSIONING_RESULT_ALREADY_OPEN,
+    /** The window was open and is now closed. */
+    SECURITY_COMMISSIONING_RESULT_CLOSED,
+    /** The window was already closed; nothing changed. */
+    SECURITY_COMMISSIONING_RESULT_ALREADY_CLOSED,
+    /** Open refused: the security store is not initialized. */
+    SECURITY_COMMISSIONING_RESULT_STORE_UNAVAILABLE,
+    /** Open refused: an OTA candidate boot is still unconfirmed. */
+    SECURITY_COMMISSIONING_RESULT_OTA_UNCONFIRMED,
+    /** Open refused: the monotonic deadline would overflow. */
+    SECURITY_COMMISSIONING_RESULT_CLOCK_LIMIT,
+    /** Open refused: the previous window expired and its strict-endpoint
+     *  rebuild has not run yet; retry after the server restart. */
+    SECURITY_COMMISSIONING_RESULT_EXPIRY_PENDING
+} security_commissioning_result_t;
+
 /**
- * @brief Sets commissioning mode.
+ * @brief Opens or closes the commissioning window.
  *
- * Rejects leaving commissioning mode (`enabled == false`) while the trust
- * list is empty, since that would leave the server unable to validate any
- * client certificate. No-op (returns true) if the mode is already as
- * requested.
- * @return false if disallowed by the trust-list-empty rule, or on Flash/state
- * sync failure.
+ * Opening requires an initialized store and a confirmed OTA boot window. It
+ * opens exactly `SECURITY_SERVICE_COMMISSIONING_WINDOW_SECONDS` from the
+ * monotonic boot clock (`time_us_64()`, independent of RTC/SNTP) and never
+ * extends an already-open window. Closing is always permitted because it
+ * only removes permissive endpoint state. Neither operation writes Flash.
+ * The caller is responsible for authorization and must rebuild the endpoint
+ * configuration only for the OPENED and CLOSED transitions.
  */
-bool security_service_set_commissioning_mode(bool enabled);
+security_commissioning_result_t security_service_request_commissioning(bool open);
+
+/** @brief True for the results that changed the window (OPENED/CLOSED). */
+bool security_service_commissioning_result_changed(security_commissioning_result_t result);
+
+/** @brief True when the requested final state holds (changed or already in it). */
+bool security_service_commissioning_result_succeeded(security_commissioning_result_t result);
+
+/** @brief Stable lower-case text for audit and event details. */
+const char *security_service_commissioning_result_to_string(security_commissioning_result_t result);
+/**
+ * @brief Closes an expired commissioning window.
+ *
+ * Uses the monotonic boot clock. Unlike an explicit transition it always
+ * closes the window, including while an OTA candidate remains unconfirmed.
+ * @return true only when this call changed an open window to closed; callers
+ *         use that edge to rebuild the OPC UA endpoint configuration.
+ */
+bool security_service_expire_commissioning_window(void);
 /**
  * @brief Returns the epoch second of the most recent authentication
  * failure recorded since boot.
@@ -231,9 +379,9 @@ uint32_t security_service_get_failed_login_count(void);
 /**
  * @brief Counts entries in the stored trust list by parsing it as a
  * concatenated X.509 certificate chain.
- * @return 0 if the trust list is empty; 1 if the trust list is non-empty but
- * fails to parse as valid certificates (conservative non-zero fallback);
- * otherwise the number of parsed certificates.
+ * @return The number of certificates in the stored list, DER or PEM; 0 if the
+ * list is empty or does not parse, because no client is trusted then either.
+ * If memory runs out while parsing, the last determined number.
  */
 uint32_t security_service_get_trusted_client_count(void);
 /**
@@ -307,9 +455,70 @@ security_auth_result_t security_service_authenticate_user(const char *username,
 bool security_service_get_role(const char *username, security_user_role_t *out_role);
 
 /**
+ * @brief Identity of the account currently stored under @p username.
+ *
+ * RAM-only and unique for this boot: adding or deleting a user gives the slot
+ * a new value, so a session that remembers the value from its login can tell
+ * a recreated account of the same name from the one it authenticated as.
+ * Password and role changes keep the value.
+ * @return false if the store is not ready or the user does not exist.
+ */
+bool security_service_get_account_id(const char *username, uint32_t *out_account_id);
+
+/**
+ * @brief Reports whether @p username still has the factory password
+ * (v0.6.1 P1, docs/security-operations-policy.md).
+ *
+ * Hashes the factory password with the account's own salt and compares in
+ * constant time; nothing is cached, so the answer follows every password
+ * change and every store reseed.  The OPC UA adapter refuses every Admin-only
+ * method except ChangePassword while this returns true.
+ * @return false if the user does not exist, is disabled, or has another password.
+ */
+bool security_service_user_has_factory_password(const char *username);
+
+/**
+ * @brief Audits one refusal of an Admin method because @p actor still has the
+ * factory password (event `factory-password-block`, P1).  The OPC UA adapter
+ * calls this; the audit text is service-owned.
+ */
+void security_service_audit_factory_password_block(const char *actor);
+
+/** Bounded display copy of the certificate's first URI entry (JSON-safe). */
+#define SECURITY_SERVICE_CERT_URI_MAX_LEN 128u
+
+/** ApplicationUri follow-up (U2/U3): how the stored identity relates to the server URI. */
+typedef struct
+{
+    bool have_identity;
+    /** Only meaningful when @ref have_identity: MATCH, MISMATCH, ABSENT or MALFORMED. */
+    security_cert_uri_result_t result;
+    /** First URI entry of the certificate, empty if none, too long or not JSON-safe. */
+    char certificate_uri[SECURITY_SERVICE_CERT_URI_MAX_LEN];
+} security_service_identity_uri_status_t;
+
+/**
+ * @brief Compares the stored device certificate (PEM or DER) with
+ * @p application_uri using the open62541 rule (any URI SAN equal).
+ * @return false only for NULL arguments; without an identity
+ * `have_identity` is false.
+ */
+bool security_service_get_identity_uri_status(const char *application_uri,
+                                              security_service_identity_uri_status_t *out_status);
+
+/**
+ * @brief U2: called by the OPC UA task at every server (re)start.  Prints
+ * one line and audits `identity-uri-mismatch` once per distinct
+ * (ApplicationUri, certificate) state that does not match; a matching state
+ * re-arms the report.  Never blocks the start: a mismatched identity stays
+ * rotatable.  Not thread-safe: OPC UA task only.
+ */
+void security_service_report_identity_uri(const char *application_uri);
+
+/**
  * @brief Creates a new local user account.
  * @param username Must be non-empty and shorter than `SECURITY_SERVICE_USERNAME_MAX_LEN`.
- * @param password 1..128 bytes.
+ * @param password `SECURITY_SERVICE_PASSWORD_MIN_LEN`..128 bytes (P2).
  * @param role Must be a valid `security_user_role_t` value.
  * @return false if arguments are invalid, the username already exists, the
  * `SECURITY_SERVICE_MAX_USERS`-slot table is full, or the Flash commit fails.
@@ -326,7 +535,7 @@ bool security_service_add_user(const char *username,
  * @param old_password If non-NULL/non-empty, must verify against the current
  * password before the change is applied; pass NULL/0-length to skip this
  * check (used for administrative resets).
- * @param new_password 1..128 bytes.
+ * @param new_password `SECURITY_SERVICE_PASSWORD_MIN_LEN`..128 bytes (P2).
  * @return false if the user does not exist, the old-password check fails,
  * @p new_password is invalid, or the Flash commit fails.
  */

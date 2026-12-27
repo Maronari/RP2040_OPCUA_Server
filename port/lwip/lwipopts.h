@@ -116,6 +116,14 @@ extern unsigned char *g_lwip_ram_heap;
 /* Keep upstream lwIP debug disabled: it consumes permanent internal SRAM. */
 
 #define LWIP_COMPAT_SOCKETS         0
+/* open62541 uses connectionId == 0 as "no connection": the binary protocol
+ * manager only closes server sockets whose id is > 0 on shutdown and finds
+ * free slots by id != 0. With lwIP's default offset 0 the OPC UA listen
+ * socket is fd 0 (the self-pipe's temporary listener frees it first), so a
+ * controlled restart never closed the listener, the server kept accepting
+ * clients while STOPPING and UA_Server_run_shutdown() never finished. Start
+ * descriptors at 1 so no lwIP socket can collide with that sentinel. */
+#define LWIP_SOCKET_OFFSET          1
 #define SO_REUSE                    1
 #define LWIP_TIMEVAL_PRIVATE        0
 

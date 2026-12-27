@@ -120,6 +120,20 @@ def main() -> int:
         raise SystemExit(
             "lwip-listener: FAIL: listener shutdown precedes transient retry"
         )
+    # open62541 treats connectionId 0 as "unused": BinaryProtocolManager_stop
+    # closes server sockets only when connectionId > 0. lwIP fd 0 as the
+    # listener made every controlled restart hang until the hard-reboot
+    # fallback, so descriptors must start above 0.
+    if "if(sc->connectionId > 0)" not in source:
+        raise SystemExit(
+            "lwip-listener: FAIL: open62541 server-socket stop sentinel changed; recheck LWIP_SOCKET_OFFSET"
+        )
+    offset = re.search(r"^#define LWIP_SOCKET_OFFSET\s+(\d+)\s*$", lwipopts, re.MULTILINE)
+    if offset is None or int(offset.group(1)) < 1:
+        raise SystemExit(
+            "lwip-listener: FAIL: LWIP_SOCKET_OFFSET must be >= 1 so no socket is connectionId 0"
+        )
+
     print("open62541 LWIP listener transient/capacity-accept regression: PASS")
     return 0
 

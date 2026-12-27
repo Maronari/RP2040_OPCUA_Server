@@ -417,6 +417,11 @@ async def upload_and_validate(configuration, ua, document: dict, *, schema_versi
                 raise VerificationError(f"WriteConfigChunk rejected at byte {offset}")
         report = await opcua_common.validate_imported_config(configuration)
         valid = bool(report.get("valid", False))
+        if report.get("result") == "UNSIGNED_REJECTED":
+            # v0.6.1 D4: this verifier uploads unsigned JSON. Run it against a
+            # test-profile build or with the Admin commissioning window open.
+            raise VerificationError("unsigned import rejected by v0.6.1 firmware: open the commissioning "
+                                    "window or use a test-profile build (see docs/releases/v0.6.1-signed-config-design.md)")
         if valid != expect_valid:
             raise VerificationError(f"unexpected validation result {valid}: {report}")
         if not valid or not apply:

@@ -49,6 +49,7 @@ jobs:
             --baseline 2881230c2ccbb98b8701730c4de930dc95da30fc \
             --allow-v052-additions \
             --allow-v060-ota \
+            --allow-v061-authorization \
             --output build/reports/opcua_public_contract.json
 
       - name: Verify public OPC UA contract against v0.5.2 source baseline
@@ -56,6 +57,7 @@ jobs:
           python3 static/tools/verify_opcua_public_contract.py \
             --baseline 2a0bcd8027b37e176e3264f739ee70cfb105e64b \
             --allow-v060-ota \
+            --allow-v061-authorization \
             --output build/reports/opcua_v052_public_contract.json
 
       - name: Prove host-test failures propagate
@@ -138,6 +140,7 @@ jobs:
       - name: Configure ${{ matrix.driver_pack }}-pack Debug build
         env:
           OTA_PUBLIC_POLICY_JSON: ${{ vars.OTA_PUBLIC_POLICY_JSON }}
+          CONFIG_PUBLIC_POLICY_JSON: ${{ vars.CONFIG_PUBLIC_POLICY_JSON }}
           DRIVER_PACK: ${{ matrix.driver_pack }}
         run: |
           # FIRMWARE_DRIVER_PACK is always passed explicitly, never left to
@@ -149,7 +152,12 @@ jobs:
           if [[ "$DRIVER_PACK" == base && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/* ]]; then
             test -n "$OTA_PUBLIC_POLICY_JSON"
             printf '%s\n' "$OTA_PUBLIC_POLICY_JSON" > "$RUNNER_TEMP/ota-policy.json"
-            policy=(-DOTA_RELEASE_POLICY="$RUNNER_TEMP/ota-policy.json")
+            # Without this policy a release would answer NO_CONFIG_KEYS to every
+            # signed configuration import.
+            test -n "$CONFIG_PUBLIC_POLICY_JSON"
+            printf '%s\n' "$CONFIG_PUBLIC_POLICY_JSON" > "$RUNNER_TEMP/config-policy.json"
+            policy=(-DOTA_RELEASE_POLICY="$RUNNER_TEMP/ota-policy.json"
+                    -DCONFIG_SIGNING_POLICY="$RUNNER_TEMP/config-policy.json")
           fi
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug \
@@ -289,6 +297,7 @@ jobs:
             build/reports/ota-inputs.json
             build/generated/ota_layout/ota_layout.json
             build/generated/ota_layout/ota_policy.json
+            build/generated/config_signing/config_signing_policy.json
             build/config_export.json
             build/app/basic_profile/device_profile_basic_bank_a.elf
             build/app/basic_profile/device_profile_basic_bank_a.bin

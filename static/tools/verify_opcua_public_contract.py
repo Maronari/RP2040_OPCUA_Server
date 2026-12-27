@@ -281,6 +281,18 @@ V052_REVIEWED_MODEL_DRIFT_PATHS = frozenset({
 })
 
 
+# v0.6.1 security hardening changes runtime commissioning state reads in these
+# adapters (service-owned window instead of the persisted legacy flag). They
+# add or remove no NodeId, BrowseName or method. model_ota.c removes four audit
+# detail literals and model_channels.c one duplicate state-text pair; both are
+# enumerated alongside the login and PEM diagnostics below. The exact public
+# inventory is pinned by EXPECTED_V061_AUTHORIZATION_INVENTORY_SHA256.
+V061_REVIEWED_MODEL_DRIFT_PATHS = frozenset({
+    "opcua_model/src/model_security.c",
+    "opcua_model/src/model_channels.c",
+    "opcua_model/src/model_ota.c",
+})
+
 def assert_v051_inventory_delta(baseline: dict, current: dict) -> None:
     """Allow exactly the reviewed resource names and pack fallback change.
 
@@ -330,6 +342,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--allow-v060-ota", action="store_true",
                         help="Require the reviewed v0.6.0 signed OTA inventory")
+    parser.add_argument("--allow-v061-authorization", action="store_true",
+                        help="Require only the reviewed v0.6.1 authorization-policy inventory delta")
     parser.add_argument("--baseline", default="v0.4.0", help="Immutable Git baseline")
     parser.add_argument(
         "--allow-v042-channel-additions",
@@ -447,6 +461,59 @@ def canonicalize_v060_startup_console(data: bytes) -> bytes:
         b'printf("[OPC UA]\\tNetwork manager is not initialized\\n");', b'')
 
 
+def canonicalize_v061_authorization_policy(data: bytes) -> bytes:
+    """Restore only the replaced v0.6.0 access-policy tokens for comparison.
+
+    v0.6.1 moves policy from temporary UA_NodeId constructors and prefix
+    literals into a fixed exact-match table.  Those old constructors were not
+    registrations, but this deliberately lexical inventory records them.
+    """
+    legacy_policy = b'''security_user_role_t model_required_role_for_method(const UA_NodeId *method_id)
+{
+    const UA_NodeId plan_maintenance = UA_NODEID_STRING(1, (char *)MODEL_METHOD_PLAN_MAINTENANCE);
+    const UA_NodeId reschedule_maintenance = UA_NODEID_STRING(1, (char *)MODEL_METHOD_RESCHEDULE_MAINTENANCE);
+    const UA_NodeId start_maintenance = UA_NODEID_STRING(1, (char *)MODEL_METHOD_START_MAINTENANCE);
+    const UA_NodeId finish_maintenance = UA_NODEID_STRING(1, (char *)MODEL_METHOD_FINISH_MAINTENANCE);
+    if (method_id == NULL) return SECURITY_ROLE_ADMIN;
+    if (UA_NodeId_equal(method_id, &plan_maintenance) || UA_NodeId_equal(method_id, &reschedule_maintenance) || UA_NodeId_equal(method_id, &start_maintenance) || UA_NodeId_equal(method_id, &finish_maintenance)) return SECURITY_ROLE_SERVICE;
+    if (model_is_admin_only_method(method_id)) return SECURITY_ROLE_ADMIN;
+    if (model_nodeid_string_has_prefix(method_id, "Device.Security")) return SECURITY_ROLE_ADMIN;
+    if (model_nodeid_string_has_prefix(method_id, "Device.Maintenance.AcknowledgeAllAlarms") || model_nodeid_string_has_prefix(method_id, "Device.Maintenance.ApplyConfig") || model_nodeid_string_has_prefix(method_id, "Device.Maintenance.SaveConfig") || model_nodeid_string_has_prefix(method_id, MODEL_METHOD_SET_MQTT_PUBSUB_ENABLED)) return SECURITY_ROLE_OPERATOR;
+    if (model_node_is_maintenance_method(method_id)) return SECURITY_ROLE_SERVICE;
+    return SECURITY_ROLE_VIEWER;
+}
+security_user_role_t model_required_role_for_write_kind(model_node_kind_t kind)
+{
+    switch (kind) {
+    case MODEL_NODE_CHANNEL_VALUE: case MODEL_NODE_IDENT_ASSET_ID: case MODEL_NODE_PROCESS_TEMPERATURE_UPDATE_PERIOD_MS: case MODEL_NODE_PROCESS_TEMPERATURE_HISTORY_INTERVAL_MS: case MODEL_NODE_TIME_TIMEZONE_OFFSET_MINUTES: case MODEL_NODE_CONFIG_SAMPLING_PERIOD_MS: case MODEL_NODE_CONFIG_PUBLISH_PERIOD_MS: case MODEL_NODE_CONFIG_TEMP_OFFSET: case MODEL_NODE_CONFIG_TEMP_SCALE: case MODEL_NODE_CONFIG_HIGH_ALARM: case MODEL_NODE_CONFIG_HIGH_HIGH_ALARM: return SECURITY_ROLE_OPERATOR;
+    default: return SECURITY_ROLE_ADMIN; }
+}
+UA_StatusCode model_require_method_role(void *session_context, const UA_NodeId *method_id, size_t output_size, UA_Variant *output)
+{
+    return model_require_session_role(session_context, model_required_role_for_method(method_id), output_size, output);
+}
+bool model_is_admin_only_method(const UA_NodeId *method_id)
+{
+    const UA_NodeId add_user = UA_NODEID_STRING(1, (char *)MODEL_METHOD_ADD_USER);
+    const UA_NodeId change_password = UA_NODEID_STRING(1, (char *)MODEL_METHOD_CHANGE_PASSWORD);
+    const UA_NodeId set_role = UA_NODEID_STRING(1, (char *)MODEL_METHOD_SET_ROLE);
+    const UA_NodeId disable_user = UA_NODEID_STRING(1, (char *)MODEL_METHOD_DISABLE_USER);
+    const UA_NodeId delete_user = UA_NODEID_STRING(1, (char *)MODEL_METHOD_DELETE_USER);
+    const UA_NodeId reset_maintenance_journal = UA_NODEID_STRING(1, (char *)MODEL_METHOD_RESET_MAINTENANCE_JOURNAL);
+    const UA_NodeId set_firmware_manifest = UA_NODEID_STRING(1, (char *)MODEL_METHOD_SET_FIRMWARE_MANIFEST);
+    const UA_NodeId activate_firmware_update = UA_NODEID_STRING(1, (char *)MODEL_METHOD_ACTIVATE_FIRMWARE_UPDATE);
+    return method_id != NULL && (UA_NodeId_equal(method_id, &add_user) || UA_NodeId_equal(method_id, &change_password) || UA_NodeId_equal(method_id, &set_role) || UA_NodeId_equal(method_id, &disable_user) || UA_NodeId_equal(method_id, &delete_user) || UA_NodeId_equal(method_id, &reset_maintenance_journal) || UA_NodeId_equal(method_id, &set_firmware_manifest) || UA_NodeId_equal(method_id, &activate_firmware_update));
+}
+'''
+    start = b"/* Keep this table exhaustive for project method nodes registered from"
+    end = b"bool model_copy_input_string"
+    start_index = data.find(start)
+    end_index = data.find(end, start_index)
+    if start_index < 0 or end_index < 0:
+        raise SystemExit("opcua-contract: FAIL: v0.6.1 authorization policy marker missing")
+    return data[:start_index] + legacy_policy + data[end_index:]
+
+
 def aggregate_current_source(source_dir: pathlib.Path) -> bytes:
     """Read the refactored model in its fixed public-registration order."""
     chunks: list[bytes] = []
@@ -470,6 +537,92 @@ def aggregate_current_source(source_dir: pathlib.Path) -> bytes:
         data = data.replace(b'#include "services/ota_measurement.h"\n', b'')
         chunks.append(data)
     return b"".join(chunks)
+
+
+V061_COMMISSIONING_AUDIT_DETAIL = b"security_service_commissioning_result_to_string(commissioning));"
+V060_COMMISSIONING_AUDIT_DETAILS = (
+    b'result ? "commissioning mode enabled" : "commissioning enable failed");',
+    b'result ? "strict mode scheduled after reboot" : "commissioning disable failed");',
+)
+
+
+V060_COMMISSIONING_STATE_SIGNATURE = b"const char *model_security_commissioning_state_to_string(void)\n{"
+# v0.6.1 reads the runtime window instead of the always-closed persisted flag,
+# which leaves one "commissioning_open"/"strict" pair instead of two.
+V060_COMMISSIONING_STATE_FUNCTION = b'''const char *model_security_commissioning_state_to_string(void)
+{
+    security_state_service_snapshot_t snapshot = {0};
+
+    if (!security_state_service_get_snapshot(&snapshot))
+    {
+        return security_service_is_commissioning_mode() ? "commissioning_open" : "strict";
+    }
+
+    if (snapshot.pending_identity_generation > snapshot.active_identity_generation ||
+        snapshot.pending_trust_generation > snapshot.active_trust_generation)
+    {
+        return "rotation_pending";
+    }
+
+    return snapshot.commissioning_mode ? "commissioning_open" : "strict";
+}
+'''
+
+
+def canonicalize_v061_commissioning_audit(data: bytes) -> bytes:
+    """Restore the two v0.6.0 Enter/Exit audit-detail literals.
+
+    v0.6.1 replaces them with the service-owned commissioning result text;
+    the old Exit text wrongly claimed an MCU reboot. Exactly two occurrences
+    (Enter, then Exit) must exist, so any other edit still fails the gate.
+    """
+    if data.count(V061_COMMISSIONING_AUDIT_DETAIL) != len(V060_COMMISSIONING_AUDIT_DETAILS):
+        raise SystemExit("opcua-contract: FAIL: v0.6.1 commissioning audit marker count changed")
+    for legacy in V060_COMMISSIONING_AUDIT_DETAILS:
+        data = data.replace(V061_COMMISSIONING_AUDIT_DETAIL, legacy, 1)
+    start = data.find(V060_COMMISSIONING_STATE_SIGNATURE)
+    end = data.find(b"\n}\n", start)
+    if start < 0 or end < 0 or data.count(V060_COMMISSIONING_STATE_SIGNATURE) != 1:
+        raise SystemExit("opcua-contract: FAIL: v0.6.1 commissioning state function marker missing")
+    return data[:start] + V060_COMMISSIONING_STATE_FUNCTION + data[end + 3:]
+
+
+# Restore the former log strings and PEM prefix for the v0.6.0 lexical hash.
+V061_LOGIN_LOG_REPLACEMENTS = {
+    r'"[OPC UA]\tLogin rejected\n"': "\"[OPC UA]\\tLogin rejected for user '%s'\\n\"",
+    r'"[OPC UA]\tLogin rejected: locked retry_after_ms=%u\n"':
+        "\"[OPC UA]\\tLogin rejected for user '%s': locked retry_after_ms=%u\\n\"",
+}
+V061_REMOVED_BOOTSTRAP_LITERALS = (
+    '"-----BEGIN CERTIFICATE-----"',
+    r'"[OPC UA]\tMigrated legacy PEM bootstrap certificate to DER\n"',
+)
+
+
+# ApplicationUri follow-up U3 (docs/releases/v0.6.1-application-uri-design.md):
+# two keys appended to the certificate metadata JSON method output; no node.
+V061_IDENTITY_URI_JSON_MARKERS = (
+    br'\"certificateApplicationUri\":\"%s\",\"applicationUriMatches\":%s,',
+    b'(uri_status.have_identity && uri_status.result == SECURITY_CERT_URI_MATCH) ? "true" : "false",',
+)
+
+
+def canonicalize_v061_identity_uri_fields(data: bytes) -> bytes:
+    """Remove only the reviewed U3 keys and their one boolean argument."""
+    for marker in V061_IDENTITY_URI_JSON_MARKERS:
+        if data.count(marker) != 1:
+            raise SystemExit("opcua-contract: FAIL: v0.6.1 identity URI metadata marker count changed")
+        data = data.replace(marker, b"", 1)
+    return data
+
+
+def aggregate_v061_authorization_baseline_source(source_dir: pathlib.Path) -> bytes:
+    """Current source with only the reviewed v0.6.1 replacements restored."""
+    data = canonicalize_v061_identity_uri_fields(canonicalize_v061_commissioning_audit(
+        canonicalize_v061_authorization_policy(aggregate_current_source(source_dir))))
+    for current, legacy in V061_LOGIN_LOG_REPLACEMENTS.items():
+        data = data.replace(current.encode(), legacy.encode(), 1)
+    return data + b"\n" + "\n".join(V061_REMOVED_BOOTSTRAP_LITERALS).encode()
 
 
 def aggregate_baseline_source(source_dir: pathlib.Path, baseline: str) -> bytes:
@@ -728,6 +881,86 @@ EXPECTED_V060_OTA_INVENTORY_SHA256 = (
     "a694a15c985a3243ecc2a1e4f30489c18cf04732b26316e53a6537e111588428"
 )
 
+EXPECTED_V061_AUTHORIZATION_INVENTORY_SHA256 = (
+    "1ed8771b93edd9757edf60863a1fd0ef7a826eb31dc829e354c73c5b0c185dba"
+)
+# U3: the v0.6.0 certificate metadata format and its two-key extension.
+V060_CERTIFICATE_METADATA_FORMAT = (
+    r'"{\"haveDeviceIdentity\":%s,\"certificateSizeBytes\":%lu,\"privateKeySizeBytes\":%lu,'
+    r'\"applicationUri\":\"%s\",\"thumbprint\":\"%s\",\"notBeforeEpochS\":%lu,'
+    r'\"notAfterEpochS\":%lu,\"expiryKnown\":%s,\"timeCheckPerformed\":%s,'
+    r'\"daysUntilExpiry\":%lu,\"expiryState\":\"%s\",\"commissioningState\":\"%s\",'
+    r'\"activeIdentityGeneration\":%lu,\"pendingIdentityGeneration\":%lu,'
+    r'\"activeTrustGeneration\":%lu,\"pendingTrustGeneration\":%lu,\"rebootRequired\":%s}"'
+)
+V061_CERTIFICATE_METADATA_FORMAT = V060_CERTIFICATE_METADATA_FORMAT.replace(
+    r'\"applicationUri\":\"%s\",',
+    r'\"applicationUri\":\"%s\",\"certificateApplicationUri\":\"%s\",\"applicationUriMatches\":%s,', 1)
+V061_AUTHORIZATION_ADDED_STRING_LITERALS = Counter({
+    V061_CERTIFICATE_METADATA_FORMAT: 1,
+    '"true"': 1,
+    '"false"': 1,
+    **dict.fromkeys(V061_LOGIN_LOG_REPLACEMENTS, 1),
+    '"Device.Maintenance.BlinkIdentify"': 1,
+    '"Device.Maintenance.ClearDiagnostics"': 1,
+    '"Device.Maintenance.FactoryReset"': 1,
+    '"Device.Maintenance.Reboot"': 1,
+    '"Device.Maintenance.SelfTest"': 1,
+    '"Device.Maintenance.SyncTimeNow"': 1,
+})
+V061_COMMISSIONING_REMOVED_AUDIT_LITERALS = frozenset({
+    # Audit details only; replaced by security_service commissioning result text.
+    '"commissioning mode enabled"',
+    '"commissioning enable failed"',
+    '"strict mode scheduled after reboot"',
+    '"commissioning disable failed"',
+})
+V061_REMOVED_INTERNAL_LITERALS = V061_COMMISSIONING_REMOVED_AUDIT_LITERALS.union(
+    V061_LOGIN_LOG_REPLACEMENTS.values(), V061_REMOVED_BOOTSTRAP_LITERALS)
+V061_AUTHORIZATION_REMOVED_STRING_LITERALS = Counter({
+    '"Device.Security"': 1,
+    V060_CERTIFICATE_METADATA_FORMAT: 1,
+    **dict.fromkeys(V061_REMOVED_INTERNAL_LITERALS, 1),
+    # One duplicate state-text pair; both values remain present.
+    '"commissioning_open"': 1,
+    '"strict"': 1,
+})
+V061_AUTHORIZATION_REMOVED_NODE_CALLS = Counter({
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_PLAN_MAINTENANCE)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_RESCHEDULE_MAINTENANCE)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_START_MAINTENANCE)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_FINISH_MAINTENANCE)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_ADD_USER)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_CHANGE_PASSWORD)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_SET_ROLE)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_DISABLE_USER)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_DELETE_USER)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_RESET_MAINTENANCE_JOURNAL)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_SET_FIRMWARE_MANIFEST)": 1,
+    "UA_NODEID_STRING(1, (char *)MODEL_METHOD_ACTIVATE_FIRMWARE_UPDATE)": 1,
+})
+
+
+def assert_v061_authorization_inventory(source_dir: pathlib.Path, inventory: dict) -> None:
+    """Accept the exact policy-only lexical delta and no registration drift."""
+    v060_inventory = public_inventory(aggregate_v061_authorization_baseline_source(source_dir))
+    if v060_inventory["sha256"] != EXPECTED_V060_OTA_INVENTORY_SHA256:
+        raise SystemExit("opcua-contract: FAIL: v0.6.1 policy baseline is not the reviewed v0.6.0 inventory")
+
+    for key, added, removed in (
+        ("string_literals", V061_AUTHORIZATION_ADDED_STRING_LITERALS,
+         V061_AUTHORIZATION_REMOVED_STRING_LITERALS),
+        ("node_and_browse_calls", Counter(), V061_AUTHORIZATION_REMOVED_NODE_CALLS),
+        ("public_attribute_assignments", Counter(), Counter()),
+    ):
+        before = Counter(v060_inventory[key])
+        after = Counter(inventory[key])
+        if after - before != added or before - after != removed:
+            raise SystemExit(f"opcua-contract: FAIL: unreviewed v0.6.1 authorization {key} delta")
+
+    if inventory["sha256"] != EXPECTED_V061_AUTHORIZATION_INVENTORY_SHA256:
+        raise SystemExit("opcua-contract: FAIL: unreviewed v0.6.1 authorization inventory")
+
 
 def main() -> int:
     args = parse_args()
@@ -737,6 +970,10 @@ def main() -> int:
         raise SystemExit(
             f"opcua-contract: FAIL: v0.4.0 resolves to {baseline_commit}, "
             f"expected {EXPECTED_V040_COMMIT}"
+        )
+    if args.allow_v061_authorization and not args.allow_v060_ota:
+        raise SystemExit(
+            "opcua-contract: FAIL: v0.6.1 authorization requires --allow-v060-ota"
         )
     if args.allow_v042_channel_additions:
         if args.baseline != "v0.4.1" or baseline_commit != EXPECTED_V041_COMMIT:
@@ -815,6 +1052,8 @@ def main() -> int:
                 args.allow_v060_ota and relative in (
                     "opcua_model/src/model_ota.c",
                 )
+            ) or (
+                args.allow_v061_authorization and relative in V061_REVIEWED_MODEL_DRIFT_PATHS
             ):
                 continue
             baseline_data = normalized_source(baseline_bytes(source_dir, args.baseline, relative))
@@ -851,8 +1090,10 @@ def main() -> int:
     baseline_inventory = public_inventory(aggregate_baseline_source(source_dir, args.baseline))
     assert_closed_registration_coverage(source_dir)
     current_inventory = public_inventory(aggregate_current_source(source_dir))
-    if args.allow_v060_ota:
+    if args.allow_v060_ota and not args.allow_v061_authorization:
         assert_v060_ota_inventory(source_dir, current_inventory)
+    if args.allow_v061_authorization:
+        assert_v061_authorization_inventory(source_dir, current_inventory)
     inventory_changed = current_inventory != baseline_inventory
     allow_additions = (
         args.allow_v042_channel_additions
@@ -861,6 +1102,7 @@ def main() -> int:
         or args.allow_v051_additions
         or args.allow_v052_additions
         or args.allow_v060_ota
+        or args.allow_v061_authorization
     )
     missing_baseline = missing_baseline_contract(baseline_inventory, current_inventory)
     if args.allow_v060_ota:
@@ -871,6 +1113,28 @@ def main() -> int:
         ]
         if not missing_baseline["string_literals"]:
             del missing_baseline["string_literals"]
+    if args.allow_v061_authorization:
+        removed_calls = Counter(missing_baseline.get("node_and_browse_calls", []))
+        remaining_calls = removed_calls - V061_AUTHORIZATION_REMOVED_NODE_CALLS
+        if remaining_calls:
+            missing_baseline["node_and_browse_calls"] = list(remaining_calls.elements())
+        else:
+            missing_baseline.pop("node_and_browse_calls", None)
+        # Only the reviewed internal strings may disappear; every NodeId,
+        # BrowseName and other literal remains required.  The v0.6.0 metadata
+        # format may go only because its superset (U3: every old key kept,
+        # two keys added) is present.
+        current_literals = set(current_inventory["string_literals"])
+        remaining_literals = [
+            item for item in missing_baseline.get("string_literals", [])
+            if item not in V061_REMOVED_INTERNAL_LITERALS and not (
+                item == V060_CERTIFICATE_METADATA_FORMAT
+                and V061_CERTIFICATE_METADATA_FORMAT in current_literals)
+        ]
+        if remaining_literals:
+            missing_baseline["string_literals"] = remaining_literals
+        else:
+            missing_baseline.pop("string_literals", None)
     if args.allow_v051_additions:
         assert_v051_inventory_delta(baseline_inventory, current_inventory)
         # Exact delta check above permits only the reviewed pack fallback.
@@ -943,6 +1207,10 @@ def main() -> int:
             EXPECTED_V052_PUBLIC_INVENTORY_SHA256
             if args.allow_v052_additions else None
         ),
+        "reviewed_v061_authorization_public_inventory_sha256": (
+            EXPECTED_V061_AUTHORIZATION_INVENTORY_SHA256
+            if args.allow_v061_authorization else None
+        ),
         "baseline_contract_removals": missing_baseline,
         "reviewed_v042_channel_additions": bool(
             args.allow_v042_channel_additions and inventory_changed
@@ -958,6 +1226,9 @@ def main() -> int:
         ),
         "reviewed_v052_additions": bool(
             args.allow_v052_additions and inventory_changed
+        ),
+        "reviewed_v061_authorization": bool(
+            args.allow_v061_authorization and inventory_changed
         ),
         "reviewed_v042_model_drift_paths": sorted(V042_REVIEWED_MODEL_DRIFT_PATHS)
         if args.allow_v042_channel_additions else [],

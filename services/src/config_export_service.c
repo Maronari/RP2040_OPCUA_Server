@@ -31,6 +31,7 @@
 #include "services/config_import_service.h"
 #include "services/config_service.h"
 #include "services/config_store_service.h"
+#include "services/config_validate_service.h"
 
 /**
  * @brief Bounded, allocation-free streaming JSON writer state.
@@ -381,6 +382,13 @@ static bool config_export_service_write_profile_json(const device_profile_config
 
     if (config == NULL || buffer == NULL || buffer_size == 0u)
     {
+        return false;
+    }
+    /* v0.6.1 D6: a stored broker URL with credentials (accepted before
+     * v0.6.1) is never exported verbatim; the export fails closed. */
+    if (config_validate_service_url_has_credentials(config->mqtt_broker_url))
+    {
+        buffer[0] = '\0';
         return false;
     }
 

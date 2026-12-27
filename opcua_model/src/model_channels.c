@@ -400,18 +400,17 @@ const char *model_security_commissioning_state_to_string(void)
 {
     security_state_service_snapshot_t snapshot = {0};
 
-    if (!security_state_service_get_snapshot(&snapshot))
-    {
-        return security_service_is_commissioning_mode() ? "commissioning_open" : "strict";
-    }
-
-    if (snapshot.pending_identity_generation > snapshot.active_identity_generation ||
-        snapshot.pending_trust_generation > snapshot.active_trust_generation)
+    /* The commissioning window is runtime-only and owned by
+     * security_service; the persisted legacy snapshot flag is always
+     * synchronized closed and must not be reported as the current state. */
+    if (security_state_service_get_snapshot(&snapshot) &&
+        (snapshot.pending_identity_generation > snapshot.active_identity_generation ||
+         snapshot.pending_trust_generation > snapshot.active_trust_generation))
     {
         return "rotation_pending";
     }
 
-    return snapshot.commissioning_mode ? "commissioning_open" : "strict";
+    return security_service_is_commissioning_mode() ? "commissioning_open" : "strict";
 }
 
 #ifdef UA_ENABLE_SUBSCRIPTIONS_EVENTS

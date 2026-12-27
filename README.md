@@ -20,10 +20,14 @@ records the power-cut tests, package rejection cases, and recovery timing.
 Industrial firmware is compile/mock validated. Industrial hardware
 qualification and manual UaExpert verification remain open.
 
-The next version listed in the [roadmap](ROADMAP.md#v061--security-and-provisioning-hardening)
-is `v0.6.1` — Security and Provisioning Hardening. Its scope includes
-authorization, commissioning, identity and trust provisioning, and bounded
-security auditing.
+The current development target is `v0.6.1` (Security and Provisioning Hardening).
+See [the implementation plan](docs/releases/v0.6.1.md),
+[permission matrix](docs/security-permissions.md) and
+[threat model](docs/security-threat-model.md). Build metadata reports `0.6.1`,
+but v0.6.1 is not released yet. The
+[verification report](docs/releases/v0.6.1-verification.md) lists the evidence,
+the open items and the accepted exceptions for v0.6.1: no UaExpert pass and no
+hardware power-cut test.
 
 ## Benchmark Baseline
 
@@ -84,6 +88,46 @@ cycles each for FreeRTOS Heap and PSRAM.
   `stage_ota.py --activate` request to commit the verified candidate and
   schedule a reboot. Both signed-manifest attachment and activation require
   an authenticated Admin session over a secure channel.
+- v0.6.1: remote configuration import accepts a signed
+  `RP2CFG01` package (`sign_config.py sign`, then
+  `stage_config.py import --package`) bound to the device's
+  `productInstanceUri`, hardware/firmware profile and a replay-protected
+  sequence. Unsigned JSON import is rejected (`UNSIGNED_REJECTED`) unless the
+  Admin commissioning window is open or the firmware is a test profile.
+  Firmware without a `CONFIG_SIGNING_POLICY` accepts no signed package
+  (`NO_CONFIG_KEYS`). See
+  [the signed configuration design](docs/releases/v0.6.1-signed-config-design.md).
+- v0.6.1: security audit events are also kept in a bounded
+  persistent journal in Flash (trust slot 1, at least the 240 newest records,
+  rate limited, with counted drops). It has no OPC UA read path in v0.6.1:
+  dump the region over USB or SWD and decode it with
+  `static/tools/dump_audit_journal.py`. Unknown usernames in failed logins are
+  recorded as `<unknown-user>`. See
+  [the audit journal design](docs/releases/v0.6.1-audit-journal-design.md).
+- v0.6.1: operational security policy
+  ([security-operations-policy.md](docs/security-operations-policy.md)).
+  Change the factory `admin`/`admin` password and sign in again. Sessions
+  opened with the factory password receive `BadUserAccessDenied` for every
+  Admin method except `ChangePassword` until reauthentication. New
+  passwords need at least 8 bytes (pass 8-byte or longer role passwords to
+  `verify_maintenance_workflow.py --bootstrap-users`; its defaults are shorter). Once SNTP has synchronized the clock,
+  client certificates outside their validity period are refused
+  (`BadCertificateTimeInvalid`). Build-embedded identity and trust assets only
+  seed an empty store, so they no longer undo a remote rotation, and a build
+  with `OTA_RELEASE_POLICY` refuses an embedded device private key. Lost admin
+  password: erase-and-reseed over USB (verified on the reference board) or SWD
+  (not run); the image must carry a build trust list.
+- v0.6.1: the server certificate must carry the device
+  ApplicationUri (`urn:rp2-opcua:<serial>` unless configured) as its URI SAN.
+  `GetCertificateState` and `ExportCertificateMetadata` now also report
+  `certificateApplicationUri` and `applicationUriMatches`. A mismatch is
+  logged and audited (`identity-uri-mismatch`), but the server keeps
+  starting so the identity can still be rotated. Issue a matching identity
+  with `rotate_identity.py generate` (key written outside the repository,
+  owner-only: mode 0600 on POSIX; on Windows a protected DACL with a single
+  entry for the current user, verified before the key is written); `rotate_identity.py import` refuses a mismatched certificate
+  before upload. See
+  [the ApplicationUri design](docs/releases/v0.6.1-application-uri-design.md).
 - Production OPC UA startup requires successful network interface initialization.
   The wildcard TCP listener can start before an Ethernet link or a DHCP lease is
   available. Synthetic benchmark profiles retain lease-inclusive startup timing.

@@ -19,11 +19,14 @@
 #include "drivers/flash_operation_coordinator.h"
 #include "ota_layout.h"
 #include "services/ota_boot_window.h"
+#include "services/security_service.h"
 #include "services/time_service.h"
 
 #define SECURITY_STATE_SERVICE_STORE_MAGIC 0x53545331u /* "STS1" */
 #define SECURITY_STATE_SERVICE_STORE_VERSION 1u
 #define SECURITY_STATE_SERVICE_FLAG_COMMISSIONING_MODE (1u << 0u)
+/* v0.6.1: the legacy v1 security record has been migrated; it is no longer a valid source. */
+#define SECURITY_STATE_SERVICE_FLAG_LEGACY_MIGRATED (1u << 1u)
 
 /**
  * @brief On-Flash layout of the security-state store, at
@@ -264,6 +267,21 @@ bool security_state_service_get_snapshot(security_state_service_snapshot_t *out_
     out_snapshot->pending_identity_generation = store->pending_identity_generation;
     out_snapshot->pending_trust_generation = store->pending_trust_generation;
     out_snapshot->last_security_fault_code = store->last_security_fault_code;
+
+    /* v0.6.1: the security record owns these; this region's copies are only
+     * the legacy values used as migration input before the store is ready. */
+    {
+        security_service_generations_t generations;
+
+        if (security_service_get_generations(&generations))
+        {
+            out_snapshot->trust_list_version = generations.trust_list_version;
+            out_snapshot->active_identity_generation = generations.active_identity_generation;
+            out_snapshot->active_trust_generation = generations.active_trust_generation;
+            out_snapshot->pending_identity_generation = generations.pending_identity_generation;
+            out_snapshot->pending_trust_generation = generations.pending_trust_generation;
+        }
+    }
     return true;
 }
 
@@ -304,7 +322,17 @@ bool security_state_service_get_trust_list_version(uint32_t *out_version)
 {
     const security_state_store_t *store = security_state_service_store();
 
-    if (out_version == NULL || store == NULL)
+    if (out_version == NULL)
+    {
+        return false;
+    }
+
+    if (security_service_get_trust_list_version(out_version))
+    {
+        return true;
+    }
+
+    if (store == NULL)
     {
         return false;
     }
@@ -313,28 +341,20 @@ bool security_state_service_get_trust_list_version(uint32_t *out_version)
     return true;
 }
 
-bool security_state_service_set_trust_list_version(uint32_t version)
+bool security_state_service_get_legacy_migrated(bool *out_migrated)
 {
     const security_state_store_t *store = security_state_service_store();
-    security_state_store_t image;
 
-    if (ota_boot_window_is_unconfirmed() || store == NULL)
+    if (out_migrated == NULL || store == NULL)
     {
         return false;
     }
 
-    if (store->trust_list_version == version)
-    {
-        return true;
-    }
-
-    image = *store;
-    image.trust_list_version = version;
-    return security_state_service_commit_store(&image);
+    *out_migrated = (store->flags & SECURITY_STATE_SERVICE_FLAG_LEGACY_MIGRATED) != 0u;
+    return true;
 }
 
-bool security_state_service_set_trust_generations(uint32_t active_generation,
-                                                  uint32_t pending_generation)
+bool security_state_service_mark_legacy_migrated(void)
 {
     const security_state_store_t *store = security_state_service_store();
     security_state_store_t image;
@@ -344,37 +364,12 @@ bool security_state_service_set_trust_generations(uint32_t active_generation,
         return false;
     }
 
-    if (store->active_trust_generation == active_generation &&
-        store->pending_trust_generation == pending_generation)
+    if ((store->flags & SECURITY_STATE_SERVICE_FLAG_LEGACY_MIGRATED) != 0u)
     {
         return true;
     }
 
     image = *store;
-    image.active_trust_generation = active_generation;
-    image.pending_trust_generation = pending_generation;
-    return security_state_service_commit_store(&image);
-}
-
-bool security_state_service_set_identity_generations(uint32_t active_generation,
-                                                     uint32_t pending_generation)
-{
-    const security_state_store_t *store = security_state_service_store();
-    security_state_store_t image;
-
-    if (ota_boot_window_is_unconfirmed() || store == NULL)
-    {
-        return false;
-    }
-
-    if (store->active_identity_generation == active_generation &&
-        store->pending_identity_generation == pending_generation)
-    {
-        return true;
-    }
-
-    image = *store;
-    image.active_identity_generation = active_generation;
-    image.pending_identity_generation = pending_generation;
+    image.flags = (uint16_t)(image.flags | SECURITY_STATE_SERVICE_FLAG_LEGACY_MIGRATED);
     return security_state_service_commit_store(&image);
 }

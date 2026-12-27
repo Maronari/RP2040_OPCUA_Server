@@ -1,0 +1,4 @@
+#ifndef SECURITY_STORE_ROTATION_STDIO_STUB_H
+#define SECURITY_STORE_ROTATION_STDIO_STUB_H
+void stdio_flush(void);
+#endif

@@ -8,6 +8,7 @@
 
 #include <FreeRTOS.h>
 
+#include "mbedtls/pem.h"
 #include "mbedtls/x509_crt.h"
 #include "ota/ota_state.h"
 #include "services/ota_boot_window.h"
@@ -79,6 +80,113 @@ static bool security_trust_import_service_payload_is_pem(const uint8_t *payload,
            memcmp(payload, pem_prefix, sizeof(pem_prefix) - 1u) == 0;
 }
 
+/** @brief Maps an mbedTLS parse error, keeping a memory shortage apart from bad data. */
+static security_trust_import_service_result_t security_trust_import_service_map_parse_error(int rc)
+{
+    return rc == MBEDTLS_ERR_X509_ALLOC_FAILED || rc == MBEDTLS_ERR_PEM_ALLOC_FAILED
+               ? SECURITY_TRUST_IMPORT_RESULT_OUT_OF_MEMORY
+               : SECURITY_TRUST_IMPORT_RESULT_PARSE_FAILED;
+}
+
+/** @brief Accepts @p der only if one certificate parses and uses all @p size bytes. */
+static security_trust_import_service_result_t security_trust_import_service_check_der(const uint8_t *der,
+                                                                                    size_t size)
+{
+    mbedtls_x509_crt certificate;
+    security_trust_import_service_result_t result = SECURITY_TRUST_IMPORT_RESULT_OK;
+    int rc;
+
+    mbedtls_x509_crt_init(&certificate);
+    rc = mbedtls_x509_crt_parse_der(&certificate, der, size);
+    if (rc != 0)
+    {
+        result = security_trust_import_service_map_parse_error(rc);
+    }
+    else if (certificate.raw.len != size)
+    {
+        result = SECURITY_TRUST_IMPORT_RESULT_PARSE_FAILED;
+    }
+    mbedtls_x509_crt_free(&certificate);
+    return result;
+}
+
+/**
+ * @brief Checks that @p payload holds X.509 certificates and nothing else; the
+ * only acceptance rule for a remotely supplied trust list, shared by the
+ * chunked and direct paths.
+ *
+ * The stored bytes can be read back through ExportTrustList, so every byte must
+ * belong to a certificate: one DER certificate, or CERTIFICATE PEM blocks
+ * separated by whitespace only. `mbedtls_x509_crt_parse()` alone is not enough:
+ * it skips text and other PEM blocks around a certificate and DER trailers.
+ * @param payload Must hold @p payload_size bytes followed by one NUL byte,
+ * which mbedTLS needs to read PEM.
+ * @return `_OK` when there is at least one certificate and nothing else.
+ */
+static security_trust_import_service_result_t security_trust_import_service_parse(const uint8_t *payload,
+                                                                                size_t payload_size,
+                                                                                uint32_t *out_certificate_count)
+{
+    static const char begin[] = "-----BEGIN CERTIFICATE-----";
+    static const char end[] = "-----END CERTIFICATE-----";
+    security_trust_import_service_result_t result = SECURITY_TRUST_IMPORT_RESULT_PARSE_FAILED;
+    uint32_t certificate_count = 0u;
+    size_t offset = 0u;
+
+    if (!security_trust_import_service_payload_is_pem(payload, payload_size))
+    {
+        result = security_trust_import_service_check_der(payload, payload_size);
+        certificate_count = 1u;
+        offset = payload_size;
+    }
+
+    while (offset < payload_size)
+    {
+        mbedtls_pem_context pem;
+        const unsigned char *der;
+        size_t der_size = 0u;
+        size_t used = 0u;
+        int rc;
+
+        if (payload[offset] == ' ' || payload[offset] == '\t' || payload[offset] == '\r' || payload[offset] == '\n')
+        {
+            ++offset;
+            continue;
+        }
+        if (payload_size - offset < sizeof(begin) - 1u ||
+            memcmp(&payload[offset], begin, sizeof(begin) - 1u) != 0)
+        {
+            result = SECURITY_TRUST_IMPORT_RESULT_PARSE_FAILED;
+            break;
+        }
+
+        mbedtls_pem_init(&pem);
+        rc = mbedtls_pem_read_buffer(&pem, begin, end, &payload[offset], NULL, 0u, &used);
+        if (rc == 0)
+        {
+            der = mbedtls_pem_get_buffer(&pem, &der_size);
+            result = security_trust_import_service_check_der(der, der_size);
+        }
+        else
+        {
+            result = security_trust_import_service_map_parse_error(rc);
+        }
+        mbedtls_pem_free(&pem);
+        if (result != SECURITY_TRUST_IMPORT_RESULT_OK)
+        {
+            break;
+        }
+        ++certificate_count;
+        offset += used;
+    }
+
+    if (result == SECURITY_TRUST_IMPORT_RESULT_OK && out_certificate_count != NULL)
+    {
+        *out_certificate_count = certificate_count;
+    }
+    return result;
+}
+
 /**
  * @brief Core validation logic shared by `validate_staged()`/`apply_staged()`:
  * checks session/completeness/CRC32/schema version, then parses the staged
@@ -92,11 +200,6 @@ static bool security_trust_import_service_payload_is_pem(const uint8_t *payload,
  */
 static security_trust_import_service_result_t security_trust_import_service_validate_payload(uint32_t *out_certificate_count)
 {
-    mbedtls_x509_crt certificates;
-    uint32_t certificate_count = 0u;
-    size_t parse_length;
-    int rc;
-
     if (!g_security_trust_import_runtime.session_active ||
         g_security_trust_import_runtime.payload_buffer == NULL)
     {
@@ -118,43 +221,9 @@ static security_trust_import_service_result_t security_trust_import_service_vali
         return SECURITY_TRUST_IMPORT_RESULT_SCHEMA_MISMATCH;
     }
 
-    parse_length = g_security_trust_import_runtime.expected_payload_size;
-    if (security_trust_import_service_payload_is_pem(g_security_trust_import_runtime.payload_buffer,
-                                                     parse_length))
-    {
-        parse_length += 1u;
-    }
-
-    mbedtls_x509_crt_init(&certificates);
-    rc = mbedtls_x509_crt_parse(&certificates,
-                                g_security_trust_import_runtime.payload_buffer,
-                                parse_length);
-    if (rc != 0)
-    {
-        mbedtls_x509_crt_free(&certificates);
-        return SECURITY_TRUST_IMPORT_RESULT_PARSE_FAILED;
-    }
-
-    for (const mbedtls_x509_crt *cursor = &certificates; cursor != NULL; cursor = cursor->next)
-    {
-        if (cursor->raw.len > 0u)
-        {
-            ++certificate_count;
-        }
-    }
-
-    mbedtls_x509_crt_free(&certificates);
-    if (certificate_count == 0u)
-    {
-        return SECURITY_TRUST_IMPORT_RESULT_PARSE_FAILED;
-    }
-
-    if (out_certificate_count != NULL)
-    {
-        *out_certificate_count = certificate_count;
-    }
-
-    return SECURITY_TRUST_IMPORT_RESULT_OK;
+    return security_trust_import_service_parse(g_security_trust_import_runtime.payload_buffer,
+                                               g_security_trust_import_runtime.expected_payload_size,
+                                               out_certificate_count);
 }
 
 void security_trust_import_service_init(void)
@@ -376,6 +445,54 @@ security_trust_import_service_result_t security_trust_import_service_apply_stage
         *out_report = report;
     }
     return report.result;
+}
+
+security_trust_import_service_result_t security_trust_import_service_apply_direct(const uint8_t *trust_list,
+                                                                                size_t size)
+{
+    security_trust_import_service_result_t result;
+    uint8_t *copy;
+
+    if (ota_boot_window_is_unconfirmed())
+    {
+        return SECURITY_TRUST_IMPORT_RESULT_BUSY;
+    }
+
+    if (size == 0u)
+    {
+        /* Strict mode does not start without a trust list: clearing it there
+         * would lock every client out at the next server start. */
+        if (!security_service_is_commissioning_mode())
+        {
+            return SECURITY_TRUST_IMPORT_RESULT_INVALID_ARGUMENT;
+        }
+        return security_service_set_trust_list(NULL, 0u) ? SECURITY_TRUST_IMPORT_RESULT_OK
+                                                         : SECURITY_TRUST_IMPORT_RESULT_APPLY_FAILED;
+    }
+    if (trust_list == NULL)
+    {
+        return SECURITY_TRUST_IMPORT_RESULT_INVALID_ARGUMENT;
+    }
+    if (size > SECURITY_SERVICE_TRUST_LIST_MAX_LEN)
+    {
+        return SECURITY_TRUST_IMPORT_RESULT_TOO_LARGE;
+    }
+
+    copy = (uint8_t *)pvPortMalloc(size + 1u);
+    if (copy == NULL)
+    {
+        return SECURITY_TRUST_IMPORT_RESULT_OUT_OF_MEMORY;
+    }
+    memcpy(copy, trust_list, size);
+    copy[size] = 0u;
+
+    result = security_trust_import_service_parse(copy, size, NULL);
+    if (result == SECURITY_TRUST_IMPORT_RESULT_OK && !security_service_set_trust_list(copy, size))
+    {
+        result = SECURITY_TRUST_IMPORT_RESULT_APPLY_FAILED;
+    }
+    vPortFree(copy);
+    return result;
 }
 
 const char *security_trust_import_service_result_to_string(security_trust_import_service_result_t result)

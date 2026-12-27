@@ -75,6 +75,7 @@
 #include "lwip_psram_heap.h"
 #include "psram_allocator.h"
 #include "services/alarm_service.h"
+#include "services/audit_journal_service.h"
 #include "services/channel_manager.h"
 #include "services/config_service.h"
 #include "services/config_import_service.h"
@@ -109,6 +110,8 @@
 #define TIME_TASK_STACK_SIZE STACK_DEPTH_BYTES(2u * 1024u)
 #define ALARM_TASK_STACK_SIZE STACK_DEPTH_BYTES(2u * 1024u)
 #define WATCHDOG_TASK_STACK_SIZE STACK_DEPTH_BYTES(1u * 1024u)
+/* v0.6.1 audit journal writer; watermark to measure on the reference board. */
+#define AUDIT_TASK_STACK_SIZE STACK_DEPTH_BYTES(2u * 1024u)
 #define OTA_BOOT_WINDOW_STACK_SIZE STACK_DEPTH_BYTES(7u * 1024u)
 #define INIT_TASK_STACK_SIZE STACK_DEPTH_BYTES(6u * 1024u)
 #ifndef W5X00_DIAGNOSTIC_NO_OPCUA
@@ -124,6 +127,8 @@
 #define TIME_TASK_PRIORITY 3
 #define ALARM_TASK_PRIORITY 3
 #define WATCHDOG_TASK_PRIORITY 3
+/* Lowest application priority: Flash writes never preempt client or sensor work. */
+#define AUDIT_TASK_PRIORITY 1
 #define OTA_BOOT_WINDOW_TASK_PRIORITY (INIT_TASK_PRIORITY + 1)
 #ifndef W5X00_DIAGNOSTIC_NO_OPCUA
 #define OPCUA_TASK_PRIORITY 1
@@ -730,62 +735,53 @@ static void app_stop_watchdog_kicks(const char *reason)
 #ifndef W5X00_DIAGNOSTIC_NO_OPCUA
 /**
  * @brief If build-time device identity assets are compiled in
- *        (`DEVICE_IDENTITY_PROVISIONING_ENABLED`), ensures the security
- *        service's persisted certificate/private key match them, writing
- *        them only if they differ.
+ *        (`DEVICE_IDENTITY_PROVISIONING_ENABLED`), seeds them into a store
+ *        that has no device identity.
  *
- * Compares the currently persisted device certificate and private key
- * (`security_service_get_device_certificate()`/
- * `..._get_device_private_key()`) byte-for-byte against the build-embedded
- * `g_provisioned_device_certificate`/`g_provisioned_device_private_key`; if
- * either differs (or is absent), overwrites persisted Flash storage via
- * `security_service_set_device_identity()`. When
- * `DEVICE_IDENTITY_PROVISIONING_ENABLED` is not defined, this compiles to a
- * no-op that always returns true.
+ * v0.6.1 P5 (docs/security-operations-policy.md): build assets seed an
+ * empty store only (first boot, or after an unrecoverable-store reseed).
+ * A stored identity -- including one installed by remote rotation, a
+ * pending rotation, or the bootstrap identity -- is never overwritten, so a
+ * reboot cannot roll a rotated identity back to the image's assets.  To
+ * replace a stored identity use identity rotation, or the SWD recovery
+ * procedure in the policy document.  No-op returning true when provisioning
+ * is not compiled in.
  *
- * @return true if the identity already matched or was successfully
- *         (re)provisioned; false only if `security_service_set_device_identity()`
- *         failed. Called from `app_init_task()`, logged but non-fatal on
- *         failure.
- * @note Involves a Flash write on mismatch (via `security_service`), only
- *       once per boot when provisioning is enabled and assets changed.
+ * @return false only if seeding an empty store failed. Called from
+ *         `app_init_task()`, logged but non-fatal on failure.
+ * @note Writes Flash at most once: on the seeding boot.
  */
 static bool provision_device_identity_if_configured(void)
 {
 #if DEVICE_IDENTITY_PROVISIONING_ENABLED
     security_service_blob_view_t current_certificate = {0};
-    security_service_blob_view_t current_private_key = {0};
-    const bool have_same_certificate =
-        security_service_get_device_certificate(&current_certificate) &&
-        current_certificate.length == g_provisioned_device_certificate_length &&
-        memcmp(current_certificate.data,
-               g_provisioned_device_certificate,
-               g_provisioned_device_certificate_length) == 0;
-    const bool have_same_private_key =
-        security_service_get_device_private_key(&current_private_key) &&
-        current_private_key.length == g_provisioned_device_private_key_length &&
-        memcmp(current_private_key.data,
-               g_provisioned_device_private_key,
-               g_provisioned_device_private_key_length) == 0;
 
-    if (have_same_certificate && have_same_private_key)
+    if (security_service_has_device_identity())
     {
-        printf("[APP]\t\tDevice identity already matches provisioned build assets\n");
+        const bool same_certificate =
+            security_service_get_device_certificate(&current_certificate) &&
+            current_certificate.length == g_provisioned_device_certificate_length &&
+            memcmp(current_certificate.data,
+                   g_provisioned_device_certificate,
+                   g_provisioned_device_certificate_length) == 0;
+
+        printf(same_certificate ? "[APP]\t\tDevice identity already matches provisioned build assets\n"
+                                : "[APP]\t\tStored device identity kept; build assets seed an empty store only\n");
         fflush(stdout);
         return true;
     }
 
-    if (!security_service_set_device_identity(g_provisioned_device_certificate,
-                                              g_provisioned_device_certificate_length,
-                                              g_provisioned_device_private_key,
-                                              g_provisioned_device_private_key_length))
+    if (!security_service_seed_device_identity_if_missing(g_provisioned_device_certificate,
+                                                          g_provisioned_device_certificate_length,
+                                                          g_provisioned_device_private_key,
+                                                          g_provisioned_device_private_key_length))
     {
         printf("[APP]\t\tDevice identity provisioning failed\n");
         fflush(stdout);
         return false;
     }
 
-    printf("[APP]\t\tProvisioned device identity from build assets\n");
+    printf("[APP]\t\tSeeded empty store with device identity from build assets\n");
     fflush(stdout);
 #endif
 
@@ -794,43 +790,40 @@ static bool provision_device_identity_if_configured(void)
 
 /**
  * @brief If a build-time trust list is compiled in
- *        (`DEVICE_TRUST_LIST_PROVISIONING_ENABLED`), ensures the security
- *        service's persisted trust list matches it, writing it only if it
- *        differs. Mirrors `provision_device_identity_if_configured()` but
- *        for `g_provisioned_trust_list` /
- *        `security_service_set_trust_list()`.
+ *        (`DEVICE_TRUST_LIST_PROVISIONING_ENABLED`), seeds it into a store
+ *        whose trust list is empty (v0.6.1 P5, see
+ *        `provision_device_identity_if_configured()`).  A non-empty stored
+ *        trust list, such as one imported remotely, is kept.
  *
- * @return true if the trust list already matched or was successfully
- *         (re)provisioned; false only on a `security_service_set_trust_list()`
- *         failure. No-op (returns true) when provisioning is not enabled.
+ * @return false only if seeding an empty trust list failed. No-op (returns
+ *         true) when provisioning is not compiled in.
  */
 static bool provision_trust_list_if_configured(void)
 {
 #if DEVICE_TRUST_LIST_PROVISIONING_ENABLED
     security_service_blob_view_t current_trust_list = {0};
-    const bool have_same_trust_list =
-        security_service_get_trust_list(&current_trust_list) &&
-        current_trust_list.length == g_provisioned_trust_list_length &&
-        memcmp(current_trust_list.data,
-               g_provisioned_trust_list,
-               g_provisioned_trust_list_length) == 0;
 
-    if (have_same_trust_list)
+    if (security_service_get_trust_list(&current_trust_list))
     {
-        printf("[APP]\t\tTrust list already matches provisioned build assets\n");
+        const bool same_trust_list =
+            current_trust_list.length == g_provisioned_trust_list_length &&
+            memcmp(current_trust_list.data, g_provisioned_trust_list, g_provisioned_trust_list_length) == 0;
+
+        printf(same_trust_list ? "[APP]\t\tTrust list already matches provisioned build assets\n"
+                               : "[APP]\t\tStored trust list kept; build assets seed an empty store only\n");
         fflush(stdout);
         return true;
     }
 
-    if (!security_service_set_trust_list(g_provisioned_trust_list,
-                                         g_provisioned_trust_list_length))
+    if (!security_service_seed_trust_list_if_empty(g_provisioned_trust_list,
+                                                   g_provisioned_trust_list_length))
     {
         printf("[APP]\t\tTrust list provisioning failed\n");
         fflush(stdout);
         return false;
     }
 
-    printf("[APP]\t\tProvisioned trust list from build assets\n");
+    printf("[APP]\t\tSeeded empty store with trust list from build assets\n");
     fflush(stdout);
 #endif
 
@@ -1275,6 +1268,9 @@ static void app_init_task(void *argument)
     }
 #endif
 
+    /* v0.6.1: persistent security audit journal writer. It defers Flash
+     * writes itself while the OTA boot is unconfirmed (design D7). */
+    create_task(audit_journal_service_task, "AuditTask", AUDIT_TASK_STACK_SIZE, AUDIT_TASK_PRIORITY, &task_handle);
     create_task(network_manager_task, "NetworkTask", NETWORK_TASK_STACK_SIZE, NETWORK_TASK_PRIORITY, &task_handle);
 
     /* v0.5.0 T4: create unconditionally, not gated on channel_manager_count()

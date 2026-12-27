@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import check_ota_release_ref
-from ota_release_inputs import APP, LAYOUT, REQUIRED, build_inputs
+from ota_release_inputs import APP, CONFIG_POLICY, LAYOUT, POLICY, REQUIRED, build_inputs
 
 
 class ReleaseGates(unittest.TestCase):
@@ -65,9 +65,33 @@ class ReleaseGates(unittest.TestCase):
                              len(REQUIRED))
             with self.assertRaisesRegex(ValueError, "Missing regular artifact"):
                 build_inputs(build, "a" * 40, "toolchain", True)
+            profile = {"hardware_profile_id": "board", "firmware_profile_id": "basic"}
+            (build / POLICY).write_text(json.dumps({**profile, "public_key_sec1": "04AA"}))
+            with self.assertRaisesRegex(ValueError, "Missing regular artifact .*config_signing"):
+                build_inputs(build, "a" * 40, "toolchain", True)
+            (build / CONFIG_POLICY).parent.mkdir(parents=True)
+            for policy, message in (
+                ({**profile, "keys": [{"key_id": 1, "public_key_sec1": "04aa"}]}, "own public keys"),
+                ({**profile, "keys": []}, "own public keys"),
+                ({**profile, "hardware_profile_id": "other", "keys": [{"public_key_sec1": "04bb"}]}, "disagree"),
+            ):
+                (build / CONFIG_POLICY).write_text(json.dumps(policy))
+                with self.assertRaisesRegex(ValueError, message):
+                    build_inputs(build, "a" * 40, "toolchain", True)
+            (build / CONFIG_POLICY).write_text(json.dumps(
+                {**profile, "keys": [{"key_id": 1, "public_key_sec1": "04bb"}]}))
+            self.assertIn(CONFIG_POLICY, build_inputs(build, "a" * 40, "toolchain", True)["files"])
             (build / (APP + ".uf2")).write_bytes(b"bad")
             with self.assertRaisesRegex(ValueError, "Malformed UF2"):
                 build_inputs(build, "a" * 40, "toolchain", False)
+
+
+    def test_tag_build_embeds_both_public_policies(self):
+        workflow = (pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/build.yml").read_text(
+            encoding="utf-8")
+        for text in ('test -n "$CONFIG_PUBLIC_POLICY_JSON"', '-DCONFIG_SIGNING_POLICY="$RUNNER_TEMP/config-policy.json"',
+                     f"build/{CONFIG_POLICY}"):
+            self.assertIn(text, workflow)
 
 
 if __name__ == "__main__":

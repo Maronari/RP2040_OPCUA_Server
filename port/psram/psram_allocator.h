@@ -71,6 +71,7 @@ bool psram_allocator_get_stats(psram_allocator_stats_t *out_stats);
 
 #if defined(PSRAM_ALLOCATOR_TEST_HOOKS)
 bool psram_allocator_test_init(void *arena, size_t arena_size);
+size_t psram_allocator_test_walk_steps(void);
 #endif
 
 #ifdef __cplusplus

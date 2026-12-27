@@ -74,6 +74,25 @@ typedef enum
     CONFIG_VALIDATE_RESULT_RESOURCE_CONFLICT = 17,
     CONFIG_VALIDATE_RESULT_UNSUPPORTED_VALUE_TYPE = 18,
     CONFIG_VALIDATE_RESULT_UNKNOWN_DRIVER = 19,
+    /* v0.6.1 signed configuration import (docs/releases/v0.6.1-signed-config-design.md). */
+    /** Unsigned (CRC-only) import outside the commissioning window and test profiles (D4). */
+    CONFIG_VALIDATE_RESULT_UNSIGNED_REJECTED = 20,
+    /** RP2CFG01 structure invalid, or the inner payload is not JSON. */
+    CONFIG_VALIDATE_RESULT_PACKAGE_INVALID = 21,
+    CONFIG_VALIDATE_RESULT_UNKNOWN_KEY = 22,
+    CONFIG_VALIDATE_RESULT_SIGNATURE_INVALID = 23,
+    CONFIG_VALIDATE_RESULT_PAYLOAD_HASH_MISMATCH = 24,
+    /** Signed for another device (productInstanceUri of the running configuration, D2). */
+    CONFIG_VALIDATE_RESULT_WRONG_TARGET = 25,
+    CONFIG_VALIDATE_RESULT_INCOMPATIBLE_PROFILE = 26,
+    /** Sequence not above the persisted floor (D5). */
+    CONFIG_VALIDATE_RESULT_REPLAYED = 27,
+    /** The shared OTA/config verifier arena is in use; retry later. */
+    CONFIG_VALIDATE_RESULT_VERIFIER_BUSY = 28,
+    /** No configuration signing policy is compiled in (D8). */
+    CONFIG_VALIDATE_RESULT_NO_CONFIG_KEYS = 29,
+    /** mqtt.brokerUrl carries user info / credentials (D6). */
+    CONFIG_VALIDATE_RESULT_CREDENTIALS_IN_URL = 30,
 } config_validate_service_result_t;
 
 /**
@@ -112,6 +131,53 @@ typedef struct
  */
 config_validate_service_result_t config_validate_service_validate_imported(config_validate_service_report_t *out_report,
                                                                           device_profile_config_t *out_candidate);
+
+/**
+ * @brief Import-session preconditions only (session active, complete, CRC32
+ * matches) and a borrowed view of the payload. This is the first stage of
+ * config_validate_service_validate_imported(); it decodes nothing.
+ * @return CONFIG_VALIDATE_RESULT_OK with every out pointer set, or
+ * NO_IMPORT_SESSION / INCOMPLETE_PAYLOAD / CRC_MISMATCH / INTERNAL_ERROR with
+ * @p out_report filled. The payload pointer follows
+ * config_import_service_get_payload_view() lifetime rules.
+ */
+config_validate_service_result_t config_validate_service_check_import_session(
+    config_validate_service_report_t *out_report,
+    const uint8_t **out_payload,
+    size_t *out_payload_size,
+    uint32_t *out_payload_crc32,
+    uint32_t *out_schema_version);
+
+/**
+ * @brief Second stage: decodes @p payload (JSON or versioned binary) with
+ * @p schema_version, runs the semantic gate, and fills @p out_report with
+ * @p report_size / @p report_crc32. JSON payloads also reject credentials in
+ * mqtt.brokerUrl (CREDENTIALS_IN_URL).
+ * @param out_candidate Written only on CONFIG_VALIDATE_RESULT_OK; optional.
+ */
+config_validate_service_result_t config_validate_service_validate_payload(
+    const uint8_t *payload,
+    size_t payload_size,
+    uint32_t schema_version,
+    uint32_t report_size,
+    uint32_t report_crc32,
+    config_validate_service_report_t *out_report,
+    device_profile_config_t *out_candidate);
+
+/** @brief Fills @p out_report (no-op if NULL); @p message may be NULL. */
+void config_validate_service_set_import_report(config_validate_service_report_t *out_report,
+                                               config_validate_service_result_t result,
+                                               uint32_t schema_version,
+                                               uint32_t payload_size,
+                                               uint32_t payload_crc32,
+                                               const char *message);
+
+/**
+ * @brief True if @p url has a user-info part: an '@' inside the authority
+ * (after an optional "scheme://", before the first '/', '?' or '#').
+ * NULL or empty URLs have none.
+ */
+bool config_validate_service_url_has_credentials(const char *url);
 
 /**
  * @brief Semantic validation gate for any configuration candidate: timezone

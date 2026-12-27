@@ -245,6 +245,52 @@ def print_json(prefix, payload):
     print(f'{prefix}: {json.dumps(payload, indent=2, sort_keys=False)}')
 
 
+def classify_trust_state(state):
+    """Check that trust version and generations agree, as one atomic record commits them.
+
+    Returns (consistent, detail). Since v0.6.1 the trust list, trustListVersion
+    and the trust generations are committed in one transaction, so an applied
+    trust list has activeTrustGeneration == trustListVersion (0 when empty)
+    and no pending trust generation.
+    """
+    if not isinstance(state, dict):
+        return False, 'trust state is not a JSON object'
+    try:
+        version = int(state['trustListVersion'])
+        active = int(state['activeTrustGeneration'])
+        pending = int(state['pendingTrustGeneration'])
+        have_trust_list = bool(state['haveTrustList'])
+    except (KeyError, TypeError, ValueError) as exc:
+        return False, f'trust state lacks version/generation fields: {exc}'
+    expected_active = version if have_trust_list else 0
+    detail = f'trustListVersion={version} activeTrustGeneration={active} pendingTrustGeneration={pending}'
+    if pending != 0 or active != expected_active:
+        return False, f'inconsistent trust generations ({detail})'
+    return True, detail
+
+
+def classify_trust_apply(before, after):
+    """Classify a completed apply. before may be None when --skip-pre-status was used.
+
+    Returns (committed, detail): committed only if the post-apply state is
+    consistent and, when the pre-apply state is known, trustListVersion
+    advanced by exactly one.
+    """
+    consistent, detail = classify_trust_state(after)
+    if not consistent:
+        return False, detail
+    if before is None:
+        return True, f'{detail} (pre-apply version unknown)'
+    try:
+        previous = int(before['trustListVersion'])
+    except (KeyError, TypeError, ValueError):
+        return True, f'{detail} (pre-apply version unavailable)'
+    current = int(after['trustListVersion'])
+    if current != previous + 1:
+        return False, f'trustListVersion {previous} -> {current}, expected {previous + 1}'
+    return True, f'{detail} (advanced from {previous})'
+
+
 def print_trust_expiry_summary(payload):
     expiry = payload.get('expiry') if isinstance(payload, dict) else None
     if not isinstance(expiry, dict):
@@ -302,6 +348,8 @@ async def run_status(args):
         trust_state = await get_trust_state(security)
         print_json('Trust state', trust_state)
         print_trust_expiry_summary(trust_state)
+        consistent, detail = classify_trust_state(trust_state)
+        print(f"Trust record: {'consistent' if consistent else 'INCONSISTENT'}: {detail}")
     finally:
         await client.disconnect()
         print('Disconnected')
@@ -340,6 +388,7 @@ async def run_import(args):
     upload_started = False
     keep_session = False
     security = None
+    status_before = None
 
     try:
         security = client.get_node(ua.NodeId.from_string(SECURITY_NODE_ID))
@@ -416,6 +465,10 @@ async def run_import(args):
             status_after = await get_trust_state(security)
             print_json('Post-import status', status_after)
             print_trust_expiry_summary(status_after)
+            committed, detail = classify_trust_apply(status_before, status_after)
+            if not committed:
+                raise RuntimeError(f'Trust list apply reported success but the device state disagrees: {detail}')
+            print(f'Trust rotation committed: {detail}')
 
         if args.reboot_after_apply:
             reboot_ok = await request_reboot(system)

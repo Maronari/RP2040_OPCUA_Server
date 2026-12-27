@@ -19,6 +19,7 @@
 
 #include "ota_layout.h"
 #include "ota/ota_state.h"
+#include "drivers/audit_journal_backend.h"
 
 _Static_assert(OTA_LAYOUT_BOOTLOADER_SIZE_BYTES % OTA_LAYOUT_FLASH_ERASE_SIZE_BYTES == 0u,
                "Bootloader region must be erase aligned");
@@ -157,3 +158,13 @@ _Static_assert(OTA_LAYOUT_SECURITY_STORE_SIZE_BYTES >= sizeof(uint32_t),
                "Legacy security store region must remain available during migration");
 _Static_assert(sizeof(ota_state_record_t) <= OTA_LAYOUT_STATE_SIZE_BYTES,
                "OTA state record must fit into the reserved state region");
+/* v0.6.1 audit journal (docs/releases/v0.6.1-audit-journal-design.md D1):
+ * exactly trust slot 1, after the security transaction region (identity
+ * slot 1 + trust slot 0) and before the security-state region. */
+_Static_assert(AUDIT_JOURNAL_REGION_SIZE == OTA_LAYOUT_SECURITY_TRUST_SLOT_SIZE_BYTES,
+               "Audit journal must fill trust slot 1 exactly");
+_Static_assert(OTA_LAYOUT_SECURITY_TRUST_SLOT_1_OFFSET_BYTES >=
+                   OTA_LAYOUT_SECURITY_TRUST_SLOT_0_OFFSET_BYTES + OTA_LAYOUT_SECURITY_TRUST_SLOT_SIZE_BYTES,
+               "Audit journal overlaps the security transaction region");
+_Static_assert(OTA_LAYOUT_SECURITY_TRUST_SLOT_1_OFFSET_BYTES == 0xFD0000u,
+               "Reference audit journal offset changed");

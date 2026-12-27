@@ -105,7 +105,6 @@ typedef struct
     /* Snapshot durations are bounded to UINT32_MAX before storage. The
      * public evidence fields remain uint64_t device-monotonic values. */
     uint32_t durations_us[BENCHMARK_TIMING_DIAG_BUDGET_SAMPLE_COUNT];
-    uint32_t sort_scratch_us[BENCHMARK_TIMING_DIAG_BUDGET_SAMPLE_COUNT];
     uint64_t started_monotonic_us;
     uint64_t ended_monotonic_us;
     uint64_t p99_us;
@@ -149,7 +148,7 @@ _Static_assert(sizeof(benchmark_timing_record_t) == 16u,
                "native sampling record size is part of the PSRAM bound");
 _Static_assert(sizeof(benchmark_timing_storage_t) == 131648u,
                "native sampling storage size is part of the PSRAM bound");
-_Static_assert(sizeof(benchmark_timing_diag_budget_storage_t) == 944u,
+_Static_assert(sizeof(benchmark_timing_diag_budget_storage_t) == 544u,
                "T2 diagnostic timing storage must remain a fixed SRAM bound");
 _Static_assert(PLATFORM_CHANNEL_LIMIT <= 32u,
                "sampling observation bitmap must cover every channel slot");
@@ -554,19 +553,20 @@ static void benchmark_timing_diag_budget_reset(void)
 
 static void benchmark_timing_diag_budget_calculate_quantiles(void)
 {
-    /* sort_scratch_us is static synthetic-only storage so this work does not
-     * consume or alter the measured OpcUaTask stack high-water mark. */
+    /* Sorts the static samples in place, so this work does not consume or
+     * alter the measured OpcUaTask stack high-water mark. Only OpcUaTask
+     * writes the samples, and nothing needs their original order. */
     for (size_t index = 1u; index < BENCHMARK_TIMING_DIAG_BUDGET_SAMPLE_COUNT; ++index)
     {
-        const uint32_t value = g_diag_budget.sort_scratch_us[index];
+        const uint32_t value = g_diag_budget.durations_us[index];
         size_t insert = index;
-        while (insert > 0u && g_diag_budget.sort_scratch_us[insert - 1u] > value)
+        while (insert > 0u && g_diag_budget.durations_us[insert - 1u] > value)
         {
-            g_diag_budget.sort_scratch_us[insert] =
-                g_diag_budget.sort_scratch_us[insert - 1u];
+            g_diag_budget.durations_us[insert] =
+                g_diag_budget.durations_us[insert - 1u];
             --insert;
         }
-        g_diag_budget.sort_scratch_us[insert] = value;
+        g_diag_budget.durations_us[insert] = value;
     }
 }
 
@@ -1009,10 +1009,8 @@ void benchmark_timing_diag_sample_end(uint64_t started_monotonic_us,
             }
             if (g_diag_budget.sample_count == BENCHMARK_TIMING_DIAG_BUDGET_SAMPLE_COUNT)
             {
-                /* The fixed 400-byte copy is protected so reset cannot tear
-                 * it. Sorting occurs after the critical section. */
-                memcpy(g_diag_budget.sort_scratch_us, g_diag_budget.durations_us,
-                       sizeof(g_diag_budget.sort_scratch_us));
+                /* Sorting occurs after the critical section. A reset in the
+                 * meantime changes the generation and drops the result. */
                 completed_generation = g_diag_budget.generation;
                 calculate_quantiles = true;
             }
@@ -1031,9 +1029,9 @@ void benchmark_timing_diag_sample_end(uint64_t started_monotonic_us,
             BENCHMARK_TIMING_DIAG_BUDGET_CAPTURING &&
         g_diag_budget.sample_count == BENCHMARK_TIMING_DIAG_BUDGET_SAMPLE_COUNT)
     {
-        g_diag_budget.p99_us = g_diag_budget.sort_scratch_us[98u];
+        g_diag_budget.p99_us = g_diag_budget.durations_us[98u];
         g_diag_budget.max_us =
-            g_diag_budget.sort_scratch_us[BENCHMARK_TIMING_DIAG_BUDGET_SAMPLE_COUNT - 1u];
+            g_diag_budget.durations_us[BENCHMARK_TIMING_DIAG_BUDGET_SAMPLE_COUNT - 1u];
         g_diag_budget.ended_monotonic_us = ended_monotonic_us;
         /* `diag_service_sample()` records OpcUaTask's HWM after ending the
          * measured snapshot interval. Keep the finished duration set private

@@ -168,6 +168,16 @@ UA_StatusCode model_write_value(UA_Server *server,
         return UA_STATUSCODE_BADUSERACCESSDENIED;
     }
 
+#if !(RP2_BENCHMARK_PROFILE_ENABLED && RP2_BENCHMARK_SECURITY_NONE)
+    /* Every DataSource write changes device-owned state. Keep the callback
+     * gate aligned with UserAccessLevel so an authenticated role cannot use
+     * SecurityPolicy#None to modify configuration or channel state. */
+    if (!model_session_is_secure(session_context))
+    {
+        return UA_STATUSCODE_BADSECURITYMODEINSUFFICIENT;
+    }
+#endif
+
     /* Implementation note: the legacy fixed Device.Configuration.* nodes
      * (Sampling/Publish period, TempOffset/Scale, High/HighHigh alarm) carry
      * no channel_id of their own — they always resolve to the single legacy
@@ -195,12 +205,6 @@ UA_StatusCode model_write_value(UA_Server *server,
         telemetry_channel_value_t channel_value;
         UA_StatusCode conversion_status;
 
-#if !(RP2_BENCHMARK_PROFILE_ENABLED && RP2_BENCHMARK_SECURITY_NONE)
-        if (!model_session_is_secure(session_context))
-        {
-            return UA_STATUSCODE_BADSECURITYMODEINSUFFICIENT;
-        }
-#endif
         if (!model_copy_channel_from_context(context, &snapshot))
         {
             return UA_STATUSCODE_BADNODEIDUNKNOWN;

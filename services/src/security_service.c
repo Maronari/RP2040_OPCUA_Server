@@ -5,12 +5,14 @@
  * module-level docs.
  *
  * Implementation note: every mutator follows the same pattern —
- * `security_service_store()` for a read-only view of the current Flash
- * image, `security_service_allocate_image()` to heap-copy it, patch the
- * copy, `security_service_commit_store()` to erase+reprogram the entire
- * reserved region, then free the heap copy. There is no partial/incremental
- * Flash write and no rollback if a commit fails partway through erase vs.
- * program phases.
+ * `security_service_store()` for a read-only view of the current record,
+ * `security_service_allocate_image()` to heap-copy it, patch the copy,
+ * `security_service_commit_store()` to stage and commit it through the
+ * transactional security backend (config_transaction_backend in identity
+ * slot 1 + trust slot 0), then free the heap copy. A power loss at any point
+ * leaves either the complete previous or the complete new record
+ * (docs/releases/v0.6.1-rotation-design.md). The legacy v1 record in identity
+ * slot 0 is read-only migration input and is never written.
  */
 #include "services/security_service.h"
 
@@ -21,112 +23,90 @@
 
 #include <FreeRTOS.h>
 
-#include "drivers/flash_operation_coordinator.h"
+#include "drivers/config_transaction_backend.h"
+#include "services/audit_journal_service.h"
+#include "mbedtls/pem.h"
 #include "mbedtls/sha1.h"
 #include "mbedtls/x509_crt.h"
 #include "ota_layout.h"
 #include "pico/rand.h"
 #include "services/login_backoff.h"
 #include "services/ota_boot_window.h"
+#include "services/security_certificate_validity.h"
 #include "services/security_state_service.h"
+#include "services/security_service_test_seam.h"
+#include "services/security_store_format.h"
 #include "pico/sha256.h"
 #include "pico/stdio.h"
 #include "pico/stdlib.h"
 #include "services/time_service.h"
 
-#define SECURITY_SERVICE_STORE_MAGIC            0x53454331u /* "SEC1" */
-#define SECURITY_SERVICE_STORE_VERSION          1u
 #define SECURITY_SERVICE_DEFAULT_ADMIN_USER     "admin"
 #define SECURITY_SERVICE_DEFAULT_ADMIN_PASSWORD "admin"
-#define SECURITY_SERVICE_FLAG_COMMISSIONING_MODE (1u << 0u)
+#define SECURITY_SERVICE_COMMISSIONING_WINDOW_US \
+    ((uint64_t)SECURITY_SERVICE_COMMISSIONING_WINDOW_SECONDS * UINT64_C(1000000))
 
 #define fflush(_stream) stdio_flush()
 
-/**
- * @brief On-Flash record for a single local user account.
- * `in_use` distinguishes an allocated slot from an empty one (independent
- * of `enabled`, which gates login without freeing the slot).
- */
-typedef struct
-{
-    uint8_t in_use;
-    uint8_t enabled;
-    uint8_t role;
-    uint8_t reserved;
-    char username[SECURITY_SERVICE_USERNAME_MAX_LEN];
-    uint8_t salt[SECURITY_SERVICE_SALT_LEN];
-    uint8_t password_hash[SECURITY_SERVICE_PASSWORD_HASH_LEN];
-} security_service_user_record_t;
+/** Persisted user account record (layout shared by v1 and v2, see security_store_format.h). */
+typedef security_store_user_record_t security_service_user_record_t;
 
 /**
- * @brief On-Flash layout of the security store, at
- * `OTA_LAYOUT_SECURITY_STORE_ORIGIN`. Validated by magic/version/length
- * bounds/CRC32 before use (`security_service_store_is_valid()`).
- * `reserved0` doubles as the commissioning-mode flag bitfield (see
- * `SECURITY_SERVICE_FLAG_COMMISSIONING_MODE`).
+ * @brief The record every accessor reads: a v2 record (security_store_format.h)
+ * viewed either in the backend's RUNNING/LAST_KNOWN_GOOD role (XIP) or, during
+ * an unconfirmed OTA boot before migration, in a RAM conversion of the legacy
+ * v1 record. The v1 commissioning flag is not carried into v2.
  */
-typedef struct
-{
-    uint32_t magic;
-    uint16_t version;
-    uint16_t reserved0;
-    uint32_t local_certificate_length;
-    uint32_t private_key_length;
-    uint32_t trust_list_length;
-    uint32_t trust_list_version;
-    security_service_user_record_t users[SECURITY_SERVICE_MAX_USERS];
-    uint8_t local_certificate[SECURITY_SERVICE_CERT_MAX_LEN];
-    uint8_t private_key[SECURITY_SERVICE_KEY_MAX_LEN];
-    uint8_t trust_list[SECURITY_SERVICE_TRUST_LIST_MAX_LEN];
-    uint32_t crc32;
-} security_service_store_t;
+typedef security_store_v2_t security_service_store_t;
 
 /** Per-user (or per-unknown-username) login-backoff bookkeeping; runtime-only, not persisted. */
 typedef login_backoff_t security_service_auth_runtime_t;
 
 /** True once `security_service_init()` has established a valid Flash store; gates every other accessor. */
 static bool g_security_store_ready = false;
+/** Transactional security backend (identity slot 1 + trust slot 0); driven only from InitTask, then OpcUaTask. */
+static config_transaction_backend_t g_security_backend;
+/** Current record view: backend XIP payload or `g_security_heap_view`; NULL until init succeeds. */
+static const security_service_store_t *g_security_store_view = NULL;
+/** RAM conversion of the legacy v1 record while it cannot be migrated (unconfirmed OTA boot); owned here. */
+static security_service_store_t *g_security_heap_view = NULL;
+/** Host-test storage override for the backend; unset in firmware. */
+static config_transaction_storage_t g_security_storage_override;
+static bool g_security_storage_override_set = false;
+/** Boot action taken by the last `security_service_init()`, for diagnostics. */
+static security_boot_action_t g_security_boot_action = SECURITY_BOOT_FAIL;
 /** Login-backoff state indexed by user-record slot index (parallel array to `security_service_store_t::users`). */
 static security_service_auth_runtime_t g_user_auth_runtime[SECURITY_SERVICE_MAX_USERS];
+/** RAM-only account identity per user slot; see security_service_get_account_id(). */
+static uint32_t g_user_account_id[SECURITY_SERVICE_MAX_USERS];
+static uint32_t g_last_account_id;
 /** Shared login-backoff bucket for unknown usernames, so timing does not reveal whether a username exists. */
 static security_service_auth_runtime_t g_unknown_auth_runtime = {0u, 0u};
 /** Total authentication failures since boot; not persisted, exposed via `security_service_get_failed_login_count()`. */
 static uint32_t g_failed_login_count = 0u;
 /** Epoch second of the most recent authentication failure since boot; 0 means none recorded. */
 static uint32_t g_last_auth_failure_epoch_s = 0u;
+/** Runtime-only commissioning authorization. It is deliberately reset by init. */
+static bool g_commissioning_window_open = false;
+/** Exclusive monotonic deadline for the open commissioning window. */
+static uint64_t g_commissioning_deadline_us = 0u;
 /** Registered audit-event sink, or NULL; see `security_service_set_audit_callback()`. */
 static security_service_audit_callback_t g_audit_callback = NULL;
 /** Opaque context pointer passed through to `g_audit_callback`. */
 static void *g_audit_callback_context = NULL;
 
-_Static_assert(sizeof(security_service_store_t) <= OTA_LAYOUT_SECURITY_STORE_SIZE_BYTES,
-               "Security store does not fit into the reserved flash region");
+_Static_assert(sizeof(security_store_v1_t) <= OTA_LAYOUT_SECURITY_STORE_SIZE_BYTES,
+               "legacy security store must fit in identity slot 0");
+_Static_assert(sizeof(security_service_store_t) <= CONFIG_TXN_MAX_PAYLOAD_SIZE_BYTES,
+               "v2 security record must fit in one transactional backend role");
 
-/** @brief Standard CRC-32 (poly 0xEDB88320, reflected) over @p size bytes of @p data. */
-static uint32_t security_service_crc32(const uint8_t *data, size_t size)
+/** @brief Raw pointer to the read-only legacy v1 region (identity slot 0); does not check validity. */
+static const uint8_t *security_service_legacy_region(void)
 {
-    uint32_t crc = 0xFFFFFFFFu;
-
-    for (size_t i = 0u; i < size; ++i)
-    {
-        crc ^= data[i];
-        for (uint32_t bit = 0u; bit < 8u; ++bit)
-        {
-            const uint32_t mask = (uint32_t)-(int32_t)(crc & 1u);
-            crc = (crc >> 1u) ^ (0xEDB88320u & mask);
-        }
-    }
-
-    return ~crc;
+    return (const uint8_t *)OTA_LAYOUT_SECURITY_STORE_ORIGIN;
 }
 
-/** @brief Raw pointer to the XIP-mapped Flash store; does not check validity or readiness. */
-static const security_service_store_t *security_service_flash_store(void)
-{
-    return (const security_service_store_t *)OTA_LAYOUT_SECURITY_STORE_ORIGIN;
-}
-
-/** @brief Returns the Flash store only if `security_service_init()` has succeeded; NULL otherwise. */
+/** @brief Returns the current record only if `security_service_init()` has succeeded; NULL otherwise. */
 static const security_service_store_t *security_service_store(void)
 {
     if (!g_security_store_ready)
@@ -134,31 +114,79 @@ static const security_service_store_t *security_service_store(void)
         return NULL;
     }
 
-    return security_service_flash_store();
+    return g_security_store_view;
 }
 
-/** @brief Reads the commissioning-mode bit out of the store's `reserved0` flags field. */
-static bool security_service_get_commissioning_flag(const security_service_store_t *store)
+/** @brief Drops the current view and frees an owned RAM view. */
+static void security_service_release_view(void)
 {
-    return store != NULL &&
-           (store->reserved0 & SECURITY_SERVICE_FLAG_COMMISSIONING_MODE) != 0u;
+    g_security_store_ready = false;
+    g_security_store_view = NULL;
+    if (g_security_heap_view != NULL)
+    {
+        vPortFree(g_security_heap_view);
+        g_security_heap_view = NULL;
+    }
 }
 
-/** @brief Sets/clears the commissioning-mode bit in a local store image (no Flash write performed here). */
-static void security_service_set_commissioning_flag(security_service_store_t *store, bool enabled)
+/**
+ * @brief Adopts @p role's committed payload as the current view after
+ * checking the backend tags and the v2 structure.
+ * @return false (view unchanged) if the role holds no valid v2 record.
+ */
+static bool security_service_adopt_role(config_txn_role_t role)
 {
-    if (store == NULL)
+    const config_transaction_record_info_t *info = config_transaction_backend_role_info(&g_security_backend, role);
+    const security_service_store_t *view =
+        (const security_service_store_t *)config_transaction_backend_payload_view(&g_security_backend, role);
+
+    if (info == NULL || view == NULL || info->payload_format != SECURITY_STORE_V2_PAYLOAD_FORMAT ||
+        info->schema_version != SECURITY_STORE_V2_SCHEMA_VERSION ||
+        !security_store_v2_is_valid(view, info->payload_size))
     {
-        return;
+        return false;
     }
 
-    if (enabled)
+    if (g_security_heap_view != NULL)
     {
-        store->reserved0 = (uint16_t)(store->reserved0 | SECURITY_SERVICE_FLAG_COMMISSIONING_MODE);
+        vPortFree(g_security_heap_view);
+        g_security_heap_view = NULL;
     }
-    else
+    g_security_store_view = view;
+    g_security_store_ready = true;
+    return true;
+}
+
+/** @brief Maps the backend recovery classification onto the boot-decision input. */
+static security_backend_state_t security_service_recover_backend(void)
+{
+    if (config_transaction_backend_recover(&g_security_backend) != CONFIG_TXN_BACKEND_OK)
     {
-        store->reserved0 = (uint16_t)(store->reserved0 & (uint16_t)~SECURITY_SERVICE_FLAG_COMMISSIONING_MODE);
+        return SECURITY_BACKEND_INDETERMINATE;
+    }
+
+    /* A RUNNING record in an unknown backend format (newer image before an
+     * OTA fallback) must be neither restored over from LAST_KNOWN_GOOD nor
+     * wiped: report it as unsupported. */
+    if (g_security_backend.roles[CONFIG_TXN_ROLE_RUNNING].commit_state == CONFIG_TXN_COMMIT_UNKNOWN)
+    {
+        return SECURITY_BACKEND_UNSUPPORTED;
+    }
+
+    switch (g_security_backend.recovery)
+    {
+    case CONFIG_TXN_RECOVERY_EMPTY:
+        return SECURITY_BACKEND_EMPTY;
+    case CONFIG_TXN_RECOVERY_OK:
+    case CONFIG_TXN_RECOVERY_DEGRADED:
+        return SECURITY_BACKEND_OK;
+    case CONFIG_TXN_RECOVERY_FALLBACK_REQUIRED:
+        return SECURITY_BACKEND_FALLBACK_REQUIRED;
+    case CONFIG_TXN_RECOVERY_FATAL:
+        return SECURITY_BACKEND_FATAL;
+    case CONFIG_TXN_RECOVERY_INDETERMINATE:
+    default:
+        return SECURITY_BACKEND_INDETERMINATE;
     }
 }
 
@@ -205,13 +233,30 @@ static void security_service_reset_user_runtime_by_index(int index)
     security_service_reset_auth_runtime(&g_user_auth_runtime[index]);
 }
 
+/** @brief Gives a user slot a new account identity, so sessions of its previous occupant lose their role. */
+static void security_service_renew_account_id(int index)
+{
+    if (++g_last_account_id == 0u)
+    {
+        g_last_account_id = 1u; /* 0 means "no account" */
+    }
+    g_user_account_id[index] = g_last_account_id;
+}
+
 /** @brief Resets all per-user and unknown-username login-backoff state and failure counters; called from `security_service_init()`. */
 static void security_service_reset_all_runtime_state(void)
 {
     memset(g_user_auth_runtime, 0, sizeof(g_user_auth_runtime));
+    for (int index = 0; index < (int)SECURITY_SERVICE_MAX_USERS; ++index)
+    {
+        security_service_renew_account_id(index);
+    }
     security_service_reset_auth_runtime(&g_unknown_auth_runtime);
     g_failed_login_count = 0u;
     g_last_auth_failure_epoch_s = 0u;
+    /* A boot never restores commissioning from legacy Flash/state records. */
+    g_commissioning_window_open = false;
+    g_commissioning_deadline_us = 0u;
 }
 
 void security_service_audit_log(const char *event,
@@ -234,6 +279,9 @@ void security_service_audit_log(const char *event,
 
     printf("\n");
     fflush(stdout);
+
+    /* v0.6.1 step 5: bounded persistent copy; never blocks or touches Flash here. */
+    audit_journal_service_submit(event, actor, subject, success, details);
 
     if (g_audit_callback != NULL)
     {
@@ -323,8 +371,27 @@ static bool security_service_parse_device_certificate(mbedtls_x509_crt *certific
         return false;
     }
 
+    /* Preserve the uploaded length for the thumbprint. mbedTLS needs the
+     * terminating NUL included in the parse length for PEM only. */
+    uint8_t *terminated = NULL;
+    if (view.length > 0u && view.data[0] == '-' && view.data[view.length - 1u] != 0u)
+    {
+        terminated = pvPortMalloc(view.length + 1u);
+        if (terminated == NULL)
+        {
+            return false;
+        }
+        memcpy(terminated, view.data, view.length);
+        terminated[view.length] = 0u;
+        view.data = terminated;
+        ++view.length;
+    }
     mbedtls_x509_crt_init(certificate);
     rc = mbedtls_x509_crt_parse(certificate, view.data, view.length);
+    if (terminated != NULL)
+    {
+        vPortFree(terminated);
+    }
     if (rc != 0)
     {
         mbedtls_x509_crt_free(certificate);
@@ -392,13 +459,10 @@ static void security_service_fill_random(uint8_t *buffer, size_t size)
     }
 }
 
-/** @brief Fills @p store with a zeroed, freshly-initialized security store (no users, no identity, commissioning mode on). */
+/** @brief Fills @p store with a zeroed, freshly-initialized v2 record. */
 static void security_service_reset_defaults(security_service_store_t *store)
 {
-    memset(store, 0, sizeof(*store));
-    store->magic = SECURITY_SERVICE_STORE_MAGIC;
-    store->version = SECURITY_SERVICE_STORE_VERSION;
-    security_service_set_commissioning_flag(store, true);
+    security_store_v2_init(store);
 }
 
 /** @return Slot index of the user record matching @p username (case-sensitive, exact), or -1 if not found/invalid input. */
@@ -488,7 +552,18 @@ static bool security_service_username_is_valid(const char *username)
 /** @return false if @p password is NULL, empty, or longer than 128 bytes. */
 static bool security_service_password_is_valid(const uint8_t *password, size_t password_length)
 {
-    return password != NULL && password_length > 0u && password_length <= 128u;
+    return password != NULL && password_length > 0u && password_length <= SECURITY_SERVICE_PASSWORD_MAX_LEN;
+}
+
+/**
+ * @brief v0.6.1 P2: a password being set by a client (AddUser, ChangePassword)
+ * must be at least `SECURITY_SERVICE_PASSWORD_MIN_LEN` bytes.  Verification
+ * keeps accepting any stored length, so existing records are unaffected.
+ */
+static bool security_service_new_password_is_acceptable(const uint8_t *password, size_t password_length)
+{
+    return security_service_password_is_valid(password, password_length) &&
+           password_length >= SECURITY_SERVICE_PASSWORD_MIN_LEN;
 }
 
 /**
@@ -550,42 +625,6 @@ static bool security_service_verify_password_record(const security_service_user_
 }
 
 /**
- * @brief Validates a candidate store: magic, version, per-field length
- * bounds (certificate/key/trust-list lengths within their `*_MAX_LEN`
- * caps), and CRC32 — the sole gate for trusting Flash contents (or a
- * heap-staged image before it is committed).
- * @note `expected_crc` is computed from @p store before the NULL check
- * below runs; this only avoids a NULL dereference because every current
- * caller passes a non-NULL pointer (the fixed XIP Flash address or a
- * heap-allocated image) — passing a genuinely NULL @p store would crash in
- * `security_service_crc32()` before reaching this function's own guard.
- */
-static bool security_service_store_is_valid(const security_service_store_t *store)
-{
-    const uint32_t expected_crc = security_service_crc32((const uint8_t *)store,
-                                                         offsetof(security_service_store_t, crc32));
-
-    if (store == NULL)
-    {
-        return false;
-    }
-
-    if (store->magic != SECURITY_SERVICE_STORE_MAGIC || store->version != SECURITY_SERVICE_STORE_VERSION)
-    {
-        return false;
-    }
-
-    if (store->local_certificate_length > SECURITY_SERVICE_CERT_MAX_LEN ||
-        store->private_key_length > SECURITY_SERVICE_KEY_MAX_LEN ||
-        store->trust_list_length > SECURITY_SERVICE_TRUST_LIST_MAX_LEN)
-    {
-        return false;
-    }
-
-    return expected_crc == store->crc32;
-}
-
-/**
  * @brief Heap-allocates a full `security_service_store_t`-sized staging
  * image, either copied from @p source or (if NULL) freshly defaulted via
  * `security_service_reset_defaults()`.
@@ -614,88 +653,89 @@ static security_service_store_t *security_service_allocate_image(const security_
     return image;
 }
 
-/** @brief Rounds @p image_size up to a whole number of Flash program-page units. */
-static size_t security_service_get_program_size(size_t image_size)
+/**
+ * @brief Re-selects the current view after a failed commit. A failure during
+ * the RUNNING write leaves RUNNING torn, so the old XIP view may no longer be
+ * valid: re-classify, restore LAST_KNOWN_GOOD into RUNNING when required, and
+ * fall back to a read-only LAST_KNOWN_GOOD view if even that write fails.
+ * An owned RAM view is untouched by backend writes and stays current.
+ */
+static void security_service_reselect_view_after_failure(void)
 {
-    return ((image_size + OTA_LAYOUT_FLASH_PROGRAM_SIZE_BYTES - 1u) /
-            OTA_LAYOUT_FLASH_PROGRAM_SIZE_BYTES) * OTA_LAYOUT_FLASH_PROGRAM_SIZE_BYTES;
+    if (g_security_heap_view != NULL)
+    {
+        return;
+    }
+
+    g_security_store_ready = false;
+    g_security_store_view = NULL;
+    switch (security_service_recover_backend())
+    {
+    case SECURITY_BACKEND_OK:
+        (void)security_service_adopt_role(CONFIG_TXN_ROLE_RUNNING);
+        break;
+    case SECURITY_BACKEND_FALLBACK_REQUIRED:
+        if (config_transaction_backend_recover_fallback_to_last_known_good(&g_security_backend, NULL) ==
+                CONFIG_TXN_BACKEND_OK &&
+            security_service_adopt_role(CONFIG_TXN_ROLE_RUNNING))
+        {
+            break;
+        }
+        (void)security_service_recover_backend();
+        (void)security_service_adopt_role(CONFIG_TXN_ROLE_LAST_KNOWN_GOOD);
+        break;
+    default:
+        break;
+    }
 }
 
 /**
- * @brief Stamps magic/version/CRC32 onto @p image, then erases and
- * reprograms the entire `OTA_LAYOUT_SECURITY_STORE_SIZE_BYTES` Flash region
- * with it via `flash_operation_coordinator`.
+ * @brief Stamps v2 magic/version onto @p image and commits it atomically:
+ * stage into STAGED, then promote (RUNNING copied to LAST_KNOWN_GOOD first,
+ * then RUNNING rewritten). On success the view moves to the new RUNNING
+ * payload and any owned RAM view is freed.
  *
- * @note Two-phase: erase all sectors first, then program all pages; a
- * failure partway through either phase leaves the region in an
- * indeterminate state — no rollback is attempted. On success, sets
- * `g_security_store_ready = true`.
- * @return false on NULL input, scratch-buffer allocation failure, or any
- * individual erase/program operation failure.
+ * @note Refused while the OTA boot window is unconfirmed (persistent security
+ * mutations are blocked there, v0.6.0 policy). Invalidates every borrowed
+ * blob view obtained before the call.
+ * @return false on NULL/invalid image, refused mutation, or backend failure;
+ * on failure the view is re-selected from what Flash actually holds.
  */
 static bool security_service_commit_store(security_service_store_t *image)
 {
-    uint8_t *program_image = NULL;
-    const size_t program_size = security_service_get_program_size(sizeof(*image));
-    bool committed = false;
-
-    if (image == NULL)
+    if (image == NULL || ota_boot_window_is_unconfirmed())
     {
         return false;
     }
 
-    image->magic = SECURITY_SERVICE_STORE_MAGIC;
-    image->version = SECURITY_SERVICE_STORE_VERSION;
-    image->crc32 = security_service_crc32((const uint8_t *)image,
-                                          offsetof(security_service_store_t, crc32));
-
-    program_image = (uint8_t *)pvPortMalloc(program_size);
-    if (program_image == NULL)
+    image->magic = SECURITY_STORE_V2_MAGIC;
+    image->version = SECURITY_STORE_V2_VERSION;
+    if (!security_store_v2_is_valid(image, sizeof(*image)))
     {
         return false;
     }
 
-    memset(program_image, 0xFF, program_size);
-    memcpy(program_image, image, sizeof(*image));
-
-    for (uint32_t offset = 0u; offset < OTA_LAYOUT_SECURITY_STORE_SIZE_BYTES;
-         offset += OTA_LAYOUT_FLASH_ERASE_SIZE_BYTES)
+    if (config_transaction_backend_stage(&g_security_backend, image, sizeof(*image),
+                                         SECURITY_STORE_V2_PAYLOAD_FORMAT, SECURITY_STORE_V2_SCHEMA_VERSION,
+                                         NULL) != CONFIG_TXN_BACKEND_OK ||
+        config_transaction_backend_commit(&g_security_backend, NULL) != CONFIG_TXN_BACKEND_OK ||
+        !security_service_adopt_role(CONFIG_TXN_ROLE_RUNNING))
     {
-        if (flash_operation_erase_sector(OTA_LAYOUT_SECURITY_STORE_OFFSET_BYTES + offset) != FLASH_OPERATION_OK)
-        {
-            goto cleanup;
-        }
-    }
-    for (size_t offset = 0u; offset < program_size; offset += OTA_LAYOUT_FLASH_PROGRAM_SIZE_BYTES)
-    {
-        if (flash_operation_program_page(OTA_LAYOUT_SECURITY_STORE_OFFSET_BYTES + (uint32_t)offset,
-                                         program_image + offset) != FLASH_OPERATION_OK)
-        {
-            goto cleanup;
-        }
+        security_service_reselect_view_after_failure();
+        return false;
     }
 
-    g_security_store_ready = true;
-    committed = true;
-
-cleanup:
-    vPortFree(program_image);
-    return committed;
+    return true;
 }
 
 /**
- * @brief Re-derives and commits `security_state_service`'s snapshot from a
- * `security_service` store image, called after every store mutation
- * (init, identity seed/update, trust-list update, commissioning-mode
- * change).
+ * @brief Ensures the separate security-state region exists and keeps its
+ * legacy commissioning snapshot closed.
  *
- * Commissioning mode is forced true if @p store is NULL or has an empty
- * trust list (mirrors `security_service_is_commissioning_mode()`'s own
- * fallback rule). The active trust-generation counter is set to the
- * trust-list version only when a trust list is actually present (0
- * otherwise), and the pending trust-generation counter is always reset to 0
- * here — this function does not know about an in-flight
- * `security_trust_import_service` session's pending generation.
+ * Commissioning is runtime-only in v0.6.1, so this persisted legacy snapshot
+ * is always synchronized closed. Generations and the trust-list version are
+ * owned by the v2 record and are no longer written here;
+ * `security_state_service_get_snapshot()` reads them through.
  *
  * @return false if any of the underlying `security_state_service_*` calls fail.
  * @note Performs Flash writes in `security_state_service` (its own reserved
@@ -703,29 +743,14 @@ cleanup:
  */
 static bool security_service_sync_state_store(const security_service_store_t *store)
 {
-    const bool commissioning_mode = store == NULL ||
-                                    store->trust_list_length == 0u ||
-                                    security_service_get_commissioning_flag(store);
     const uint32_t trust_list_version = (store != NULL) ? store->trust_list_version : 0u;
-    const uint32_t active_trust_generation =
-        (store != NULL && store->trust_list_length > 0u) ? store->trust_list_version : 0u;
 
-    if (!security_state_service_init(commissioning_mode, trust_list_version))
+    if (!security_state_service_init(false, trust_list_version))
     {
         return false;
     }
 
-    if (!security_state_service_set_trust_list_version(trust_list_version))
-    {
-        return false;
-    }
-
-    if (!security_state_service_set_trust_generations(active_trust_generation, 0u))
-    {
-        return false;
-    }
-
-    return security_state_service_set_commissioning_mode(commissioning_mode);
+    return security_state_service_set_commissioning_mode(false);
 }
 
 /**
@@ -771,53 +796,230 @@ static bool security_service_ensure_admin_account(security_service_store_t *stor
                                                 strlen(SECURITY_SERVICE_DEFAULT_ADMIN_PASSWORD));
 }
 
+/**
+ * @brief Builds the RAM v2 image for a seed/reseed/migration boot action.
+ * @return Heap image owned by the caller, or NULL on allocation/conversion failure.
+ */
+static security_service_store_t *security_service_build_boot_image(security_boot_action_t action)
+{
+    security_service_store_t *image = security_service_allocate_image(NULL);
+    security_state_service_snapshot_t legacy_generations = {0};
+
+    if (image == NULL)
+    {
+        return NULL;
+    }
+
+    if (action == SECURITY_BOOT_MIGRATE_LEGACY || action == SECURITY_BOOT_SERVE_LEGACY_READ_ONLY ||
+        action == SECURITY_BOOT_RESET_AND_MIGRATE)
+    {
+        /* Not ready yet, so the snapshot still holds the generations the
+         * pre-v0.6.1 security-state region recorded. */
+        (void)security_state_service_get_snapshot(&legacy_generations);
+        if (!security_store_v2_from_v1(image,
+                                       (const security_store_v1_t *)(const void *)security_service_legacy_region(),
+                                       legacy_generations.active_identity_generation,
+                                       legacy_generations.pending_identity_generation,
+                                       legacy_generations.active_trust_generation,
+                                       legacy_generations.pending_trust_generation))
+        {
+            vPortFree(image);
+            return NULL;
+        }
+    }
+
+    return image;
+}
+
+void security_service_set_backend_storage(const config_transaction_storage_t *storage)
+{
+    g_security_storage_override_set = storage != NULL;
+    if (storage != NULL)
+    {
+        g_security_storage_override = *storage;
+    }
+}
+
+/* ApplicationUri follow-up U2 report state: one report per distinct
+ * non-matching state.  Volatile: cleared by every init (boot). */
+static bool g_identity_uri_reported;
+static uint32_t g_identity_uri_reported_key;
+
 bool security_service_init(void)
 {
-    const security_service_store_t *flash_store = security_service_flash_store();
+    const bool unconfirmed = ota_boot_window_is_unconfirmed();
+    security_legacy_state_t legacy =
+        security_store_v1_classify(security_service_legacy_region(), sizeof(security_store_v1_t));
+    bool legacy_migrated = false;
     security_service_store_t *image = NULL;
+    security_boot_action_t action;
+    bool recovery_retried = false;
+    bool reseeded = false;
 
+    g_identity_uri_reported = false;
     security_service_reset_all_runtime_state();
-
-    if (security_service_store_is_valid(flash_store))
+    security_service_release_view();
+    if (g_security_storage_override_set)
     {
-        g_security_store_ready = true;
-        if (security_service_count_enabled_admins(flash_store) > 0u)
-        {
-            if (ota_boot_window_is_unconfirmed())
-            {
-                return security_state_service_init(
-                    flash_store->trust_list_length == 0u ||
-                        security_service_get_commissioning_flag(flash_store),
-                    flash_store->trust_list_version);
-            }
-            return security_service_sync_state_store(flash_store);
-        }
-
-        image = security_service_allocate_image(flash_store);
+        config_transaction_backend_init(&g_security_backend, &g_security_storage_override);
     }
     else
     {
-        image = security_service_allocate_image(NULL);
+        config_transaction_backend_init_security_flash(&g_security_backend);
+    }
+
+    /* Creates the state region on a confirmed boot; on an unconfirmed boot a
+     * missing region fails init exactly as before v0.6.1. */
+    if (!security_state_service_init(false, 0u))
+    {
+        g_security_boot_action = SECURITY_BOOT_FAIL;
+        return false;
+    }
+
+    /* Once migrated, the legacy record is stale (credentials may have been
+     * changed since): an empty backend is then a lost record, never a reason
+     * to restore it. */
+    if (legacy == SECURITY_LEGACY_VALID && security_state_service_get_legacy_migrated(&legacy_migrated) &&
+        legacy_migrated)
+    {
+        legacy = SECURITY_LEGACY_INVALID;
+    }
+
+    for (;;)
+    {
+        action = security_store_boot_decide(security_service_recover_backend(), legacy, unconfirmed,
+                                            recovery_retried);
+        if (action != SECURITY_BOOT_RETRY_RECOVERY)
+        {
+            break;
+        }
+        recovery_retried = true;
+    }
+    g_security_boot_action = action;
+    printf("[SECURITY]\tStore boot action: %s\n", security_store_boot_action_to_string(action));
+    fflush(stdout);
+
+    switch (action)
+    {
+    case SECURITY_BOOT_USE_RUNNING:
+        if (!security_service_adopt_role(CONFIG_TXN_ROLE_RUNNING))
+        {
+            /* Committed but not a v2 record this image understands (for
+             * example written by a newer image before an OTA fallback):
+             * never reseed over it. */
+            return false;
+        }
+        break;
+    case SECURITY_BOOT_RESTORE_LKG:
+        if (config_transaction_backend_recover_fallback_to_last_known_good(&g_security_backend, NULL) !=
+                CONFIG_TXN_BACKEND_OK ||
+            !security_service_adopt_role(CONFIG_TXN_ROLE_RUNNING))
+        {
+            return false;
+        }
+        security_service_audit_log("security-store", "system", "security-store", true,
+                                   "restored from last-known-good after interrupted write");
+        break;
+    case SECURITY_BOOT_SERVE_LKG_READ_ONLY:
+        if (!security_service_adopt_role(CONFIG_TXN_ROLE_LAST_KNOWN_GOOD))
+        {
+            return false;
+        }
+        break;
+    case SECURITY_BOOT_SERVE_LEGACY_READ_ONLY:
+        g_security_heap_view = security_service_build_boot_image(action);
+        if (g_security_heap_view == NULL)
+        {
+            return false;
+        }
+        g_security_store_view = g_security_heap_view;
+        g_security_store_ready = true;
+        break;
+    case SECURITY_BOOT_RESET_AND_RESEED:
+        /* Mark before erasing, so an interrupted reset can never fall back
+         * to migrating the stale legacy record. */
+        if (!security_state_service_mark_legacy_migrated() ||
+            config_transaction_backend_reset_all(&g_security_backend) != CONFIG_TXN_BACKEND_OK)
+        {
+            return false;
+        }
+        reseeded = true;
+        image = security_service_build_boot_image(action);
+        break;
+    case SECURITY_BOOT_RESET_AND_MIGRATE:
+        /* No marker yet: an interrupted reset or migration retries next boot. */
+        if (config_transaction_backend_reset_all(&g_security_backend) != CONFIG_TXN_BACKEND_OK)
+        {
+            return false;
+        }
+        image = security_service_build_boot_image(action);
+        break;
+    case SECURITY_BOOT_RESEED_CORRUPT:
+        reseeded = true;
+        image = security_service_build_boot_image(action);
+        break;
+    case SECURITY_BOOT_MIGRATE_LEGACY:
+    case SECURITY_BOOT_SEED_FACTORY:
+        image = security_service_build_boot_image(action);
+        break;
+    case SECURITY_BOOT_RETRY_RECOVERY:
+    case SECURITY_BOOT_FAIL:
+    default:
+        return false;
     }
 
     if (image == NULL)
     {
-        return false;
+        const security_service_store_t *store = security_service_store();
+
+        if (store == NULL)
+        {
+            return false;
+        }
+        if (unconfirmed)
+        {
+            return true;
+        }
+        if (!security_state_service_mark_legacy_migrated())
+        {
+            printf("[SECURITY]\tLegacy-migrated marker could not be stored\n");
+            fflush(stdout);
+        }
+        if (security_service_count_enabled_admins(store) > 0u)
+        {
+            return security_service_sync_state_store(store);
+        }
+        image = security_service_allocate_image(store);
+        if (image == NULL)
+        {
+            return false;
+        }
     }
 
-    if (!security_service_ensure_admin_account(image))
+    if (security_service_count_enabled_admins(image) == 0u)
     {
-        vPortFree(image);
-        return false;
-    }
+        if (!security_service_ensure_admin_account(image))
+        {
+            vPortFree(image);
+            return false;
+        }
 
-    printf("[SECURITY]\tInitialized default security store with bootstrap admin user\n");
-    fflush(stdout);
+        printf("[SECURITY]\tInitialized default security store with bootstrap admin user\n");
+        fflush(stdout);
+    }
 
     if (!security_service_commit_store(image))
     {
         vPortFree(image);
         return false;
+    }
+
+    /* The transactional record now exists: the legacy record is stale. A
+     * failed mark only matters if this record is later lost entirely. */
+    if (!security_state_service_mark_legacy_migrated())
+    {
+        printf("[SECURITY]\tLegacy-migrated marker could not be stored\n");
+        fflush(stdout);
     }
 
     if (!security_service_sync_state_store(image))
@@ -826,11 +1028,17 @@ bool security_service_init(void)
         return false;
     }
 
-    security_service_audit_log("certificate-update",
-                               "system",
-                               "device-identity",
-                               true,
-                               "seeded missing local certificate/private key");
+    if (action == SECURITY_BOOT_MIGRATE_LEGACY || action == SECURITY_BOOT_RESET_AND_MIGRATE)
+    {
+        security_service_audit_log("security-store", "system", "security-store", true,
+                                   "migrated legacy store to transactional record");
+    }
+    else
+    {
+        security_service_audit_log("security-store", "system", "security-store", !reseeded,
+                                   reseeded ? "corrupt store replaced by bootstrap store"
+                                            : "bootstrap store created");
+    }
     vPortFree(image);
     return true;
 }
@@ -876,14 +1084,10 @@ bool security_service_seed_device_identity_if_missing(const uint8_t *certificate
         return false;
     }
 
-    memset(image->local_certificate, 0, sizeof(image->local_certificate));
-    memset(image->private_key, 0, sizeof(image->private_key));
-    memcpy(image->local_certificate, certificate, certificate_length);
-    memcpy(image->private_key, private_key, private_key_length);
-    image->local_certificate_length = (uint32_t)certificate_length;
-    image->private_key_length = (uint32_t)private_key_length;
-
-    if (!security_service_commit_store(image))
+    /* No identity exists, so this installs it CONFIRMED (no fallback). */
+    if (!security_store_v2_install_identity(image, certificate, certificate_length,
+                                            private_key, private_key_length) ||
+        !security_service_commit_store(image))
     {
         vPortFree(image);
         return false;
@@ -901,7 +1105,7 @@ bool security_service_set_device_identity(const uint8_t *certificate,
     const security_service_store_t *store = security_service_store();
     security_service_store_t *image = NULL;
 
-    if (store == NULL ||
+    if (store == NULL || ota_boot_window_is_unconfirmed() ||
         certificate == NULL || private_key == NULL ||
         certificate_length == 0u || certificate_length > SECURITY_SERVICE_CERT_MAX_LEN ||
         private_key_length == 0u || private_key_length > SECURITY_SERVICE_KEY_MAX_LEN)
@@ -915,14 +1119,11 @@ bool security_service_set_device_identity(const uint8_t *certificate,
         return false;
     }
 
-    memset(image->local_certificate, 0, sizeof(image->local_certificate));
-    memset(image->private_key, 0, sizeof(image->private_key));
-    memcpy(image->local_certificate, certificate, certificate_length);
-    memcpy(image->private_key, private_key, private_key_length);
-    image->local_certificate_length = (uint32_t)certificate_length;
-    image->private_key_length = (uint32_t)private_key_length;
-
-    if (!security_service_commit_store(image))
+    /* One transaction: the new identity, the retained fallback identity and
+     * the pending generation land together or not at all. */
+    if (!security_store_v2_install_identity(image, certificate, certificate_length,
+                                            private_key, private_key_length) ||
+        !security_service_commit_store(image))
     {
         vPortFree(image);
         return false;
@@ -932,7 +1133,42 @@ bool security_service_set_device_identity(const uint8_t *certificate,
                                "system",
                                "device-identity",
                                true,
-                               "local certificate/private key updated");
+                               image->identity_state == SECURITY_IDENTITY_STATE_PENDING_CONFIRMATION
+                                   ? "local certificate/private key updated; pending confirmation"
+                                   : "local certificate/private key updated");
+    vPortFree(image);
+    return true;
+}
+
+bool security_service_provision_device_identity(const uint8_t *certificate,
+                                                size_t certificate_length,
+                                                const uint8_t *private_key,
+                                                size_t private_key_length)
+{
+    const security_service_store_t *store = security_service_store();
+    security_service_store_t *image = NULL;
+
+    if (store == NULL || ota_boot_window_is_unconfirmed())
+    {
+        return false;
+    }
+
+    image = security_service_allocate_image(store);
+    if (image == NULL)
+    {
+        return false;
+    }
+
+    if (!security_store_v2_provision_identity(image, certificate, certificate_length,
+                                              private_key, private_key_length) ||
+        !security_service_commit_store(image))
+    {
+        vPortFree(image);
+        return false;
+    }
+
+    security_service_audit_log("certificate-update", "system", "device-identity", true,
+                               "local certificate/private key provisioned");
     vPortFree(image);
     return true;
 }
@@ -1007,26 +1243,9 @@ bool security_service_set_trust_list(const uint8_t *trust_list, size_t trust_lis
         return false;
     }
 
-    memset(image->trust_list, 0, sizeof(image->trust_list));
-    image->trust_list_length = (uint32_t)trust_list_length;
-    image->trust_list_version = image->trust_list_version + 1u;
-
-    if (!clearing)
-    {
-        memcpy(image->trust_list, trust_list, trust_list_length);
-    }
-    else
-    {
-        security_service_set_commissioning_flag(image, true);
-    }
-
-    if (!security_service_commit_store(image))
-    {
-        vPortFree(image);
-        return false;
-    }
-
-    if (!security_service_sync_state_store(image))
+    /* Trust list, version and trust generations commit as one record. */
+    if (!security_store_v2_set_trust_list(image, clearing ? NULL : trust_list, clearing ? 0u : trust_list_length) ||
+        !security_service_commit_store(image))
     {
         vPortFree(image);
         return false;
@@ -1041,21 +1260,75 @@ bool security_service_set_trust_list(const uint8_t *trust_list, size_t trust_lis
     return true;
 }
 
-bool security_service_get_trust_list_version(uint32_t *out_version)
+bool security_service_get_config_sequence_floor(uint32_t *out_floor)
 {
     const security_service_store_t *store = security_service_store();
 
-    if (out_version == NULL)
+    if (out_floor == NULL || store == NULL)
     {
         return false;
     }
 
-    if (security_state_service_get_trust_list_version(out_version))
+    *out_floor = store->config_package_sequence_floor;
+    return true;
+}
+
+bool security_service_advance_config_sequence_floor(uint32_t sequence)
+{
+    const security_service_store_t *store = security_service_store();
+    security_service_store_t *image = NULL;
+
+    if (ota_boot_window_is_unconfirmed() || store == NULL ||
+        sequence <= store->config_package_sequence_floor)
+    {
+        return false;
+    }
+
+    image = security_service_allocate_image(store);
+    if (image == NULL)
+    {
+        return false;
+    }
+
+    if (!security_store_v2_advance_config_sequence(image, sequence) ||
+        !security_service_commit_store(image))
+    {
+        vPortFree(image);
+        return false;
+    }
+
+    security_service_audit_log("config-package-sequence",
+                               "system",
+                               "device-configuration",
+                               true,
+                               "signed configuration sequence floor advanced");
+    vPortFree(image);
+    return true;
+}
+
+bool security_service_seed_trust_list_if_empty(const uint8_t *trust_list, size_t trust_list_length)
+{
+    const security_service_store_t *store = security_service_store();
+
+    if (store == NULL || ota_boot_window_is_unconfirmed() ||
+        trust_list == NULL || trust_list_length == 0u)
+    {
+        return false;
+    }
+
+    if (store->trust_list_length > 0u)
     {
         return true;
     }
 
-    if (store == NULL)
+    return security_service_set_trust_list(trust_list, trust_list_length);
+}
+
+bool security_service_get_trust_list_version(uint32_t *out_version)
+{
+    const security_service_store_t *store = security_service_store();
+
+    if (out_version == NULL || store == NULL)
     {
         return false;
     }
@@ -1064,45 +1337,45 @@ bool security_service_get_trust_list_version(uint32_t *out_version)
     return true;
 }
 
-bool security_service_is_commissioning_mode(void)
+bool security_service_get_generations(security_service_generations_t *out_generations)
 {
     const security_service_store_t *store = security_service_store();
-    bool commissioning_mode = true;
 
-    if (security_state_service_get_commissioning_mode(&commissioning_mode))
+    if (out_generations == NULL || store == NULL)
     {
-        return commissioning_mode;
+        return false;
     }
 
-    if (store == NULL)
-    {
-        return true;
-    }
-
-    if (store->trust_list_length == 0u)
-    {
-        return true;
-    }
-
-    return security_service_get_commissioning_flag(store);
+    memset(out_generations, 0, sizeof(*out_generations));
+    out_generations->trust_list_version = store->trust_list_version;
+    out_generations->active_identity_generation = store->active_identity_generation;
+    out_generations->pending_identity_generation = store->pending_identity_generation;
+    out_generations->active_trust_generation = store->active_trust_generation;
+    out_generations->pending_trust_generation = store->pending_trust_generation;
+    out_generations->identity_pending_confirmation =
+        store->identity_state == SECURITY_IDENTITY_STATE_PENDING_CONFIRMATION;
+    out_generations->identity_rotation_result = store->identity_rotation_result;
+    out_generations->store_read_only = g_security_heap_view != NULL ||
+                                       store != config_transaction_backend_payload_view(&g_security_backend,
+                                                                                        CONFIG_TXN_ROLE_RUNNING);
+    return true;
 }
 
-bool security_service_set_commissioning_mode(bool enabled)
+bool security_service_confirm_device_identity(void)
 {
     const security_service_store_t *store = security_service_store();
     security_service_store_t *image = NULL;
+    const bool was_pending =
+        store != NULL && store->identity_state == SECURITY_IDENTITY_STATE_PENDING_CONFIRMATION;
 
-    if (ota_boot_window_is_unconfirmed() || store == NULL)
+    if (store == NULL)
     {
         return false;
     }
 
-    if (!enabled && store->trust_list_length == 0u)
-    {
-        return false;
-    }
-
-    if (security_service_is_commissioning_mode() == enabled)
+    /* Nothing to confirm on an ordinary start: no allocation, no write. */
+    if (!was_pending && !(store->active_identity_generation == 0u && store->pending_identity_generation == 0u &&
+                          store->local_certificate_length > 0u && store->private_key_length > 0u))
     {
         return true;
     }
@@ -1113,20 +1386,172 @@ bool security_service_set_commissioning_mode(bool enabled)
         return false;
     }
 
-    security_service_set_commissioning_flag(image, enabled);
+    if (!security_store_v2_confirm_identity(image))
+    {
+        vPortFree(image);
+        return true;
+    }
+
     if (!security_service_commit_store(image))
     {
         vPortFree(image);
         return false;
     }
 
-    if (!security_service_sync_state_store(image))
+    if (was_pending)
     {
-        vPortFree(image);
+        security_service_audit_log("certificate-update", "system", "device-identity", true,
+                                   "rotated identity confirmed by secure server start");
+    }
+    vPortFree(image);
+    return true;
+}
+
+bool security_service_revert_unconfirmed_identity(void)
+{
+    const security_service_store_t *store = security_service_store();
+    security_service_store_t *image = NULL;
+
+    if (store == NULL || store->identity_state != SECURITY_IDENTITY_STATE_PENDING_CONFIRMATION)
+    {
         return false;
     }
 
+    image = security_service_allocate_image(store);
+    if (image == NULL)
+    {
+        return false;
+    }
+
+    if (!security_store_v2_revert_identity(image) || !security_service_commit_store(image))
+    {
+        vPortFree(image);
+        security_service_audit_log("certificate-update", "system", "device-identity", false,
+                                   "rotated identity failed; fallback restore failed");
+        return false;
+    }
+
+    security_service_audit_log("certificate-update", "system", "device-identity", false,
+                               "rotated identity failed secure server start; previous identity restored");
     vPortFree(image);
+    return true;
+}
+
+const char *security_service_store_boot_action_to_string(void)
+{
+    return security_store_boot_action_to_string(g_security_boot_action);
+}
+
+bool security_service_is_commissioning_mode(void)
+{
+    /* Report the deadline itself, not only the flag, so diagnostics and
+     * endpoint rebuilds never see an expired window as open while the
+     * server loop has not consumed the expiry edge yet. */
+    return g_commissioning_window_open &&
+           security_service_now_us() < g_commissioning_deadline_us;
+}
+
+security_commissioning_result_t security_service_request_commissioning(bool open)
+{
+    const uint64_t now_us = security_service_now_us();
+
+    if (!open)
+    {
+        /* Closing only removes permissive endpoint state and writes no
+         * Flash, so it is allowed in every service/OTA state. */
+        if (!g_commissioning_window_open)
+        {
+            return SECURITY_COMMISSIONING_RESULT_ALREADY_CLOSED;
+        }
+
+        g_commissioning_window_open = false;
+        g_commissioning_deadline_us = 0u;
+        return SECURITY_COMMISSIONING_RESULT_CLOSED;
+    }
+
+    if (g_commissioning_window_open)
+    {
+        /* Repeated administrative calls cannot extend a finite window. An
+         * expired window whose endpoint closure has not been applied yet is
+         * not reopened either: the request fails until the expiry edge has
+         * rebuilt strict endpoints, so no call can bridge two windows. */
+        return now_us < g_commissioning_deadline_us
+                   ? SECURITY_COMMISSIONING_RESULT_ALREADY_OPEN
+                   : SECURITY_COMMISSIONING_RESULT_EXPIRY_PENDING;
+    }
+
+    if (security_service_store() == NULL)
+    {
+        return SECURITY_COMMISSIONING_RESULT_STORE_UNAVAILABLE;
+    }
+
+    if (ota_boot_window_is_unconfirmed())
+    {
+        return SECURITY_COMMISSIONING_RESULT_OTA_UNCONFIRMED;
+    }
+
+    if (now_us > UINT64_MAX - SECURITY_SERVICE_COMMISSIONING_WINDOW_US)
+    {
+        return SECURITY_COMMISSIONING_RESULT_CLOCK_LIMIT;
+    }
+
+    g_commissioning_deadline_us = now_us + SECURITY_SERVICE_COMMISSIONING_WINDOW_US;
+    g_commissioning_window_open = true;
+    return SECURITY_COMMISSIONING_RESULT_OPENED;
+}
+
+bool security_service_commissioning_result_changed(security_commissioning_result_t result)
+{
+    return result == SECURITY_COMMISSIONING_RESULT_OPENED ||
+           result == SECURITY_COMMISSIONING_RESULT_CLOSED;
+}
+
+bool security_service_commissioning_result_succeeded(security_commissioning_result_t result)
+{
+    return security_service_commissioning_result_changed(result) ||
+           result == SECURITY_COMMISSIONING_RESULT_ALREADY_OPEN ||
+           result == SECURITY_COMMISSIONING_RESULT_ALREADY_CLOSED;
+}
+
+const char *security_service_commissioning_result_to_string(security_commissioning_result_t result)
+{
+    switch (result)
+    {
+    case SECURITY_COMMISSIONING_RESULT_OPENED:
+        return "opened";
+    case SECURITY_COMMISSIONING_RESULT_ALREADY_OPEN:
+        return "already open; deadline unchanged";
+    case SECURITY_COMMISSIONING_RESULT_CLOSED:
+        return "closed";
+    case SECURITY_COMMISSIONING_RESULT_ALREADY_CLOSED:
+        return "already closed";
+    case SECURITY_COMMISSIONING_RESULT_STORE_UNAVAILABLE:
+        return "security store unavailable";
+    case SECURITY_COMMISSIONING_RESULT_OTA_UNCONFIRMED:
+        return "ota boot unconfirmed";
+    case SECURITY_COMMISSIONING_RESULT_CLOCK_LIMIT:
+        return "monotonic clock limit";
+    case SECURITY_COMMISSIONING_RESULT_EXPIRY_PENDING:
+        return "previous window expiry pending";
+    default:
+        return "unknown";
+    }
+}
+
+bool security_service_expire_commissioning_window(void)
+{
+    if (!g_commissioning_window_open)
+    {
+        return false;
+    }
+
+    if (security_service_now_us() < g_commissioning_deadline_us)
+    {
+        return false;
+    }
+
+    g_commissioning_window_open = false;
+    g_commissioning_deadline_us = 0u;
     return true;
 }
 
@@ -1148,17 +1573,37 @@ uint32_t security_service_get_failed_login_count(void)
 
 uint32_t security_service_get_trusted_client_count(void)
 {
+    static uint32_t last_count = 0u;
     security_service_blob_view_t trust_list = {0};
     mbedtls_x509_crt certificates;
+    uint8_t *terminated = NULL;
     uint32_t count = 0u;
+    int rc;
 
     if (!security_service_get_trust_list(&trust_list) || trust_list.length == 0u)
     {
+        last_count = 0u;
         return 0u;
     }
 
+    /* mbedTLS recognizes PEM only with its terminating NUL in the length; the
+     * running verifiers add it in the same way. */
+    if (trust_list.data[0] == '-' && trust_list.data[trust_list.length - 1u] != 0u)
+    {
+        terminated = pvPortMalloc(trust_list.length + 1u);
+        if (terminated == NULL)
+        {
+            return last_count;
+        }
+        memcpy(terminated, trust_list.data, trust_list.length);
+        terminated[trust_list.length] = 0u;
+        trust_list.data = terminated;
+        ++trust_list.length;
+    }
+
     mbedtls_x509_crt_init(&certificates);
-    if (mbedtls_x509_crt_parse(&certificates, trust_list.data, trust_list.length) == 0)
+    rc = mbedtls_x509_crt_parse(&certificates, trust_list.data, trust_list.length);
+    if (rc == 0)
     {
         for (const mbedtls_x509_crt *cursor = &certificates; cursor != NULL; cursor = cursor->next)
         {
@@ -1169,13 +1614,17 @@ uint32_t security_service_get_trusted_client_count(void)
         }
     }
     mbedtls_x509_crt_free(&certificates);
-
-    if (count == 0u)
+    if (terminated != NULL)
     {
-        return 1u;
+        vPortFree(terminated);
     }
 
-    return count;
+    /* A memory shortage says nothing about the list: keep the last result. */
+    if (rc != MBEDTLS_ERR_X509_ALLOC_FAILED && rc != MBEDTLS_ERR_PEM_ALLOC_FAILED)
+    {
+        last_count = count;
+    }
+    return last_count;
 }
 
 bool security_service_get_device_certificate_thumbprint(char *buffer, size_t buffer_size)
@@ -1190,7 +1639,25 @@ bool security_service_get_device_certificate_thumbprint(char *buffer, size_t buf
         return false;
     }
 
-    if (mbedtls_sha1(certificate.data, certificate.length, digest) != 0)
+    if (certificate.data[0] == '-')
+    {
+        /* A legacy PEM identity is no longer migrated to DER at boot: hash
+         * the DER that clients receive on the secure channel, not the text. */
+        mbedtls_x509_crt parsed;
+        int rc;
+
+        if (!security_service_parse_device_certificate(&parsed))
+        {
+            return false;
+        }
+        rc = mbedtls_sha1(parsed.raw.p, parsed.raw.len, digest);
+        mbedtls_x509_crt_free(&parsed);
+        if (rc != 0)
+        {
+            return false;
+        }
+    }
+    else if (mbedtls_sha1(certificate.data, certificate.length, digest) != 0)
     {
         return false;
     }
@@ -1202,6 +1669,75 @@ bool security_service_get_device_certificate_thumbprint(char *buffer, size_t buf
     }
     buffer[SECURITY_SERVICE_CERT_THUMBPRINT_LEN] = '\0';
     return true;
+}
+
+bool security_service_get_identity_uri_status(const char *application_uri,
+                                              security_service_identity_uri_status_t *out_status)
+{
+    mbedtls_x509_crt certificate;
+
+    if (application_uri == NULL || out_status == NULL)
+    {
+        return false;
+    }
+
+    memset(out_status, 0, sizeof(*out_status));
+    out_status->result = SECURITY_CERT_URI_MALFORMED;
+    if (!security_service_has_device_identity())
+    {
+        return true;
+    }
+
+    out_status->have_identity = true;
+    /* Stored identities may be PEM: let mbedTLS decode, then read its DER. */
+    if (security_service_parse_device_certificate(&certificate))
+    {
+        out_status->result = security_certificate_check_uri(certificate.raw.p,
+                                                            certificate.raw.len,
+                                                            application_uri,
+                                                            out_status->certificate_uri,
+                                                            sizeof(out_status->certificate_uri));
+        mbedtls_x509_crt_free(&certificate);
+    }
+    return true;
+}
+
+void security_service_report_identity_uri(const char *application_uri)
+{
+    security_service_identity_uri_status_t status;
+    security_service_blob_view_t certificate = {0};
+    uint32_t key;
+
+    if (!security_service_get_identity_uri_status(application_uri, &status) || !status.have_identity ||
+        !security_service_get_device_certificate(&certificate))
+    {
+        return;
+    }
+
+    key = security_store_crc32((const uint8_t *)application_uri, strlen(application_uri)) ^
+          security_store_crc32(certificate.data, certificate.length);
+    if (status.result == SECURITY_CERT_URI_MATCH)
+    {
+        g_identity_uri_reported = false;
+        return;
+    }
+    if (g_identity_uri_reported && g_identity_uri_reported_key == key)
+    {
+        return;
+    }
+
+    g_identity_uri_reported = true;
+    g_identity_uri_reported_key = key;
+    printf("[SECURITY]\tDevice certificate URI (%s, \"%s\") does not match ApplicationUri \"%s\"; "
+           "rotate the identity\n",
+           security_cert_uri_result_to_string(status.result),
+           status.certificate_uri,
+           application_uri);
+    security_service_audit_log("identity-uri-mismatch",
+                               "system",
+                               "device-identity",
+                               false,
+                               security_cert_uri_result_to_string(status.result));
 }
 
 bool security_service_get_device_certificate_not_before(uint32_t *out_epoch_s)
@@ -1278,6 +1814,7 @@ security_auth_result_t security_service_authenticate_user(const char *username,
     security_service_auth_runtime_t *runtime = &g_unknown_auth_runtime;
     uint32_t retry_after_ms = 0u;
     int index;
+    const char *audit_actor;
 
     if (out_role != NULL)
     {
@@ -1299,6 +1836,9 @@ security_auth_result_t security_service_authenticate_user(const char *username,
     {
         runtime = &g_user_auth_runtime[index];
     }
+    /* v0.6.1 D8: an unknown name may be a mistyped password; it is never
+     * logged, persisted or published. */
+    audit_actor = (index >= 0) ? username : AUDIT_JOURNAL_REDACTED_ACTOR;
 
     retry_after_ms = login_backoff_remaining_ms(runtime, now_us);
     if (retry_after_ms > 0u)
@@ -1312,7 +1852,7 @@ security_auth_result_t security_service_authenticate_user(const char *username,
 
         snprintf(details, sizeof(details), "locked retry_after_ms=%" PRIu32, retry_after_ms);
         security_service_note_auth_failure();
-        security_service_audit_log("login", username, "session", false, details);
+        security_service_audit_log("login", audit_actor, "session", false, details);
         return SECURITY_AUTH_RESULT_LOCKED_OUT;
     }
 
@@ -1331,7 +1871,7 @@ security_auth_result_t security_service_authenticate_user(const char *username,
 
         snprintf(details, sizeof(details), "invalid-credentials retry_after_ms=%" PRIu32, backoff_ms);
         security_service_note_auth_failure();
-        security_service_audit_log("login", username, "session", false, details);
+        security_service_audit_log("login", audit_actor, "session", false, details);
         return SECURITY_AUTH_RESULT_INVALID_CREDENTIALS;
     }
 
@@ -1369,6 +1909,56 @@ bool security_service_get_role(const char *username, security_user_role_t *out_r
     return true;
 }
 
+bool security_service_get_account_id(const char *username, uint32_t *out_account_id)
+{
+    const security_service_store_t *store = security_service_store();
+    int index;
+
+    if (store == NULL || username == NULL || out_account_id == NULL)
+    {
+        return false;
+    }
+
+    index = security_service_find_user_index(store, username);
+    if (index < 0)
+    {
+        return false;
+    }
+
+    *out_account_id = g_user_account_id[index];
+    return true;
+}
+
+bool security_service_user_has_factory_password(const char *username)
+{
+    const security_service_store_t *store = security_service_store();
+    int index;
+
+    if (store == NULL || username == NULL)
+    {
+        return false;
+    }
+
+    index = security_service_find_user_index(store, username);
+    if (index < 0)
+    {
+        return false;
+    }
+
+    return security_service_verify_password_record(&store->users[index],
+                                                   (const uint8_t *)SECURITY_SERVICE_DEFAULT_ADMIN_PASSWORD,
+                                                   strlen(SECURITY_SERVICE_DEFAULT_ADMIN_PASSWORD));
+}
+
+void security_service_audit_factory_password_block(const char *actor)
+{
+    security_service_audit_log("factory-password-block",
+                               actor,
+                               "admin-method",
+                               false,
+                               "change the factory password first");
+}
+
 bool security_service_add_user(const char *username,
                                const uint8_t *password,
                                size_t password_length,
@@ -1381,7 +1971,7 @@ bool security_service_add_user(const char *username,
 
     if (ota_boot_window_is_unconfirmed() || store == NULL ||
         !security_service_username_is_valid(username) ||
-        !security_service_password_is_valid(password, password_length) ||
+        !security_service_new_password_is_acceptable(password, password_length) ||
         role < SECURITY_ROLE_VIEWER || role > SECURITY_ROLE_ADMIN)
     {
         return false;
@@ -1414,6 +2004,7 @@ bool security_service_add_user(const char *username,
     }
 
     security_service_reset_user_runtime_by_index(index);
+    security_service_renew_account_id(index);
     vPortFree(image);
     return true;
 }
@@ -1429,7 +2020,7 @@ bool security_service_change_password(const char *username,
     int index;
 
     if (ota_boot_window_is_unconfirmed() || store == NULL ||
-        !security_service_password_is_valid(new_password, new_password_length))
+        !security_service_new_password_is_acceptable(new_password, new_password_length))
     {
         return false;
     }
@@ -1604,6 +2195,7 @@ bool security_service_delete_user(const char *username)
     }
 
     security_service_reset_user_runtime_by_index(index);
+    security_service_renew_account_id(index);
     vPortFree(image);
     return true;
 }

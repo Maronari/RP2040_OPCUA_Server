@@ -17,7 +17,6 @@
 #include "services/config_service.h"
 #include "services/ota_boot_window.h"
 #include "services/security_service.h"
-#include "services/security_state_service.h"
 #include "services/time_service.h"
 
 #define SECURITY_IDENTITY_IMPORT_SERVICE_PACKAGE_MAGIC 0x31444953u /* "SID1" little-endian */
@@ -285,27 +284,6 @@ static security_identity_import_service_result_t security_identity_import_servic
     }
 
     return SECURITY_IDENTITY_IMPORT_RESULT_OK;
-}
-
-/**
- * @brief Computes the next identity-generation counter value: one more than
- * the larger of the snapshot's current active/pending identity generations.
- * @return 1 if @p snapshot is NULL (treated as generation 0 baseline).
- */
-static uint32_t security_identity_import_service_next_generation(const security_state_service_snapshot_t *snapshot)
-{
-    uint32_t current = 0u;
-
-    if (snapshot != NULL)
-    {
-        current = snapshot->active_identity_generation;
-        if (snapshot->pending_identity_generation > current)
-        {
-            current = snapshot->pending_identity_generation;
-        }
-    }
-
-    return current + 1u;
 }
 
 /**
@@ -686,20 +664,17 @@ security_identity_import_service_result_t security_identity_import_service_valid
 }
 
 /**
- * @note Implementation detail not visible from the header contract: if
- * `security_service_set_device_identity()` succeeds but the subsequent
- * `security_state_service_get_snapshot()`/`_set_identity_generations()` call
- * fails, that failure is swallowed (`(void)`-discarded) — the function still
- * reports `SECURITY_IDENTITY_IMPORT_RESULT_OK`/`reboot_required = true`. The
- * new certificate/key are committed either way; only the generation-counter
- * bookkeeping in `security_state_service` may be left stale.
+ * @note v0.6.1: the certificate, private key, retained fallback identity and
+ * pending identity generation commit as one transactional record in
+ * `security_service_set_device_identity()`; there is no second bookkeeping
+ * write that could be left stale. The rotation is confirmed (or reverted once)
+ * by the next secure server start.
  */
 security_identity_import_service_result_t security_identity_import_service_apply_staged(
     security_identity_import_service_report_t *out_report)
 {
     security_identity_import_service_report_t report = {0};
     security_identity_import_package_view_t package_view = {0};
-    security_state_service_snapshot_t snapshot = {0};
     security_identity_import_service_result_t result;
 
     if (ota_boot_window_is_unconfirmed())
@@ -753,14 +728,8 @@ security_identity_import_service_result_t security_identity_import_service_apply
         return report.result;
     }
 
-    if (security_state_service_get_snapshot(&snapshot))
-    {
-        const uint32_t next_generation = security_identity_import_service_next_generation(&snapshot);
-
-        (void)security_state_service_set_identity_generations(snapshot.active_identity_generation,
-                                                              next_generation);
-    }
-
+    /* security_service_set_device_identity() committed the identity, its
+     * fallback and the pending generation as one record. */
     security_identity_import_service_clear_session();
     g_security_identity_import_runtime.last_result = SECURITY_IDENTITY_IMPORT_RESULT_OK;
     report.result = SECURITY_IDENTITY_IMPORT_RESULT_OK;

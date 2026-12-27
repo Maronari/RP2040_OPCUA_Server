@@ -357,7 +357,8 @@ static int sha256_bytes(const uint8_t *input, size_t bytes, uint8_t digest[32]) 
     return result;
 }
 
-static ota_verify_result_t verify_signature(const uint8_t *signed_bytes, const uint8_t *r_bytes,
+static ota_verify_result_t verify_signature(const uint8_t *signed_bytes, size_t signed_size,
+                                            const uint8_t *r_bytes,
                                             const uint8_t *s_bytes, const uint8_t key[65]) {
     uint8_t digest[32];
     mbedtls_ecp_group group;
@@ -372,7 +373,7 @@ static ota_verify_result_t verify_signature(const uint8_t *signed_bytes, const u
     mbedtls_mpi_init(&r);
     mbedtls_mpi_init(&s);
     mbedtls_mpi_init(&half_order);
-    result = sha256_bytes(signed_bytes, OTA_MANIFEST_SIGNED_BYTES, digest);
+    result = sha256_bytes(signed_bytes, signed_size, digest);
     if (result == 0) result = mbedtls_ecp_group_load(&group, MBEDTLS_ECP_DP_SECP256R1);
     if (result == 0) result = mbedtls_ecp_point_read_binary(&group, &point, key, 65u);
     if (result == 0) result = mbedtls_ecp_check_pubkey(&group, &point);
@@ -407,7 +408,7 @@ static ota_verify_result_t authenticate_held(const ota_verifier_policy_t *policy
     if (result != OTA_VERIFY_OK && g_allocator_failed) result = OTA_VERIFY_ALLOCATION_FAILED;
     if (result == OTA_VERIFY_OK) result = parse_manifest(policy, manifest, &view, &key_index);
     if (result == OTA_VERIFY_OK) {
-        result = verify_signature(manifest, view.signature_r, view.signature_s,
+        result = verify_signature(manifest, OTA_MANIFEST_SIGNED_BYTES, view.signature_r, view.signature_s,
                                   policy->public_key_sec1[key_index]);
     }
     if (result == OTA_VERIFY_OK) {
@@ -472,6 +473,41 @@ ota_verify_result_t ota_authenticate_manifest(const ota_verifier_policy_t *immut
         allocator_end();
         ota_verifier_platform_release(arena, arena_bytes);
     }
+    return result;
+}
+
+ota_verify_result_t ota_verify_detached_p256(const uint8_t *signed_bytes, size_t signed_size,
+                                             const uint8_t signature_r[32], const uint8_t signature_s[32],
+                                             const uint8_t public_key_sec1[65],
+                                             const uint8_t *payload, size_t payload_size,
+                                             const uint8_t expected_payload_sha256[32]) {
+    ota_verify_result_t result;
+    uint8_t digest[32];
+    uint8_t *arena = NULL;
+    size_t arena_bytes = 0u;
+
+    if (signed_bytes == NULL || signed_size == 0u || signature_r == NULL || signature_s == NULL ||
+        public_key_sec1 == NULL || public_key_sec1[0] != 0x04u || payload == NULL ||
+        expected_payload_sha256 == NULL) {
+        return OTA_VERIFY_MANIFEST_INVALID;
+    }
+    result = acquire_arena(&arena, &arena_bytes);
+    if (result != OTA_VERIFY_OK) {
+        return result;
+    }
+    /* Signature first: the payload digest is only trusted once the header that
+     * carries it is authenticated. */
+    result = verify_signature(signed_bytes, signed_size, signature_r, signature_s, public_key_sec1);
+    if (result == OTA_VERIFY_OK) {
+        if (sha256_bytes(payload, payload_size, digest) != 0) {
+            result = g_allocator_failed ? OTA_VERIFY_ALLOCATION_FAILED : OTA_VERIFY_IMAGE_HASH_MISMATCH;
+        } else if (memcmp(digest, expected_payload_sha256, sizeof(digest)) != 0) {
+            result = OTA_VERIFY_IMAGE_HASH_MISMATCH;
+        }
+    }
+    wipe_bytes(digest, sizeof(digest));
+    allocator_end();
+    ota_verifier_platform_release(arena, arena_bytes);
     return result;
 }
 

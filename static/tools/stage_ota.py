@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 '''Stage and verify a signed OTA package over OPC UA maintenance methods.'''
 
 import argparse
@@ -579,8 +579,11 @@ async def main_async():
     if args.username and args.password is None:
         args.password = getpass.getpass(f'Password for {args.username}: ')
 
+    # SetFirmwareManifest and ActivateFirmwareUpdate block the device for about
+    # 3 s (ECDSA verify); the default 1 s asyncua watchdog probe would close the
+    # session mid-call, so the probe interval follows the request timeout.
     if args.status_only or args.reboot_only or args.activate:
-        client = Client(url=args.server_url, timeout=args.timeout)
+        client = Client(url=args.server_url, timeout=args.timeout, watchdog_intervall=args.timeout)
         await configure_client_security(client, args)
         if args.username:
             client.set_user(args.username)
@@ -623,7 +626,7 @@ async def main_async():
     print(f'Payload:  {payload_path}')
     print(f'Image:    fw={firmware_version} git={git_hash} version={version_number} crc32=0x{image_crc32:08x}')
 
-    client = Client(url=args.server_url, timeout=args.timeout)
+    client = Client(url=args.server_url, timeout=args.timeout, watchdog_intervall=args.timeout)
     await configure_client_security(client, args)
     if args.username:
         client.set_user(args.username)

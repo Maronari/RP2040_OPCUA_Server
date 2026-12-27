@@ -27,6 +27,7 @@
 #include "services/config_presets.h"
 #include "services/config_reset_service.h"
 #include <services/config_validate_service.h>
+#include <services/config_package_service.h>
 #include "services/config_wire.h"
 #include "services/device_channels.h"
 #include "services/diag_service.h"
@@ -292,6 +293,14 @@ typedef struct
 {
     void *base_context;
     bool secure_channel;
+    /* P1 is bound to the credentials that opened this session. A password
+     * change cannot elevate another already-open factory-password session.
+     * That client must authenticate again to obtain a fresh session context. */
+    bool factory_password_at_login;
+    /* security_service account identity at login (0: none). A deleted and
+     * recreated account of the same name has another identity, so this
+     * session gets no role from it. */
+    uint32_t account_id;
     /* Fixed per-session rejected-call limiter. This belongs to the OPC UA
      * adapter session, never to maintenance service state. */
     bool maintenance_reject_limiter_initialized;
@@ -860,11 +869,8 @@ enum
 #define MODEL_METHOD_CLEAR_CHANNEL_CONFIG "Device.Maintenance.ClearChannelConfig"
 #define MODEL_METHOD_LIST_DRIVERS "Device.Maintenance.ListDrivers"
 #define MODEL_METHOD_LIST_CONFIG_PRESETS "Device.Maintenance.ListConfigPresets"
-/* Deliberately prefixed with MODEL_METHOD_APPLY_CONFIG's own NodeId text
- * ("Device.Maintenance.ApplyConfig") -- model_required_role_for_method()
- * (model_access.c) matches that as a string PREFIX, so this method inherits
- * ApplyConfig's Operator role automatically; no model_access.c change
- * needed. */
+/* Keep this explicit NodeId in model_access.c's exact policy table.  New
+ * methods must not inherit authorization from a text prefix. */
 #define MODEL_METHOD_APPLY_CONFIG_PRESET "Device.Maintenance.ApplyConfigPreset"
 #define MODEL_METHOD_GET_CONFIG_STATE "Device.Maintenance.GetConfigState"
 #define MODEL_METHOD_EXPORT_CONFIG "Device.Maintenance.ExportConfig"
@@ -1321,6 +1327,14 @@ void model_free_session_username(void *base_context);
  *         in addition to an actual role-too-low case.
  */
 bool model_session_has_role(const void *session_context, security_user_role_t required_role);
+/** v0.6.1 P1: true for the lifetime of a session opened with the factory password. */
+bool model_session_has_factory_password(const void *session_context);
+/** @brief v0.6.1 P1: whether this session may call ChangePassword for
+ *         @p username. A session opened with the factory password may only
+ *         replace its own password, must send the old one, and only while the
+ *         account still has the factory password. Other Admin sessions keep
+ *         the administrative reset. */
+bool model_session_may_change_password(const void *session_context, const char *username, size_t old_password_length);
 /** @brief Resolves the session's `security_user_role_t` into @p out_role.
  *  @return false if the session has no username or the service lookup fails. */
 bool model_session_get_role(const void *session_context, security_user_role_t *out_role);
@@ -1363,12 +1377,12 @@ UA_StatusCode model_require_session_role(void *session_context, security_user_ro
 /** @brief `model_require_session_role` specialized to `SECURITY_ROLE_ADMIN`. */
 UA_StatusCode model_require_admin_session(void *session_context, size_t output_size, UA_Variant *output);
 /**
- * @brief Central method-id-to-required-role policy table: maps a maintenance/
- *        security method NodeId to the minimum `security_user_role_t` allowed
- *        to call it (admin-only methods, `Device.Security.*`, maintenance
- *        workflow methods needing Service role, operator-level config
- *        methods, and a Viewer-level default).
- * @return `SECURITY_ROLE_ADMIN` if @p method_id is NULL.
+ * @brief Central method-id-to-required-role policy table: maps each registered
+ *        project method NodeId to the minimum `security_user_role_t` allowed
+ *        to call it, with exact entries for the supported Namespace 0
+ *        condition methods.
+ * @return `SECURITY_ROLE_ADMIN` if @p method_id is NULL or is not explicitly
+ *         authorized by the bounded policy table.
  * @note This and `model_required_role_for_write_kind` are the single
  *       centralized access-policy mapping in the codebase; see
  *       `docs/code/modules/opcua_model.md#access-control`.
@@ -1381,10 +1395,7 @@ security_user_role_t model_required_role_for_write_kind(model_node_kind_t kind);
 /** @brief `model_require_session_role` using the role resolved by
  *         `model_required_role_for_method` for @p method_id. */
 UA_StatusCode model_require_method_role(void *session_context, const UA_NodeId *method_id, size_t output_size, UA_Variant *output);
-/** @brief True for the small fixed set of methods (AddUser, ChangePassword,
- *         SetRole, DisableUser, DeleteUser, ResetMaintenanceJournal) that are
- *         always Admin-only regardless of `model_required_role_for_method`'s
- *         generic prefix rules. */
+/** @brief True when the bounded method policy requires the Admin role. */
 bool model_is_admin_only_method(const UA_NodeId *method_id);
 /**
  * @brief Copies a scalar `UA_String`-typed method-input @p value into
@@ -2492,9 +2503,8 @@ UA_StatusCode model_apply_imported_trust_list(UA_Server *server, const UA_NodeId
  * Same Begin/Write/Abort/Validate/Apply staged-upload pattern for a
  * complete device configuration document (superset of individual channel/
  * network/identity settings), delegating to `config_import_service` and
- * `config_validate_service`. Apply may set `g_pending_actions.reboot_pending`
- * if the imported configuration requires a rebuild
- * (`model_config_requires_server_reboot`). Admin-only, run on `OpcUaTask`.
+ * `config_package_service`. A failed AMB refresh after commit schedules
+ * a server rebuild. Admin-only, run on `OpcUaTask`.
  * @{
  */
 UA_StatusCode model_begin_config_import(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
@@ -2547,8 +2557,8 @@ UA_StatusCode model_self_test(UA_Server *server, const UA_NodeId *session_id, vo
  *         counters (fault code, min-ever-free-heap, etc.) via `diag_service`. */
 UA_StatusCode model_clear_diagnostics(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
 /** @brief `Device.Security.SetTrustList`: one-shot (non-chunked) trust-list
- *         replacement for small trust lists, via
- *         `security_certificate_group_service`. */
+ *         replacement for small trust lists, validated like the chunked import
+ *         via `security_trust_import_service_apply_direct()`. */
 UA_StatusCode model_set_trust_list(UA_Server *server, const UA_NodeId *session_id, void *session_context, const UA_NodeId *method_id, void *method_context, const UA_NodeId *object_id, void *object_context, size_t input_size, const UA_Variant *input, size_t output_size, UA_Variant *output);
 /** @brief `Device.Security.EnterCommissioningMode`: relaxes strict identity/
  *         trust requirements via `security_state_service`, gated by
@@ -2878,9 +2888,6 @@ UA_StatusCode model_build_address_space(UA_Server *server);
  *         public entry point's prototype. See the public header for the
  *         full contract. */
 bool opcua_model_init(const opcua_model_config_t *config);
-/** @brief True if @p certificate's bytes start with the PEM
- *         `"-----BEGIN CERTIFICATE-----"` header (vs. raw DER). */
-bool model_certificate_view_is_pem(const security_service_blob_view_t *certificate);
 /** @brief Clears any previously-set certificate/private-key/trust-list
  *         `UA_ByteString`s on @p config before (re)configuring security,
  *         avoiding a stale identity surviving a reconfigure. */
@@ -2895,12 +2902,7 @@ UA_StatusCode model_configure_server_url(UA_ServerConfig *config, const char *ho
  *         instance URI. */
 UA_StatusCode model_configure_application_uri(UA_ServerConfig *config);
 /**
- * @brief If the device has no identity yet, or has an identity but it is
- *        still in bootstrap PEM form (`model_certificate_view_is_pem`),
- *        seeds a fixed-in-firmware bootstrap self-signed certificate/key via
- *        `security_service_set_device_identity` so the server always has
- *        *some* usable identity to start with, pending a real
- *        identity-rotation.
+ * @brief Seed the bootstrap pair only when no stored identity exists.
  * @note This is the only path that installs `g_bootstrap_device_certificate`;
  *       it is explicitly not a production-quality identity.
  */
