@@ -12,7 +12,8 @@ no UaExpert pass and no hardware power-cut test; both are recorded exceptions.
   `-O2`, mbedTLS assembly and NIST curve optimization. The loader keeps the
   2 s checkpoint limit chosen for v0.6.1; v0.6.0 passed its 1 s limit with
   these options on the reference board.
-- Benchmark builds keep the task statistics table in scratch bank X; the
+- Benchmark builds sort the diagnostic timing samples in place (400 bytes less
+  SRAM) and keep the task statistics table in scratch bank X; the
   16-channel profiles no longer overflow main SRAM. Other images are unchanged.
 - Fixes after the external review of 2026-12-27 (host-tested; not yet run on a
   board):
