@@ -5,66 +5,41 @@ industrial OPC UA device with PSRAM and W5500 Ethernet. The reference target is
 `waveshare_core2350b_16mb_psram8mb`; the default application target is
 `device_profile_basic`.
 
-`v0.5.1` (Driver SDK and Industrial Board Driver Integration) is released at
-tag commit `2881230c2ccbb98b8701730c4de930dc95da30fc`. Its industrial drivers
-are **compile/mock validated, not hardware qualified**; release publication
-does not complete the missing checks recorded in
-[the v0.5.1 release plan](docs/releases/v0.5.1.md).
+## Release Status
+
+[`v0.6.0` — Signed OTA and Recoverable Boot](https://github.com/Maronari/RP2040_OPCUA_Server/releases/tag/v0.6.0)
+is the latest published release. The signed OTA archive and factory UF2 are for
+the Core2350B + W5500 reference configuration. The release adds signed package
+verification, a bounded boot confirmation window, recovery to the previous
+working image, and OPC UA OTA diagnostics.
+
+For migration from `v0.5.2`, install the new loader and initial signed
+image over USB or SWD. Follow the [migration procedure](docs/releases/v0.6.0.md#approved-legacy-client-migration)
+before sending signed OTA updates. The [reference-board verification report](docs/releases/v0.6.0-t6-verification.md)
+records the power-cut tests, package rejection cases, and recovery timing.
+Industrial firmware is compile/mock validated. Industrial hardware
+qualification and manual UaExpert verification remain open.
 
 The current development target is `v0.6.1` (Security and Provisioning Hardening).
 See [the implementation plan](docs/releases/v0.6.1.md),
 [permission matrix](docs/security-permissions.md) and
-[working threat model](docs/security-threat-model.md). The owner confirmed
-v0.6.0 completion on 2026-12-08; it has no separate commit or release SHA.
-Build metadata reports `0.6.1`, but v0.6.1 is not released yet. The
-[verification report](docs/releases/v0.6.1-verification.md) lists the evidence
-and the accepted exceptions: no UaExpert pass and no hardware power-cut test.
+[threat model](docs/security-threat-model.md). Build metadata reports `0.6.1`,
+but v0.6.1 is not released yet. The
+[verification report](docs/releases/v0.6.1-verification.md) lists the evidence,
+the open items and the accepted exceptions for v0.6.1: no UaExpert pass and no
+hardware power-cut test.
 
-The [T0 design freeze](docs/releases/v0.6.0-t0-freeze.md) fixes the signed-OTA
-contracts and checked engineering budgets.
+## Benchmark Baseline
 
-The [T1 native verifier](docs/releases/v0.6.0-t1-verification.md) adds bounded
-signed-manifest/image verification using isolated vendored mbedTLS primitives.
-T2 adds the A/B/C Flash layout, redundant boot metadata and authenticated
-loader recovery. The loader requires an explicitly provisioned verification
-policy. On 2026-12-20 a bench-signed image was installed and confirmed on the
-reference board, and an unhealthy candidate was rolled back.
+The [v0.5.2 reference-board baseline](docs/releases/v0.5.2-baseline.md) records
+two measured profiles. Explicit synthetic benchmark builds cover 1, 4, 8, or
+16 channels at 1 or 10 Hz with independently selectable events and history.
+They preserve the persisted `dev_benchmark` preset. The plaintext endpoint is
+available only in the explicit test profile.
 
-The opt-in [T0 measurement builds and collection procedure](docs/releases/v0.6.0-measurements.md)
-cover startup timestamps, stack observations and a separately guarded RAM
-Flash experiment. Preparation/build success does not establish hardware results.
-
-Production OPC UA startup does not require a DHCP lease or an Ethernet cable. The
-network interface must initialize successfully; an addressless boot uses the
-existing wildcard TCP listener so clients can connect when an address arrives.
-This startup behavior is a prerequisite for OTA readiness measurements, not
-an implemented OTA confirmation policy.
-Explicit synthetic benchmark builds retain their previous lease-inclusive
-startup timing.
-
-The owner confirmed completion of `v0.5.2` on 2026-10-24, with source baseline
-`2a0bcd8027b37e176e3264f739ee70cfb105e64b`. No local `v0.5.2` tag was present.
-Its [measured baseline](docs/releases/v0.5.2-baseline.md) retains two passing
-reference-board profiles and 190 explicit `not-run` cells. Historical manual
-UaExpert evidence remains unrecorded; completion does not assert that check passed.
-See [the v0.5.2 plan](docs/releases/v0.5.2.md) and verification report for details.
-The T3 resource subtree `Device.Diagnostics.OpcUa` adds read-only
-service/admin diagnostics for sessions, secure channels, subscriptions,
-monitored items, Publish requests, event queues, ServiceFault rejections and
-event drops; see [verification status](docs/releases/v0.5.2-verification.md).
-T4 adds explicit test-only synthetic benchmark firmware profiles for 1/4/8/16
-channels at 1/10 Hz, with independent event/history switches and either the
-normal Basic256Sha256/SignAndEncrypt endpoint or an explicitly selected
-plaintext test endpoint. These profiles do not replace or renumber the
-persisted `dev_benchmark` preset.
-T5 measurement semantics and remaining timing-evidence requirements are
-described in [the client measurement guide](docs/releases/v0.5.2-t5-client.md).
-T2 also has a dedicated `resource-exhaustion` reference-board image. It runs
-before configuration, network and OPC UA startup, performs 100 bounded
-fill/fail/free cycles for FreeRTOS Heap and PSRAM, and emits one validated JSON
-record over USB serial. It is a test-only profile and does not write persistent
-configuration. The reference board passed all 100 Heap and 100 PSRAM cycles on
-2026-10-11; this result does not qualify the industrial board.
+The test-only `resource-exhaustion` image runs before configuration, network
+and OPC UA startup. The reference board passed 100 bounded fill/fail/free
+cycles each for FreeRTOS Heap and PSRAM.
 
 ## What The Firmware Already Implements
 
@@ -77,7 +52,8 @@ configuration. The reference board passed all 100 Heap and 100 PSRAM cycles on
   security-state persistence.
 - DI/AMB-oriented asset and maintenance model with a persisted maintenance
   journal from `v0.3.3`.
-- OTA Flash layout, redundant boot state and bounded signed image verification.
+- Signed OTA with an A/B/C Flash layout, redundant boot state, bounded health
+  confirmation, and authenticated fallback.
 - Build-time generated configuration export and OTA/layout manifests.
 - A bounded, manager-owned multi-channel runtime with coherent typed snapshots,
   Unix-microsecond source timestamps, explicit driver lifecycle/capabilities,
@@ -111,8 +87,7 @@ configuration. The reference board passed all 100 Heap and 100 PSRAM cycles on
   with the payload metadata for upload and verification. Use a separate
   `stage_ota.py --activate` request to commit the verified candidate and
   schedule a reboot. Both signed-manifest attachment and activation require
-  an authenticated Admin session over a secure channel. Production signing
-  and provisioning remain release gates.
+  an authenticated Admin session over a secure channel.
 - v0.6.1: remote configuration import accepts a signed
   `RP2CFG01` package (`sign_config.py sign`, then
   `stage_config.py import --package`) bound to the device's
@@ -153,10 +128,12 @@ configuration. The reference board passed all 100 Heap and 100 PSRAM cycles on
   entry for the current user, verified before the key is written); `rotate_identity.py import` refuses a mismatched certificate
   before upload. See
   [the ApplicationUri design](docs/releases/v0.6.1-application-uri-design.md).
-
-The [T5 packaging and signing report](docs/releases/v0.6.0-t5-verification.md)
-describes the generated factory and OTA artifacts, build provenance, and
-the GitHub protections required before production signing.
+- Production OPC UA startup requires successful network interface initialization.
+  The wildcard TCP listener can start before an Ethernet link or a DHCP lease is
+  available. Synthetic benchmark profiles retain lease-inclusive startup timing.
+- The [T5 packaging and signing report](docs/releases/v0.6.0-t5-verification.md)
+  documents the factory and OTA artifacts, build provenance, and required GitHub
+  protections.
 - Alarm history is not persisted to Flash (live OPC UA events only); OPC UA
   Part 11 Historical Event Access is scheduled for v0.8.1. A structural
   configuration transaction always triggers a full controlled OPC UA server

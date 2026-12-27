@@ -113,7 +113,9 @@ enum {
  * on the reference board, so a 1 s production limit rejected every signed
  * image (v0.6.0-t2-verification.md; reproduced with a provisioned loader on
  * 2026-12-20).  2 s keeps 0.4 s of margin and stays half of the 4 s hardware
- * watchdog that bounds a hung verification. */
+ * watchdog that bounds a hung verification.  Those figures are from builds
+ * without the verifier options of ota/cmake/verifier.cmake; with them v0.6.0
+ * passed a 1 s limit on the board (v0.6.0-t6-verification.md). */
 #define BOOTLOADER_VERIFY_CHECKPOINT_US UINT64_C(2000000)
 
 typedef struct {

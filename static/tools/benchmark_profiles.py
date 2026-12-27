@@ -12,6 +12,7 @@ from pathlib import Path
 import sys
 
 from validate_benchmark_contract import REQUIRED_AXES, validate_contract
+from verify_version_integrity import parse_authoritative_version
 
 CONTRACT = Path(__file__).resolve().parents[1] / "benchmarks/v0.5.2/measurement-contract.json"
 MAX_BYTES = 1024 * 1024
@@ -62,12 +63,12 @@ def cmake_settings(profile: dict) -> dict:
     }
 
 
-def verify_export(profile: dict, document: dict) -> None:
+def verify_export(profile: dict, document: dict, *, expected_version: str = "0.5.2") -> None:
     def require(value: bool, message: str) -> None:
         if not value:
             raise ValueError(message)
 
-    require(document["device"]["fwRevision"] == "0.5.2", "firmware revision mismatch")
+    require(document["device"]["fwRevision"] == expected_version, "firmware revision mismatch")
     require(document["mqtt"]["enabled"] is False, "MQTT workload must be disabled")
     for key in ("enableHeapDiagnostics", "enableTaskDiagnostics"):
         require(document["diagnostics"][key] is True, f"diagnostics.{key} mismatch")
@@ -95,13 +96,13 @@ def verify_export(profile: dict, document: dict) -> None:
             require(channel.get(key) == value, f"slot {slot}: {key} mismatch")
 
 
-def verify_metadata(profile: dict, document: dict) -> None:
+def verify_metadata(profile: dict, document: dict, *, expected_version: str = "0.5.2") -> None:
     for key in ("profileSchemaVersion", "profileId", *REQUIRED_AXES):
         if type(document.get(key)) is not type(profile[key]) or document.get(key) != profile[key]:
             raise ValueError(f"build metadata {key} mismatch")
     if document.get("testOnly") is not True or document.get("driverPack") != "base":
         raise ValueError("build metadata must identify test-only base firmware")
-    if document.get("firmwareVersion") != "0.5.2":
+    if document.get("firmwareVersion") != expected_version:
         raise ValueError("build metadata firmware version mismatch")
 
 
@@ -110,6 +111,7 @@ def main() -> int:
     parser.add_argument("--profile-id")
     parser.add_argument("--verify-export", type=Path)
     parser.add_argument("--verify-metadata", type=Path)
+    parser.add_argument("--source-dir", type=Path, help="Verify artifacts against this source tree's firmware version")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     try:
@@ -117,13 +119,14 @@ def main() -> int:
             raise ValueError("verification requires --profile-id")
         if args.profile_id:
             profile = select(args.profile_id)
+            version = parse_authoritative_version(args.source_dir)[0] if args.source_dir else "0.5.2"
             result = {**profile, "cmakeSettings": cmake_settings(profile),
                       "hardwareState": "not-run"}
             if args.verify_export:
-                verify_export(profile, read_json(args.verify_export))
+                verify_export(profile, read_json(args.verify_export), expected_version=version)
                 result["exportConfigMatches"] = True
             if args.verify_metadata:
-                verify_metadata(profile, read_json(args.verify_metadata))
+                verify_metadata(profile, read_json(args.verify_metadata), expected_version=version)
                 result["buildMetadataMatches"] = True
         else:
             result = {"profileSchemaVersion": 1, "profiles": profiles()}
