@@ -7,27 +7,31 @@ industrial OPC UA device with PSRAM and W5500 Ethernet. The reference target is
 
 ## Release Status
 
-[`v0.6.0` — Signed OTA and Recoverable Boot](https://github.com/Maronari/RP2040_OPCUA_Server/releases/tag/v0.6.0)
+[`v0.6.1` — Security and Provisioning Hardening](https://github.com/Maronari/RP2040_OPCUA_Server/releases/tag/v0.6.1)
 is the latest published release. The signed OTA archive and factory UF2 are for
-the Core2350B + W5500 reference configuration. The release adds signed package
-verification, a bounded boot confirmation window, recovery to the previous
-working image, and OPC UA OTA diagnostics.
+the Core2350B + W5500 reference configuration. The release adds an enforced
+permission matrix, a factory-password block, a bounded commissioning window,
+recoverable identity and trust rotation, signed configuration packages and a
+persistent audit journal.
+
+**The published 0.6.1 image has not run on a board yet.** Board evidence comes
+from earlier builds of the same branch. Test it on a bench before installing it
+on devices in service. The
+[verification report](docs/releases/v0.6.1-verification.md) lists the evidence,
+the open items and the accepted exceptions: no UaExpert pass and no hardware
+power-cut test. See also the [permission matrix](docs/security-permissions.md)
+and the [threat model](docs/security-threat-model.md).
+
+[`v0.6.0` — Signed OTA and Recoverable Boot](https://github.com/Maronari/RP2040_OPCUA_Server/releases/tag/v0.6.0)
+added signed package verification, a bounded boot confirmation window, recovery
+to the previous working image, and OPC UA OTA diagnostics.
 
 For migration from `v0.5.2`, install the new loader and initial signed
 image over USB or SWD. Follow the [migration procedure](docs/releases/v0.6.0.md#approved-legacy-client-migration)
-before sending signed OTA updates. The [reference-board verification report](docs/releases/v0.6.0-t6-verification.md)
+before sending signed OTA updates. The [v0.6.0 reference-board verification report](docs/releases/v0.6.0-t6-verification.md)
 records the power-cut tests, package rejection cases, and recovery timing.
 Industrial firmware is compile/mock validated. Industrial hardware
 qualification and manual UaExpert verification remain open.
-
-The current development target is `v0.6.1` (Security and Provisioning Hardening).
-See [the implementation plan](docs/releases/v0.6.1.md),
-[permission matrix](docs/security-permissions.md) and
-[threat model](docs/security-threat-model.md). Build metadata reports `0.6.1`,
-but v0.6.1 is not released yet. The
-[verification report](docs/releases/v0.6.1-verification.md) lists the evidence,
-the open items and the accepted exceptions for v0.6.1: no UaExpert pass and no
-hardware power-cut test.
 
 ## Benchmark Baseline
 

@@ -2,10 +2,12 @@
 
 Annotated tag SHAs are reported as the target commit.
 
-## v0.6.1 (unreleased)
+## v0.6.1 — Security and Provisioning Hardening
 
-Build metadata reports `0.6.1`. Evidence, ROADMAP status and open items are in
-`docs/releases/v0.6.1-verification.md`. By owner decision (2026-12-27) there is
+Published 2026-12-27 from `0a395caae59e86d803e74a7f98911be2da294cdb`.
+[Release notes and signed archive](https://github.com/Maronari/RP2040_OPCUA_Server/releases/tag/v0.6.1).
+The published image has not run on a board yet. Evidence, ROADMAP status and
+open items are in `docs/releases/v0.6.1-verification.md`. By owner decision (2026-12-27) there is
 no UaExpert pass and no hardware power-cut test; both are recorded exceptions.
 
 - Merge the published v0.6.0 (`be422b8`): the loader verifier is built with
