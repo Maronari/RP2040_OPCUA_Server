@@ -26,6 +26,15 @@
 #define DIAG_SAMPLING_SCRATCH_SECTION
 #endif
 
+/* The largest synthetic benchmark images have no room left in main SRAM.
+ * They keep the 768-byte task table in the unused part of scratch bank X
+ * (core 1 has no stack there); other images are laid out as before. */
+#if defined(PICO_ON_DEVICE) && RP2_BENCHMARK_PROFILE_ENABLED
+#define DIAG_TASK_RUNTIME_SECTION __scratch_x("diag_task_runtime")
+#else
+#define DIAG_TASK_RUNTIME_SECTION
+#endif
+
 #define DIAG_SERVICE_LOCK_TIMEOUT_TICKS pdMS_TO_TICKS(10u)
 #define DIAG_SERVICE_NATIVE_RUNTIME_MODULUS_MS (UINT64_C(1) << 32u)
 
@@ -83,7 +92,7 @@ static struct
 
 static size_t g_legacy_task_count;
 static diag_task_ingress_t g_task_ingress[DIAG_SERVICE_MAX_SNAPSHOT_TASKS];
-static diag_task_runtime_state_t g_task_runtime[DIAG_SERVICE_MAX_SNAPSHOT_TASKS];
+static diag_task_runtime_state_t DIAG_TASK_RUNTIME_SECTION g_task_runtime[DIAG_SERVICE_MAX_SNAPSHOT_TASKS];
 static bool g_task_capacity_exceeded;
 
 static char g_reset_cause[DIAG_SERVICE_RESET_CAUSE_MAX_LEN];
