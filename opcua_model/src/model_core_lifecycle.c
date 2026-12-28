@@ -71,6 +71,8 @@
  */
 #include "opcua_model_internal.h"
 #include "services/ota_boot_window.h"
+#include "services/supervision_service.h"
+#include "services/mqtt_recovery.h"
 
 #include "services/benchmark_timing.h"
 #include "services/ota_measurement.h"
@@ -334,73 +336,74 @@ static void model_config_service_restart_callback(const device_profile_config_t 
     g_pending_actions.restart_pending = true;
 }
 
-/* Implementation note: the two PSRAM scratch buffers are allocated
- * independently and idempotently (skipped if already non-NULL, so repeated
- * init calls are safe), but only the history sample buffer's failure path
- * rolls back the maintenance-export payload allocation made earlier in the
- * same call — a partial-success state (payload allocated, history buffer
- * not) must never be left in the context on a false return. Also called a
- * second time, re-entrantly from model_core_task on OpcUaTask (v0.5.0 T6),
- * to reset pending-actions/PubSub-runtime state before a controlled
- * restart's rebuild -- both PSRAM allocations are no-ops by then. */
-bool model_core_init(const opcua_model_config_t *config)
+#ifdef UA_ENABLE_PUBSUB
+/* OpcUaTask only. Never rebuild a partial object graph or reconnect from
+ * a transport callback. Reuse the same writer ids after the loop drains. */
+static void model_poll_mqtt(UA_Server *server, mqtt_recovery_t *retry, uint32_t now, bool online)
 {
-#ifdef UA_ENABLE_HISTORIZING
-    bool maintenance_export_payload_allocated = false;
+    if (!g_model_pubsub.configured)
+        return;
+    if (g_model_pubsub.active && (!online || g_model_pubsub.failed))
+    {
+        g_model_pubsub.active = false;
+        UA_Server_disableAllPubSubComponents(server);
+        mqtt_recovery_failed(retry, now);
+    }
+    if (g_model_pubsub.active || !online || !mqtt_recovery_due(retry, now))
+        return;
+    g_model_pubsub.failed = false;
+    const UA_StatusCode status = UA_Server_enableAllPubSubComponents(server);
+    if (status != UA_STATUSCODE_GOOD || g_model_pubsub.failed)
+    {
+        UA_Server_disableAllPubSubComponents(server);
+        mqtt_recovery_failed(retry, now);
+        printf("[OPC UA]\tFailed to enable PubSub components: 0x%x (%s)\n",
+               status, UA_StatusCode_name(status));
+        return;
+    }
+    g_model_pubsub.active = true;
+    mqtt_recovery_started(retry, now);
+    log_opcua_heap("PubSub enabled");
+    ua_port_alloc_log_stats("PubSub enabled");
+}
 #endif
 
-    if (config == NULL)
+static bool model_prepare_optional_buffers(void)
+{
+    if (!psram_allocator_is_ready())
     {
+        printf("[OPC UA]\tMaintenance export scratch requires PSRAM\n");
         return false;
     }
-
-    if (g_model_maintenance_export_payload == NULL)
+    if (!g_model_maintenance_export_payload)
     {
-        if (!psram_allocator_is_ready())
-        {
-            printf("[OPC UA]\tMaintenance export scratch requires PSRAM\n");
-            fflush(stdout);
-            return false;
-        }
-
         g_model_maintenance_export_payload =
             (char *)psram_malloc(MODEL_MAINTENANCE_EXPORT_PAYLOAD_CAPACITY);
-        if (g_model_maintenance_export_payload == NULL)
-        {
+        if (!g_model_maintenance_export_payload)
             printf("[OPC UA]\tMaintenance export scratch allocation failed (%u bytes)\n",
                    (unsigned)MODEL_MAINTENANCE_EXPORT_PAYLOAD_CAPACITY);
-            fflush(stdout);
-            return false;
-        }
-
-#ifdef UA_ENABLE_HISTORIZING
-        maintenance_export_payload_allocated = true;
-#endif
     }
-
 #ifdef UA_ENABLE_HISTORIZING
-    if (g_model_history_read_sample_buffer == NULL)
-    {
-        /* Bounded to the frozen per-call HistoryRead cap (v0.4.3), not the
-         * per-channel retention capacity: a single HistoryReadRaw call never
-         * returns more than HISTORY_SERVICE_MAX_RETURN_COUNT samples for one
-         * node (see model_history.c), so this scratch buffer only needs to
-         * hold that many, with the rest of a channel's retained window paged
-         * through bounded continuation points. */
+    if (!g_model_history_read_sample_buffer)
         g_model_history_read_sample_buffer = (history_service_channel_sample_t *)psram_malloc(
             HISTORY_SERVICE_MAX_RETURN_COUNT * sizeof(*g_model_history_read_sample_buffer));
-        if (g_model_history_read_sample_buffer == NULL)
-        {
-            if (maintenance_export_payload_allocated)
-            {
-                psram_free(g_model_maintenance_export_payload);
-                g_model_maintenance_export_payload = NULL;
-            }
-
-            return false;
-        }
-    }
+    if (!g_model_history_read_sample_buffer)
+        return false;
 #endif
+    return g_model_maintenance_export_payload != NULL;
+}
+
+bool model_core_init(const opcua_model_config_t *config)
+{
+    if (config == NULL)
+        return false;
+    /* Missing scratch is local to the corresponding adapter. The
+     * candidate must still meet the original OTA health requirements. */
+    if (!model_prepare_optional_buffers() && ota_boot_window_is_unconfirmed())
+    {
+        ota_boot_window_publish(OTA_BOOT_HEALTH_OPCUA, OTA_BOOT_HEALTH_FAILED, 1u);
+        return false;
+    }
 
     g_model_config = *config;
     g_pending_actions.reboot_pending = false;
@@ -1085,8 +1088,8 @@ void model_bind_open62541_allocators(void)
  * Every fatal step below follows the same fail-fast pattern: log the
  * open62541 UA_StatusCode, release whatever has been allocated so far
  * (UA_ServerConfig_clear(config) before UA_Server_newWithConfig succeeds,
- * model_context_delete_server(server) after), then vTaskDelete(NULL) — there
- * is no retry or degraded-mode path once server construction has begun. This
+ * model_context_delete_server(server) after), then vTaskDelete(NULL). Optional
+ * scratch buffers and PubSub failures degrade independently. This
  * applies identically whether construction is cold boot's or a v0.5.0 T6
  * restart's rebuild -- see the `for (;;)` loop below: it is the same code
  * either way, so a rebuild failure is handled the same way a cold-boot
@@ -1124,7 +1127,7 @@ void model_core_task(void *argument)
      * to false the moment a build succeeds, so a later, unrelated failure
      * still gets its own retry. */
     bool address_space_rollback_attempted = false;
-    TickType_t next_psram_stats_tick = 0;
+    TickType_t last_psram_stats_tick = 0;
     TickType_t last_diag_snapshot_tick = 0;
     model_event_runtime_state_t event_runtime_state = {0};
     (void)argument;
@@ -1145,8 +1148,11 @@ void model_core_task(void *argument)
      * Production and measurement builds intentionally proceed without DHCP. */
     while (!network_manager_is_ready())
     {
+        (void)supervision_report(SUPERVISION_OPCUA, true);
         vTaskDelay(pdMS_TO_TICKS(100));
     }
+    /* End benchmark-only lease waiting with one bounded build interval. */
+    (void)supervision_begin_opcua_restart();
 #endif
     network_manager_get_status(&network_status);
     if (!network_status.initialized)
@@ -1302,8 +1308,8 @@ void model_core_task(void *argument)
                    status,
                    UA_StatusCode_name(status));
             fflush(stdout);
-            UA_ServerConfig_clear(config);
-            vTaskDelete(NULL);
+            config->pubsubEnabled = false;
+            g_model_pubsub.failed = true;
         }
     }
 #endif
@@ -1597,11 +1603,11 @@ void model_core_task(void *argument)
                    status,
                    UA_StatusCode_name(status));
             fflush(stdout);
-            model_context_delete_server(server);
-            vTaskDelete(NULL);
+            UA_Server_disableAllPubSubComponents(server);
+            g_model_pubsub.failed = true;
         }
-
-        log_opcua_heap("PubSub configured");
+        else
+            log_opcua_heap("PubSub configured");
     }
 #endif
 
@@ -1665,25 +1671,11 @@ void model_core_task(void *argument)
     log_opcua_heap("Server startup complete");
     ua_port_alloc_log_stats("Server startup complete");
     ua_port_alloc_log_stats("Runtime allocation mode");
-    next_psram_stats_tick = xTaskGetTickCount() + pdMS_TO_TICKS(30000u);
+    last_psram_stats_tick = xTaskGetTickCount();
 
 #ifdef UA_ENABLE_PUBSUB
-    if (g_model_pubsub.configured)
-    {
-        status = UA_Server_enableAllPubSubComponents(server);
-        if (status != UA_STATUSCODE_GOOD)
-        {
-            printf("[OPC UA]\tFailed to enable PubSub components: 0x%x (%s)\n",
-                   status,
-                   UA_StatusCode_name(status));
-            fflush(stdout);
-            model_context_delete_server(server);
-            vTaskDelete(NULL);
-        }
-
-        log_opcua_heap("PubSub enabled");
-        ua_port_alloc_log_stats("PubSub enabled");
-    }
+    mqtt_recovery_t mqtt = {0};
+    model_poll_mqtt(server, &mqtt, xTaskGetTickCount(), network_status.has_ipv4);
 #endif
 
 #ifdef UA_ENABLE_SUBSCRIPTIONS_EVENTS
@@ -1772,11 +1764,16 @@ void model_core_task(void *argument)
         {
             model_sample_resource_diagnostics(server);
             model_refresh_resource_diagnostics(server);
+            network_manager_status_t late_network_status = {0};
+            network_manager_get_status(&late_network_status);
+#ifdef UA_ENABLE_PUBSUB
+            model_poll_mqtt(server, &mqtt, diag_now, late_network_status.has_ipv4);
+#endif
+            if (!late_network_status.has_ipv4 ||
+                strcmp(network_status.ipv4_address, late_network_status.ipv4_address) != 0)
+                discovery_url_update_pending = true;
             if (discovery_url_update_pending)
             {
-                network_manager_status_t late_network_status = {0};
-
-                network_manager_get_status(&late_network_status);
                 if (late_network_status.initialized && late_network_status.has_ipv4 &&
                     late_network_status.ipv4_address[0] != '\0')
                 {
@@ -1792,6 +1789,7 @@ void model_core_task(void *argument)
                                                     &late_network_status,
                                                     g_model_config.port) == UA_STATUSCODE_GOOD)
                     {
+                        network_status = late_network_status;
                         discovery_url_update_pending = false;
                     }
                 }
@@ -1799,11 +1797,12 @@ void model_core_task(void *argument)
             last_diag_snapshot_tick = diag_now;
         }
 
-        if (xTaskGetTickCount() >= next_psram_stats_tick)
+        if ((TickType_t)(diag_now - last_psram_stats_tick) >= pdMS_TO_TICKS(30000u))
         {
             log_opcua_heap("Periodic runtime");
             ua_port_alloc_log_stats("Periodic runtime");
-            next_psram_stats_tick = xTaskGetTickCount() + pdMS_TO_TICKS(30000u);
+            last_psram_stats_tick = diag_now;
+            (void)model_prepare_optional_buffers();
         }
 
         /* Fail closed if a committed RUNNING configuration has diverged from
@@ -1822,6 +1821,14 @@ void model_core_task(void *argument)
         }
 
         UA_UInt16 wait_ms = UA_Server_run_iterate(server, false);
+        bool degraded = !g_model_maintenance_export_payload;
+#ifdef UA_ENABLE_HISTORIZING
+        degraded |= !g_model_history_read_sample_buffer;
+#endif
+#ifdef UA_ENABLE_PUBSUB
+        degraded |= model_pubsub_requested() && (!g_model_pubsub.active || g_model_pubsub.failed);
+#endif
+        (void)supervision_report(SUPERVISION_OPCUA, degraded);
         ota_boot_window_publish(OTA_BOOT_HEALTH_OPCUA, OTA_BOOT_HEALTH_READY, 0u);
 #if FIRMWARE_OTA_MEASUREMENT
         if (!first_iteration_completed)
@@ -1884,6 +1891,7 @@ void model_core_task(void *argument)
         /* See model_shutdown_deadline_timer_cb()'s doc comment: a hard
          * fallback for UA_Server_run_shutdown()'s open62541-internal
          * reconnect livelock. */
+        (void)supervision_begin_opcua_restart();
         TimerHandle_t shutdown_deadline = model_get_shutdown_deadline_timer();
         if (shutdown_deadline != NULL)
         {

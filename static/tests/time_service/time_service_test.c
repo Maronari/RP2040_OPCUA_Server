@@ -66,7 +66,8 @@ void time_service_test_unlock_tcpip_core(void)
     --g_core_lock_depth;
 }
 
-TickType_t xTaskGetTickCount(void) { return 0u; }
+static TickType_t ticks;
+TickType_t xTaskGetTickCount(void) { return ticks; }
 void vTaskDelayUntil(TickType_t *previous_wake_time, TickType_t time_increment)
 {
     (void)previous_wake_time;
@@ -149,6 +150,8 @@ void sntp_setservername(uint8_t idx, const char *server)
     g_sntp_server_name = server; /* lwIP stores the pointer, not the string */
 }
 
+static bool no_pcb;
+uint8_t sntp_enabled(void) { assert(g_core_lock_depth > 0); return !no_pcb; }
 void sntp_init(void)
 {
     assert(g_critical_depth == 0 && g_core_lock_depth > 0);
@@ -352,7 +355,26 @@ static void test_sntp_runs_under_the_core_lock_with_a_persistent_name(void)
 int main(void)
 {
     test_cold_boot_is_bad_until_sntp();
+    boot(false);
+    g_network_ready = true;
+    no_pcb = true;
+    time_service_refresh();
+    assert(!status().sntp_started && !time_service_request_sync_now());
+    no_pcb = false;
+    time_service_refresh();
+    assert(status().sntp_started);
     test_rejected_time_is_not_a_sync();
+    ticks = UINT32_MAX - 1000;
+    g_rtc_accepts_time = true;
+    set_system_time(1789303884u);
+    ticks += 1799999;
+    time_service_refresh();
+    assert(status().synchronized);
+    ++ticks;
+    time_service_refresh();
+    assert(status().quality == SERVICE_QUALITY_UNCERTAIN && !status().synchronized);
+    set_system_time(1789305684u);
+    assert(status().quality == SERVICE_QUALITY_GOOD);
     test_losing_the_rtc_drops_synchronized();
     test_warm_rtc_is_uncertain();
     test_sync_survives_concurrent_refresh();

@@ -20,6 +20,10 @@ GENERIC = """\
 """
 
 INDUSTRIAL = GENERIC + """\
+10031000 T tps3851_watchdog_driver_enable
+10032000 T tps3851_watchdog_driver_kick
+10033000 T board_diagnostics_sample
+10034000 T board_diagnostics_health
 10030000 T native_ads8688_start
 10030100 T native_ad5422_start
 10030200 T native_max22190_start
@@ -59,7 +63,7 @@ def main() -> int:
     assert "PASS" in module.check("industrial", module.parse_nm(INDUSTRIAL))
 
     # A base ELF with any industrial driver leaked in fails, whichever one.
-    for leaked in ("10000000 T native_max22190_read", "10000000 t rp2350_pio_edge_counter_start",
+    for leaked in ("10000000 T tps3851_watchdog_driver_kick", "10000000 T native_max22190_read", "10000000 t rp2350_pio_edge_counter_start",
                    "10000000 T board_diagnostics_collect", "10000000 R g_industrial_profile"):
         expect_fail(module, "base", GENERIC + leaked + "\n", "base ELF links industrial-only symbols")
 

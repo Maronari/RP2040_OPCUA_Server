@@ -414,7 +414,9 @@ static bool configure_netif(w5x00_ethernet_driver_t *driver)
         netif_set_link_callback(&driver->netif, netif_link_callback);
         netif_set_status_callback(&driver->netif, netif_status_callback);
         netif_set_default(&driver->netif);
-        netif_set_link_up(&driver->netif);
+        const uint8_t phy = getPHYCFGR();
+        if (phy != 0xffu && (phy & PHYCFGR_LNK_ON))
+            netif_set_link_up(&driver->netif);
         netif_set_up(&driver->netif);
     }
     UNLOCK_TCPIP_CORE();
@@ -1196,6 +1198,26 @@ bool w5x00_ethernet_driver_init(w5x00_ethernet_driver_t *driver, const uint8_t m
 
     driver->initialized = true;
     return true;
+}
+
+void w5x00_ethernet_driver_refresh_link(w5x00_ethernet_driver_t *driver)
+{
+    if (!driver || !driver->initialized || !w5x00_macraw_lock(driver))
+        return;
+    const uint8_t phy = getPHYCFGR();
+    w5x00_macraw_unlock(driver);
+    /* Never acquire the core lock under MACRAW. Link-up also tells
+     * lwIP to revalidate any previous DHCP lease. */
+    const bool up = phy != 0xffu && (phy & PHYCFGR_LNK_ON);
+    LOCK_TCPIP_CORE();
+    if (up != (netif_is_link_up(&driver->netif) != 0))
+    {
+        if (up)
+            netif_set_link_up(&driver->netif);
+        else
+            netif_set_link_down(&driver->netif);
+    }
+    UNLOCK_TCPIP_CORE();
 }
 
 bool w5x00_ethernet_driver_start_dhcp(w5x00_ethernet_driver_t *driver)

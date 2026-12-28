@@ -17,6 +17,7 @@
 #include "drivers/native_channel_driver.h"
 
 #include "hardware/gpio.h"
+#include "drivers/industrial_board_pins.h"
 
 #define NATIVE_GPIO_SOURCE_INVERT (1u << 0u)
 #define NATIVE_GPIO_SOURCE_PULLUP (1u << 1u)
@@ -32,6 +33,10 @@ bool native_gpio_input_source_is_valid(uint8_t source_index, uint8_t source_flag
 {
     const uint8_t allowed = NATIVE_GPIO_SOURCE_INVERT | NATIVE_GPIO_SOURCE_PULLUP | NATIVE_GPIO_SOURCE_PULLDOWN;
 
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+    if (INDUSTRIAL_SUPERVISION_PIN(source_index))
+        return false;
+#endif
     return source_index < NUM_BANK0_GPIOS && (source_flags & (uint8_t)~allowed) == 0u &&
            ((source_flags & NATIVE_GPIO_SOURCE_PULLUP) == 0u ||
             (source_flags & NATIVE_GPIO_SOURCE_PULLDOWN) == 0u);

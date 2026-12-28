@@ -1,28 +1,11 @@
 # Flash storage ownership
 
-The generated OTA layout is authoritative. For the 16 MiB reference target,
-Bank A is `0x010000+0x7a4000`, Bank B is `0x7b4000+0x7a4000`, the reserved
-maintenance-journal region is `0xf58000+0x8000`, and the reserved per-channel
-history region is `0xf60000+0x20000`. Configuration begins at `0xf80000`
-(unchanged from v0.4.2); identity, trust, security-state, and OTA-state
-regions retain their v0.3.2 offsets. As of v0.5.0, the 128 KiB configuration
-region's *outer* boundary and total size are unchanged — only its internal
-layout changed, from a two-slot generation store to a three-role transaction
-backend; see "Configuration transaction backend (v0.5.0)" below. No other
-region moved.
-
-As of v0.4.3, both OTA banks were shrunk by 64 KiB each (from `0x7b4000` to
-`0x7a4000`) to carve out the new 128 KiB history region, placed immediately
-after the maintenance journal and before the configuration slots, following
-the same named-symbol mechanism (`OTA_HISTORY_SIZE_BYTES` /
-`OTA_LAYOUT_HISTORY_OFFSET_BYTES` / `OTA_LAYOUT_HISTORY_ORIGIN`) used for the
-maintenance journal. This reduces the maximum application image size for all
-future releases; the last shipped OTA payload (3,297,616 bytes) leaves ample
-headroom within the new ~7.66 MiB bank size. See
-`drivers/include/drivers/history_flash_backend.h` for the per-channel ring
-layout inside this region (a non-transactional cyclic buffer, unlike the
-maintenance journal) and `docs/releases/v0.4.3.md` for the frozen budget
-rationale.
+The generated OTA layout defines the outer regions. On the 16 MiB reference
+target the loader occupies 256 KiB. Signed OTA uses three 0x508000-byte
+banks including one manifest sector each. A executes at offset `0x040000`,
+B retains the backup at `0x548000` and C stages the candidate at `0xa50000`.
+The maintenance journal starts at `0xf58000` (32 KiB) and history at
+`0xf60000` (128 KiB). See the [complete map](code/persistence.md#flash-region-map).
 
 Each 32-byte per-sample record binds to its owning channel with a 4-byte
 `channel_id_hash` (the full, unfolded 32-bit FNV-1a hash of the channel's
@@ -49,9 +32,9 @@ longer the pre-v0.5.0 two-slot generation store. `drivers/src/
 config_transaction_backend.c` repartitions the same 128 KiB budget into
 three equal `CONFIG_TXN_ROLE_SIZE_BYTES` (10 sectors x 4096 bytes = 40 KiB)
 roles — STAGED, RUNNING, LAST_KNOWN_GOOD, in that order — at `0xf80000`,
-`0xf8a000`, and `0xf94000`, leaving an 8 KiB reserved tail
-(`0xf9e000`-`0xf9ffff`) unused. No OTA-bank shrink and no new Flash region
-were needed: `device_profile_config_t` is 5,624 bytes at the 16-channel
+`0xf8a000`, and `0xf94000`, respectively. Since v0.6.2 the final
+8 KiB (`0xf9e000`-`0xf9ffff`) belong to the [boot diagnostic journal](releases/v0.6.2-t3-verification.md).
+Preserve those sectors when servicing configuration. The existing `device_profile_config_t` is 5,624 bytes at the 16-channel
 reference limit, comfortably under each role's 40,448-byte payload capacity
 (`CONFIG_TXN_MAX_PAYLOAD_SIZE_BYTES`) — see
 `drivers/include/drivers/config_transaction_backend.h` for the frozen

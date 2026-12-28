@@ -21,9 +21,11 @@ def fixed_id(value: str) -> bytes:
     return encoded + b"\0" * (32 - len(encoded))
 
 
-def make_fixture(directory: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
-    image = bytes((index * 19 + 7) & 0xFF for index in range(9001))
-    key = ec.generate_private_key(ec.SECP256R1())
+def make_fixture(directory: pathlib.Path, *, key=None, version=1, image=None) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
+    if image is None:
+        image = bytes((index * 19 + 7) & 0xFF for index in range(9001))
+    if key is None:
+        key = ec.generate_private_key(ec.SECP256R1())
     manifest = bytearray(320)
     manifest[:8] = b"RP2OTA06"
     manifest[8:10] = (1).to_bytes(2, "little")
@@ -32,7 +34,7 @@ def make_fixture(directory: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, p
     manifest[16:20] = (1).to_bytes(4, "little")
     manifest[20:24] = (7).to_bytes(4, "little")
     manifest[24:28] = len(image).to_bytes(4, "little")
-    manifest[28:32] = (1).to_bytes(4, "little")
+    manifest[28:32] = version.to_bytes(4, "little")
     manifest[32:36] = (0x10040000).to_bytes(4, "little")
     manifest[36:40] = (1).to_bytes(4, "little")
     manifest[40:44] = (9).to_bytes(4, "little")
@@ -63,6 +65,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cc", default="gcc")
     parser.add_argument("--nm", default="nm")
+    parser.add_argument("--power-cuts", action="store_true")
     args = parser.parse_args()
     root = pathlib.Path(__file__).resolve().parents[2]
     mbedtls = root / "libraries" / "pico-sdk" / "lib" / "mbedtls"
@@ -84,6 +87,26 @@ def main() -> int:
                    "-DMBEDTLS_CONFIG_FILE=\"ota/ota_verifier_mbedtls_config.h\"", "-include", str(namespace),
                    str(verifier), str(harness)]
         command.extend(str(mbedtls / "library" / source) for source in sources)
+        if args.power_cuts:
+            from test_bootloader_recovery import FIXTURE, between, write_loader_fixture
+            write_loader_fixture(temporary_path)
+            app = (root / "app/basic_profile/main.c").read_text(encoding="utf-8")
+            confirmation = between(app[app.index("static bool app_confirm_ota("):],
+                                   "    const uint8_t *const version = current->candidate",
+                                   "    const uint64_t start_us = time_us_64();")
+            (temporary_path / "confirmation.inc").write_text(confirmation, encoding="utf-8")
+            key = ec.generate_private_key(ec.SECP256R1())
+            vectors = {}
+            for version in (5, 6):
+                desc, _, public = make_fixture(temporary_path, key=key, version=version,
+                                               image=bytes([version]) * 4096)
+                vectors[f"t6_version_{version}"] = desc.read_bytes()
+            vectors["t6_public"] = public.read_bytes()
+            (temporary_path / "signed_banks.h").write_text("".join(
+                f"static const uint8_t {name}[] = {{" + ",".join(map(str, data)) + "};\n"
+                for name, data in vectors.items()), encoding="ascii")
+            command.extend(["-DT6_SIGNED_CUTS", f"-I{temporary_path}", str(FIXTURE),
+                            str(root / "ota/src/ota_state_v2.c")])
         command.extend(["-o", str(executable)])
         subprocess.run(command, check=True)
         symbols = subprocess.run([args.nm, "-g", str(executable)], check=True,

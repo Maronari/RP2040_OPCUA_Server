@@ -2,20 +2,21 @@
 
 > **Status:** authoritative implementation plan for Codex and human contributors.
 >
-> **Current baseline:** owner-confirmed completed `v0.5.2`, source commit
-> `2a0bcd8027b37e176e3264f739ee70cfb105e64b`. No local `v0.5.2` tag was present
-> during preparation on 2026-10-24.
+> **Current baseline:** released `v0.6.1` at
+> `0a395caae59e86d803e74a7f98911be2da294cdb`. Retain `v0.5.2` source commit
+> `2a0bcd8027b37e176e3264f739ee70cfb105e64b` for historical compatibility
+> and benchmark comparisons.
 >
-> **First unreleased version:** `v0.6.1` — Security and Provisioning Hardening.
-> Implementation plan: `docs/releases/v0.6.1.md`.
+> **First unreleased version:** `v0.6.2` — Reliability, Supervision and Fault Injection.
+> Implementation plan: [docs/releases/v0.6.2.md](docs/releases/v0.6.2.md).
 >
-> **Release-status maintenance (2026-12-08):** the owner confirmed completion
-> of v0.6.0 and authorized transition to v0.6.1. The v0.6.0 implementation
-> remains partly uncommitted; its release commit SHA is not established.
-> The v0.5.2 source baseline above remains the last identified committed
-> compatibility baseline. Unperformed hardware, UaExpert and GitHub signing
-> protection checks remain exceptions, not verified passes. Historical
-> acceptance boxes are retained without converting them into passes.
+> **Release-status maintenance (2026-12-27):** the owner authorized the
+> transition to v0.6.2. The preceding tag `v0.6.0` resolves to
+> `be422b87ef5744a4ed5858191df881605396bd47`. The released v0.6.1 image
+> has not run on a board. Preserve the [verification report](docs/releases/v0.6.1-verification.md),
+> including the UaExpert and physical power-cut exceptions and the accepted
+> package-binding limitation. Retain historical checkboxes and outstanding
+> hardware and GitHub signing protection evidence as recorded.
 >
 > **Release-status maintenance (2026-10-24):** the owner confirmed completion
 > of v0.5.2 and authorized this transition. Historical unchecked items and

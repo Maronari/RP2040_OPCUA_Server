@@ -157,6 +157,9 @@ bool w5x00_ethernet_driver_init(w5x00_ethernet_driver_t *driver, const uint8_t m
  */
 bool w5x00_ethernet_driver_start_dhcp(w5x00_ethernet_driver_t *driver);
 
+/** NetworkTask only. Propagate physical carrier transitions to lwIP. */
+void w5x00_ethernet_driver_refresh_link(w5x00_ethernet_driver_t *driver);
+
 /**
  * @brief Configure a static IPv4 address/netmask/gateway and the primary DNS
  *        server on the driver's netif, under the lwIP core lock.

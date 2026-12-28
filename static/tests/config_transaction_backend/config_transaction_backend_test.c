@@ -12,6 +12,7 @@
 #include "drivers/config_transaction_backend.h"
 
 #include <assert.h>
+#include "../fault_campaign/cut.h"
 #include <string.h>
 
 /** @brief Simulated Flash media: one CONFIG_TXN_ROLE_SIZE_BYTES*CONFIG_TXN_ROLE_COUNT byte-array plus program-call fault injection, mirroring maintenance_journal_backend_test.c's simulated_media_t. */
@@ -43,6 +44,7 @@ static bool media_program(void *context, uint32_t offset, const uint8_t page[CON
     {
         return false;
     }
+    t6_cut_page(&media->bytes[offset], page, NULL);
     if (media->fail_program_number == media->program_count && !media->apply_failed_program)
     {
         return false;
@@ -715,8 +717,63 @@ static void test_discard_staged_and_reset_all(void)
     }
 }
 
+static void cut_transaction(unsigned at, unsigned calls, bool staging)
+{
+    static simulated_media_t media;
+    config_transaction_backend_t backend, reboot;
+    config_transaction_record_info_t info;
+    uint8_t first[128], second[128], recovered[128];
+    init_media(&media);
+    config_transaction_storage_t io = storage(&media);
+    config_transaction_backend_init(&backend, &io);
+    assert(config_transaction_backend_recover(&backend) == CONFIG_TXN_BACKEND_OK);
+    fill_payload(first, sizeof(first), 1u);
+    fill_payload(second, sizeof(second), 2u);
+    stage_ok(&backend, first, sizeof(first), 1u, &info);
+    assert(config_transaction_backend_commit(&backend, &info) == CONFIG_TXN_BACKEND_OK);
+    if (!staging)
+        stage_ok(&backend, second, sizeof(second), 1u, &info);
+    T6_REQUIRE(t6_fault_arm(&t6_program, T6_CUT, at - 1u, 1u));
+    if (setjmp(t6_reset) == 0) {
+        if (staging)
+            stage_ok(&backend, second, sizeof(second), 1u, &info);
+        else
+            (void)config_transaction_backend_commit(&backend, &info);
+        assert(false);
+    }
+    assert(t6_program.fired == 1u);
+    config_transaction_backend_init(&reboot, &io);
+    assert(config_transaction_backend_recover(&reboot) == CONFIG_TXN_BACKEND_OK);
+    const bool committed = at == calls && t6_prefix == CONFIG_TXN_PAGE_SIZE_BYTES;
+    if (staging)
+        assert((reboot.roles[CONFIG_TXN_ROLE_STAGED].commit_state == CONFIG_TXN_COMMIT_COMMITTED) == committed);
+    const bool fallback = !staging && at > calls / 2u && !committed;
+    assert((reboot.recovery == CONFIG_TXN_RECOVERY_FALLBACK_REQUIRED) == fallback);
+    const config_txn_role_t role = fallback ? CONFIG_TXN_ROLE_LAST_KNOWN_GOOD : CONFIG_TXN_ROLE_RUNNING;
+    size_t size = 0;
+    assert(config_transaction_backend_read(&reboot, role, recovered, sizeof(recovered),
+                                           &size, NULL) == CONFIG_TXN_BACKEND_OK);
+    assert(size == sizeof(first) && !memcmp(recovered, !staging && committed ? second : first, size));
+}
+
+static void test_promotion_cuts(void)
+{
+    const unsigned calls = count_commit_program_calls_with_promotion();
+    assert(calls && calls % 2u == 0);
+    for (unsigned at = 1; at <= calls; ++at)
+        for (t6_prefix = 0; t6_prefix <= 256; ++t6_prefix)
+        {
+            cut_transaction(at, calls, false);
+            if (at <= calls / 2u)
+                cut_transaction(at, calls / 2u, true);
+        }
+    t6_evidence("stage", calls / 2u * 257u, sizeof(((simulated_media_t *)0)->bytes));
+    t6_evidence("promotion", calls * 257u, sizeof(((simulated_media_t *)0)->bytes));
+}
+
 int main(void)
 {
+    test_promotion_cuts();
     test_stage_success_and_classification();
     test_classify_commit_boundary_states();
     test_torn_stage_write_discardable();

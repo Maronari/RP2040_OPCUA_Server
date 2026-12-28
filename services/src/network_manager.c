@@ -24,6 +24,7 @@
  */
 #include "services/network_manager.h"
 #include "services/ota_boot_window.h"
+#include "services/supervision_service.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -33,6 +34,7 @@
 
 #include "drivers/w5x00_ethernet_driver.h"
 #include "lwip/dhcp.h"
+#include "lwip/tcpip.h"
 #include "lwip/ip4_addr.h"
 #include "lwip/prot/dhcp.h"
 #include "services/config_service.h"
@@ -109,7 +111,7 @@ static void network_manager_format_mac(char *out_buffer, size_t out_buffer_size,
  * @brief Rebuilds the network status snapshot from driver/lwIP state and
  *        publishes it to `g_status`, logging DHCP state/IPv4 transitions.
  *
- * Builds a local `status` from `g_driver`/lwIP (unlocked - only ever called
+ * Builds a local `status` from `g_driver`/lwIP (under the TCP/IP lock, called
  * from "NetworkTask" or synchronously from network_manager_init(), before
  * the task starts), tracks link up/down transitions to update
  * `g_link_state_changes`/`g_reconnect_count`, then publishes atomically to
@@ -125,6 +127,7 @@ static void network_manager_update_status(void)
     const device_profile_config_t *config = config_service_get();
     network_manager_status_t status = {0};
     struct netif *netif = &g_driver.netif;
+    LOCK_TCPIP_CORE();
     const struct dhcp *dhcp = netif_dhcp_data(netif);
     bool dhcp_state_changed;
     bool dhcp_ipv4_assigned;
@@ -132,7 +135,13 @@ static void network_manager_update_status(void)
     status.initialized = g_initialized;
     status.dhcp_enabled = config->network_mode == NETWORK_MODE_DHCP;
     status.link_up = w5x00_ethernet_driver_is_link_up(&g_driver);
-    status.has_ipv4 = w5x00_ethernet_driver_has_ipv4(&g_driver);
+    status.has_ipv4 = status.link_up && w5x00_ethernet_driver_has_ipv4(&g_driver) &&
+                      (!status.dhcp_enabled || dhcp_supplied_address(netif));
+    const ip4_addr_t ip = *netif_ip4_addr(netif);
+    const ip4_addr_t mask = *netif_ip4_netmask(netif);
+    const ip4_addr_t gateway = *netif_ip4_gw(netif);
+    const char *dhcp_name = dhcp ? network_manager_dhcp_state_to_string(dhcp->state) : "Initializing";
+    UNLOCK_TCPIP_CORE();
     status.rx_packets = g_driver.rx_packets;
     status.rx_errors = g_driver.rx_errors;
     status.input_errors = g_driver.input_errors;
@@ -148,8 +157,9 @@ static void network_manager_update_status(void)
     }
     else if (status.link_up != g_last_link_up)
     {
-        g_link_state_changes++;
-        if (status.link_up)
+        if (g_link_state_changes != UINT32_MAX)
+            g_link_state_changes++;
+        if (status.link_up && g_reconnect_count != UINT32_MAX)
         {
             g_reconnect_count++;
         }
@@ -160,7 +170,7 @@ static void network_manager_update_status(void)
 
     if (status.has_ipv4)
     {
-        ip4addr_ntoa_r(netif_ip4_addr(netif), status.ipv4_address, sizeof(status.ipv4_address));
+        ip4addr_ntoa_r(&ip, status.ipv4_address, sizeof(status.ipv4_address));
     }
     else
     {
@@ -168,13 +178,13 @@ static void network_manager_update_status(void)
         status.ipv4_address[sizeof(status.ipv4_address) - 1] = '\0';
     }
 
-    ip4addr_ntoa_r(netif_ip4_netmask(netif), status.netmask, sizeof(status.netmask));
-    ip4addr_ntoa_r(netif_ip4_gw(netif), status.gateway, sizeof(status.gateway));
+    ip4addr_ntoa_r(&mask, status.netmask, sizeof(status.netmask));
+    ip4addr_ntoa_r(&gateway, status.gateway, sizeof(status.gateway));
 
     if (status.dhcp_enabled)
     {
         strncpy(status.dhcp_state,
-                dhcp != NULL ? network_manager_dhcp_state_to_string(dhcp->state) : "Initializing",
+                dhcp_name,
                 sizeof(status.dhcp_state));
     }
     else
@@ -270,16 +280,40 @@ bool network_manager_init(void)
     return true;
 }
 
+/* A running lwIP client owns discovery, renewal, expiry and rebinding.
+ * Only retry a missing/stopped client, never reset an active negotiation. */
+static void network_manager_recover(TickType_t now, TickType_t *last_phy, TickType_t *last_dhcp)
+{
+    if ((TickType_t)(now - *last_phy) >= pdMS_TO_TICKS(250))
+    {
+        *last_phy = now;
+        w5x00_ethernet_driver_refresh_link(&g_driver);
+    }
+    if (g_status.dhcp_enabled && (TickType_t)(now - *last_dhcp) >= pdMS_TO_TICKS(5000))
+    {
+        LOCK_TCPIP_CORE();
+        const struct dhcp *client = netif_dhcp_data(&g_driver.netif);
+        const bool restart = w5x00_ethernet_driver_is_link_up(&g_driver) &&
+                             (!client || client->state == DHCP_STATE_OFF);
+        UNLOCK_TCPIP_CORE();
+        *last_dhcp = now;
+        if (restart)
+            (void)w5x00_ethernet_driver_start_dhcp(&g_driver);
+    }
+}
+
 void network_manager_task(void *argument)
 {
     (void)argument;
 
     TickType_t last_wake_time = xTaskGetTickCount();
+    TickType_t last_phy = last_wake_time, last_dhcp = last_wake_time;
 
     while (1)
     {
         if (g_initialized)
         {
+            network_manager_recover(xTaskGetTickCount(), &last_phy, &last_dhcp);
             w5x00_ethernet_driver_poll(&g_driver);
             network_manager_update_status();
             ota_boot_window_publish(OTA_BOOT_HEALTH_NETWORK, OTA_BOOT_HEALTH_READY, 0u);
@@ -289,6 +323,9 @@ void network_manager_task(void *argument)
             ota_boot_window_publish(OTA_BOOT_HEALTH_NETWORK, OTA_BOOT_HEALTH_FAILED, 1u);
         }
 
+        /* NetworkTask is the sole writer after initialization. */
+        (void)supervision_report(SUPERVISION_NETWORK,
+                                 !g_initialized || !g_status.link_up || !g_status.has_ipv4);
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(10));
     }
 }

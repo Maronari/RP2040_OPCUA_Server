@@ -12,35 +12,7 @@
 #include "ota_layout.h"
 #endif
 
-/** Standard reflected CRC-32 (zlib/IEEE), bitwise to avoid a 1 KiB table. */
-static uint32_t audit_journal_crc32(const uint8_t *data, size_t size)
-{
-    uint32_t crc = 0xFFFFFFFFu;
-
-    for (size_t index = 0u; index < size; ++index)
-    {
-        crc ^= data[index];
-        for (unsigned bit = 0u; bit < 8u; ++bit)
-        {
-            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-        }
-    }
-    return crc ^ 0xFFFFFFFFu;
-}
-
-static void put_le32(uint8_t *target, uint32_t value)
-{
-    target[0] = (uint8_t)value;
-    target[1] = (uint8_t)(value >> 8);
-    target[2] = (uint8_t)(value >> 16);
-    target[3] = (uint8_t)(value >> 24);
-}
-
-static uint32_t get_le32(const uint8_t *source)
-{
-    return (uint32_t)source[0] | ((uint32_t)source[1] << 8) | ((uint32_t)source[2] << 16) |
-           ((uint32_t)source[3] << 24);
-}
+#include "journal_codec.h"
 
 static void put_text(uint8_t *target, size_t field_size, const char *text)
 {
@@ -105,7 +77,7 @@ bool audit_journal_record_encode(const audit_journal_record_t *record, uint8_t p
     put_text(page + AUDIT_JOURNAL_OFFSET_ACTOR, AUDIT_JOURNAL_ACTOR_LEN, record->actor);
     put_text(page + AUDIT_JOURNAL_OFFSET_SUBJECT, AUDIT_JOURNAL_SUBJECT_LEN, record->subject);
     put_text(page + AUDIT_JOURNAL_OFFSET_DETAILS, AUDIT_JOURNAL_DETAILS_LEN, record->details);
-    put_le32(page + AUDIT_JOURNAL_OFFSET_CRC32, audit_journal_crc32(page, AUDIT_JOURNAL_OFFSET_CRC32));
+    put_le32(page + AUDIT_JOURNAL_OFFSET_CRC32, journal_crc32(page, AUDIT_JOURNAL_OFFSET_CRC32));
     return true;
 }
 
@@ -132,7 +104,7 @@ audit_journal_page_state_t audit_journal_record_decode(const uint8_t page[AUDIT_
         return AUDIT_JOURNAL_PAGE_ERASED;
     }
     if (get_le32(page + AUDIT_JOURNAL_OFFSET_MAGIC) != AUDIT_JOURNAL_MAGIC ||
-        get_le32(page + AUDIT_JOURNAL_OFFSET_CRC32) != audit_journal_crc32(page, AUDIT_JOURNAL_OFFSET_CRC32))
+        get_le32(page + AUDIT_JOURNAL_OFFSET_CRC32) != journal_crc32(page, AUDIT_JOURNAL_OFFSET_CRC32))
     {
         return AUDIT_JOURNAL_PAGE_INVALID;
     }

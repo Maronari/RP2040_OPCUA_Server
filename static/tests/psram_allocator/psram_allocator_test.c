@@ -8,6 +8,8 @@
 #include "FreeRTOS.h"
 #include "semphr.h"
 
+#include "../fault_campaign/fault.h"
+static t6_plan_t allocation;
 static bool g_force_lock_timeout;
 static bool g_interrupt_context;
 static unsigned g_critical_depth;
@@ -65,7 +67,7 @@ SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage)
 BaseType_t xSemaphoreTake(SemaphoreHandle_t handle, TickType_t timeout)
 {
     (void)timeout;
-    return handle != NULL && !g_force_lock_timeout ? pdTRUE : pdFALSE;
+    return handle != NULL && !g_force_lock_timeout && !t6_fault_hit(&allocation, T6_ALLOC) ? pdTRUE : pdFALSE;
 }
 
 BaseType_t xSemaphoreGive(SemaphoreHandle_t handle)
@@ -246,5 +248,22 @@ int main(void)
         assert(steps < (size_t)BULK * BULK / 32u);
         assert(g_critical_depth == 0u);
     }
+    assert(psram_allocator_get_stats(&stats));
+    const size_t stable = stats.used_bytes;
+    for (unsigned i = 0; i < 64; ++i)
+    {
+        unsigned char *live = psram_malloc(128);
+        assert(live != NULL);
+        memset(live, 0x5a, 128);
+        T6_REQUIRE(t6_fault_arm(&allocation, T6_ALLOC, 0, 1));
+        assert(psram_malloc(8u) == NULL && allocation.fired == 1u);
+        assert(psram_allocator_get_stats(&stats));
+        assert(stats.last_failure_reason == PSRAM_ALLOCATOR_FAILURE_LOCK_TIMEOUT);
+        assert(psram_realloc(live, stats.total_bytes) == NULL);
+        assert(live[0] == 0x5a && live[127] == 0x5a);
+        psram_free(live);
+        assert(psram_allocator_get_stats(&stats) && stats.used_bytes == stable);
+    }
+    t6_evidence("allocation", 64, stats.peak_used_bytes);
     return 0;
 }

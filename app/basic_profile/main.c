@@ -68,6 +68,9 @@
 #include "drivers/flash_operation_coordinator.h"
 #include "drivers/platform_clock.h"
 #include "drivers/watchdog_driver.h"
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+#include "drivers/tps3851_watchdog_driver.h"
+#endif
 #ifndef W5X00_DIAGNOSTIC_NO_OPCUA
 #include "opcua_model/opcua_model.h"
 #endif
@@ -96,6 +99,7 @@
 #include "services/security_trust_import_service.h"
 #endif
 #include "services/sensor_manager.h"
+#include "services/supervision_service.h"
 #include "services/time_service.h"
 #ifndef W5X00_DIAGNOSTIC_NO_OPCUA
 #include "device_identity_provisioning.h"
@@ -722,6 +726,7 @@ static uint32_t app_resolve_watchdog_timeout_ms(const device_profile_config_t *c
 static void app_stop_watchdog_kicks(const char *reason)
 {
     g_watchdog_kick_enabled = false;
+    watchdog_driver_note_fatal();
 
     if (watchdog_driver_is_enabled())
     {
@@ -835,13 +840,8 @@ static bool provision_trust_list_if_configured(void)
  * @brief FreeRTOS task entry point `"WatchdogTask"`: periodically kicks the
  *        hardware watchdog to keep the device from resetting.
  *
- * Runs at `WATCHDOG_TASK_PRIORITY`, kick interval `min(1000ms,
- * timeout_ms/2)` (so the watchdog is fed at least twice per timeout
- * window). Created only if `watchdog_driver_is_enabled()` — see
- * `app_init_task()`. Every fault path in this file sets
- * `g_watchdog_kick_enabled = false` (via `app_stop_watchdog_kicks()`),
- * which this loop checks each iteration to stop kicking and let the
- * watchdog reset the device.
+ * Poll at most every 250 ms (industrial 50 ms), sooner for short timeouts. Fatal stops
+ * and OTA ownership veto the runtime decision independently.
  *
  * @param argument Unused (task created with `pvParameters = NULL`).
  * @note Runs for the lifetime of the application; never returns under
@@ -851,13 +851,36 @@ static void watchdog_task(void *argument)
 {
     (void)argument;
     const uint32_t timeout_ms = watchdog_driver_get_timeout_ms();
-    const TickType_t delay_ticks = pdMS_TO_TICKS(timeout_ms > 2000u ? 1000u : timeout_ms / 2u);
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+    /* Every second toggle is a falling WDI edge. */
+    const uint32_t max_poll_ms = 50u;
+#else
+    const uint32_t max_poll_ms = 250u;
+#endif
+    const TickType_t delay_ticks = pdMS_TO_TICKS(timeout_ms > max_poll_ms * 2u ?
+                                                max_poll_ms : timeout_ms / 2u);
 
     while (1)
     {
-        if (g_watchdog_kick_enabled)
+        if (!ota_boot_window_is_unconfirmed() && g_watchdog_kick_enabled)
         {
-            watchdog_driver_kick();
+            const supervision_decision_t decision = supervision_evaluate();
+            _Static_assert(SUPERVISION_COUNT <= 7, "persistent supervision mask");
+            taskENTER_CRITICAL();
+            if (g_watchdog_kick_enabled)
+            {
+                watchdog_driver_note_deadline(decision.feed_permitted ? 0 : (uint8_t)decision.expired);
+            }
+            taskEXIT_CRITICAL();
+            if (decision.feed_permitted && g_watchdog_kick_enabled)
+            {
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+                if (!tps3851_watchdog_driver_is_enabled())
+                    tps3851_watchdog_driver_enable();
+                tps3851_watchdog_driver_kick();
+#endif
+                watchdog_driver_kick();
+            }
         }
         vTaskDelay(delay_ticks);
     }
@@ -868,6 +891,19 @@ static void app_start_watchdog_task(void)
     TaskHandle_t handle;
     if (watchdog_driver_is_enabled())
     {
+#ifdef W5X00_DIAGNOSTIC_NO_OPCUA
+        const bool opcua_enabled = false;
+#else
+        const bool opcua_enabled = true;
+#endif
+        if (ota_boot_window_is_unconfirmed() || !supervision_start_runtime(opcua_enabled))
+        {
+            app_stop_watchdog_kicks("runtime supervision start failed");
+            return;
+        }
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+        tps3851_watchdog_driver_init();
+#endif
         create_task(watchdog_task, "WatchdogTask", WATCHDOG_TASK_STACK_SIZE,
                     WATCHDOG_TASK_PRIORITY, &handle);
     }
@@ -970,8 +1006,14 @@ static void app_ota_boot_window_task(void *argument)
             psram_allocator_stats_t psram_stats;
             const bool psram_valid = psram_allocator_get_stats(&psram_stats);
 #endif
-            watchdog_driver_init(g_watchdog_timeout_ms_resolved);
+            /* The commit is durable. Transfer ownership before allowing any
+             * persistent mutations or starting the runtime feed task. */
             watchdog_driver_clear_ota_handoff();
+            watchdog_driver_init(g_watchdog_timeout_ms_resolved);
+            if (!watchdog_driver_is_enabled())
+            {
+                app_ota_reset();
+            }
             ota_boot_window_release();
             app_start_watchdog_task();
             /* Until the commit, USB output is disabled so a host cannot stall
@@ -1017,7 +1059,7 @@ static void app_ota_boot_window_task(void *argument)
  *    `security_trust_import_service_init()` (OPC UA builds only).
  * 4. `channel_manager_init()` — **fatal**.
  * 5. `network_manager_init()`, `sensor_manager_init()` — log-only.
- * 6. `history_service_init()` — **fatal**.
+ * 6. History is optional on confirmed boots. Preserve candidate health checks.
  * 7. `security_service_init()` + build-time identity/trust provisioning
  *    (`provision_device_identity_if_configured()`/
  *    `provision_trust_list_if_configured()`) — log-only (OPC UA builds
@@ -1180,13 +1222,19 @@ static void app_init_task(void *argument)
 
     if (!history_service_init())
     {
-        ota_boot_window_publish(OTA_BOOT_HEALTH_STORAGE, OTA_BOOT_HEALTH_FAILED, 2u);
+        if (unconfirmed)
+        {
+            ota_boot_window_publish(OTA_BOOT_HEALTH_STORAGE, OTA_BOOT_HEALTH_FAILED, 2u);
+            app_ota_reset();
+        }
         OTA_MEASUREMENT_EVENT("history_init", "failed");
         printf("[APP]\t\tHistory service PSRAM allocation failed\n");
         fflush(stdout);
-        app_fault_loop(true, 250u);
     }
-    OTA_MEASUREMENT_EVENT("history_init", "ok");
+    else
+    {
+        OTA_MEASUREMENT_EVENT("history_init", "ok");
+    }
 
 #ifndef W5X00_DIAGNOSTIC_NO_OPCUA
     if (!security_service_init())

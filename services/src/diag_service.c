@@ -16,6 +16,9 @@
 #include <semphr.h>
 
 #include "hardware/watchdog.h"
+#include "drivers/watchdog_driver.h"
+#include "drivers/diag_journal.h"
+#include "services/ota_boot_window.h"
 #include "lwip_psram_heap.h"
 #include "psram_allocator.h"
 
@@ -97,6 +100,8 @@ static bool g_task_capacity_exceeded;
 
 static char g_reset_cause[DIAG_SERVICE_RESET_CAUSE_MAX_LEN];
 static uint32_t g_last_fault_code;
+static watchdog_evidence_t g_previous;
+static bool g_boot_pending;
 static diag_heap_failure_state_t g_heap_failures;
 
 static diag_snapshot_storage_t *g_snapshot_storage;
@@ -446,9 +451,20 @@ void diag_service_init(void)
     memset(g_legacy_tasks, 0, sizeof(g_legacy_tasks));
     g_legacy_task_count = 0u;
     g_last_fault_code = DIAG_FAULT_CODE_NONE;
+    const bool reset = watchdog_caused_reboot();
+    g_previous = watchdog_driver_take_evidence(reset);
+    g_boot_pending = true;
     diag_copy_name(g_reset_cause,
-                   watchdog_caused_reboot() ? "Watchdog" : "PowerOnOrExternal");
+                   reset ? "Watchdog" : "PowerOnOrExternal");
     taskEXIT_CRITICAL();
+}
+
+bool diag_service_flush_boot(uint8_t *page)
+{
+    if (!g_boot_pending || ota_boot_window_is_unconfirmed())
+        return true;
+    g_boot_pending = false;
+    return diag_journal_append(g_previous, page) != 0;
 }
 
 bool diag_service_register_task(const char *name, TaskHandle_t handle)
@@ -1131,6 +1147,7 @@ void diag_service_set_last_fault_code(diag_fault_code_t fault_code)
 {
     taskENTER_CRITICAL();
     g_last_fault_code = (uint32_t)fault_code;
+    watchdog_driver_note_fault((uint8_t)fault_code);
     taskEXIT_CRITICAL();
 }
 
@@ -1141,5 +1158,7 @@ void diag_service_clear(void)
 
 void diag_service_reboot(uint32_t delay_ms)
 {
-    watchdog_reboot(0, 0, delay_ms);
+    taskENTER_CRITICAL();
+    watchdog_driver_reboot(delay_ms);
+    taskEXIT_CRITICAL();
 }

@@ -5,6 +5,7 @@
 
 void sntp_setservername(uint8_t idx, const char *server);
 void sntp_init(void);
+uint8_t sntp_enabled(void);
 void sntp_stop(void);
 
 #endif

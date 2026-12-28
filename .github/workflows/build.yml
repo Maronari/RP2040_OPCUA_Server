@@ -42,6 +42,16 @@ jobs:
       - name: Run host and static verification suites
         run: python3 static/tools/run_host_tests.py
 
+      - name: Run isolated native fault campaign
+        run: |
+          cmake -S static/tests/fault_campaign -B build-fault -DCMAKE_C_COMPILER=gcc -DPython3_EXECUTABLE="$(command -v python3)"
+          cmake --build build-fault --target fault_campaign
+      - uses: actions/upload-artifact@v7
+        with:
+          name: host-fault-campaign
+          path: build-fault/campaign.json
+          if-no-files-found: error
+
       - name: Verify public OPC UA contract against released v0.5.1
         run: |
           mkdir -p build/reports
@@ -114,7 +124,7 @@ jobs:
           if-no-files-found: error
 
   firmware:
-    name: firmware (${{ matrix.driver_pack }})
+    name: firmware (${{ matrix.label }})
     runs-on: ubuntu-latest
     # Both firmware profiles are configured, built and linked on every run:
     # ROADMAP.md's v0.5.1 acceptance requires at least two profiles with the
@@ -124,7 +134,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        driver_pack: [base, industrial]
+        # Keep the protected Debug check names. Only base-release supplies
+        # binaries to the existing protected signing job.
+        include:
+          - {label: base, driver_pack: base, build_type: Debug, artifact: firmware-debug-base}
+          - {label: industrial, driver_pack: industrial, build_type: Debug, artifact: firmware-debug-industrial}
+          - {label: base-release, driver_pack: base, build_type: Release, artifact: firmware-release-base}
+          - {label: industrial-release, driver_pack: industrial, build_type: Release, artifact: firmware-release-industrial}
 
     steps:
       - name: Checkout repository
@@ -137,7 +153,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi python3
 
-      - name: Configure ${{ matrix.driver_pack }}-pack Debug build
+      - name: Configure ${{ matrix.driver_pack }}-pack ${{ matrix.build_type }} build
         env:
           OTA_PUBLIC_POLICY_JSON: ${{ vars.OTA_PUBLIC_POLICY_JSON }}
           CONFIG_PUBLIC_POLICY_JSON: ${{ vars.CONFIG_PUBLIC_POLICY_JSON }}
@@ -160,7 +176,7 @@ jobs:
                     -DCONFIG_SIGNING_POLICY="$RUNNER_TEMP/config-policy.json")
           fi
           cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
             -DWIZNET_CHIP=W5500 \
             -DFIRMWARE_DRIVER_PACK=${{ matrix.driver_pack }} \
             -DOTA_ROM_PRIMARY_APP=ON \
@@ -173,7 +189,17 @@ jobs:
 
       - name: Build ${{ matrix.driver_pack }} firmware target
         run: |
-          cmake --build build --target all
+          cmake --build build --target all ota_artifacts
+
+      - name: Exclude host fault controls from firmware
+        run: |
+          python3 static/tools/check_fault_isolation.py \
+            build/app/basic_profile/device_profile_basic.elf \
+            build/app/basic_profile/device_profile_basic_bank_a.elf \
+            build/bootloader/ota_bootloader.elf
+
+      - name: Check watchdog ownership in the open62541 object
+        run: python3 static/tools/test_ota_boot_handoff_probe.py --archive build/port/libOPEN62541_FILES.a
 
       - name: Verify linked driver set
         run: |
@@ -212,6 +238,7 @@ jobs:
         run: |
           python3 static/tools/verify_version_integrity.py \
             --build-dir build \
+            --expected-build-type "${{ matrix.build_type }}" --require-ota-payload \
             --expected-tag "${EXPECTED_TAG}" \
             --output build/reports/version_integrity.json
 
@@ -251,7 +278,7 @@ jobs:
       - name: Upload firmware and release evidence
         uses: actions/upload-artifact@v7
         with:
-          name: firmware-debug-${{ matrix.driver_pack }}
+          name: ${{ matrix.artifact }}
           path: |
             build/app/basic_profile/device_profile_basic.elf
             build/app/basic_profile/device_profile_basic.uf2
@@ -288,7 +315,7 @@ jobs:
             --commit "$GITHUB_SHA" --output build/reports/ota-inputs.json "${options[@]}"
 
       - name: Upload signing inputs from this workflow run
-        if: matrix.driver_pack == 'base' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        if: matrix.driver_pack == 'base' && matrix.build_type == 'Release' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@v7
         with:
           name: ota-release-inputs

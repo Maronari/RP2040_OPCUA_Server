@@ -51,6 +51,10 @@
  * caller outside config_service's transaction flow.
  */
 #include "services/sensor_manager.h"
+#include "services/supervision_service.h"
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+#include "services/board_diagnostics_service.h"
+#endif
 
 #include <string.h>
 
@@ -830,8 +834,23 @@ void sensor_manager_task(void *argument)
     TickType_t last_wake_time = xTaskGetTickCount();
 
     (void)argument;
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+    TickType_t last_board = last_wake_time - configTICK_RATE_HZ;
+    board_diagnostics_service_init();
+#endif
     while (true)
     {
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+        /* No waiting behind channel activation. Missed samples age out. */
+        const TickType_t now = xTaskGetTickCount();
+        if ((TickType_t)(now - last_board) >= configTICK_RATE_HZ &&
+            g_activate_mutex && xSemaphoreTake(g_activate_mutex, 0) == pdTRUE)
+        {
+            board_diagnostics_sample();
+            last_board = now;
+            sensor_manager_unlock();
+        }
+#endif
         if (config_service_get_running_revision() != g_applied_config_revision)
         {
             (void)sensor_manager_activate_running_config();
@@ -847,12 +866,26 @@ void sensor_manager_task(void *argument)
             (void)channel_manager_poll_all_observed(
                 (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS), observer);
             benchmark_timing_sensor_poll_end();
-            sensor_manager_record_channel_history();
-            (void)benchmark_timing_dump_if_ready();
 #else
             (void)channel_manager_poll_all((uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS));
-            sensor_manager_record_channel_history();
 #endif
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+            const board_health_t board = board_diagnostics_health();
+            (void)supervision_report(SUPERVISION_ACQUISITION, board.faults || board.unavailable);
+#else
+            (void)supervision_report(SUPERVISION_ACQUISITION, false);
+#endif
+            sensor_manager_record_channel_history();
+            (void)supervision_report(SUPERVISION_HISTORY, !history_service_poll());
+#if RP2_BENCHMARK_PROFILE_ENABLED
+            (void)benchmark_timing_dump_if_ready();
+#endif
+        }
+        else
+        {
+            /* The activation check completed with no usable channel bank. */
+            (void)supervision_report(SUPERVISION_ACQUISITION, true);
+            (void)supervision_report(SUPERVISION_HISTORY, true);
         }
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(sensor_manager_resolve_poll_period_ms()));
     }

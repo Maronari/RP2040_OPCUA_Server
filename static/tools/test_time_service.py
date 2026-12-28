@@ -26,6 +26,7 @@ def main() -> int:
             f"-I{root / 'services' / 'include'}",
             f"-I{root / 'drivers' / 'include'}",
             str(root / "services" / "src" / "time_service.c"),
+            str(root / "static/tests/supervision_stub.c"),
             str(test_dir / "time_service_test.c"),
             "-o", str(executable),
         ], check=True)

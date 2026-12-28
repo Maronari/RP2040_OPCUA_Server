@@ -10,7 +10,8 @@ before the event and one after it, over USB (BOOTSEL) or SWD:
     python3 compare_security_store_dumps.py before.bin after.bin --expect-reseed
 
 Checks:
-  * the configuration region (0xf80000, 128 KiB), the security state
+  * the configuration region (0xf80000, 128 KiB, or 120 KiB with
+    --v062-diag-tail to exclude the separate boot journal), the security state
     (0xfe0000) and the OTA state (0xff0000) are byte-identical;
   * every audit journal record present in both dumps is unchanged; records
     missing from the second dump are only the oldest, contiguous, and no more
@@ -67,7 +68,7 @@ def record_key(record):
     return fields
 
 
-def compare(before_data, after_data, expect_reseed=False, expect_trust_seed=False):
+def compare(before_data, after_data, expect_reseed=False, expect_trust_seed=False, v062_diag_tail=False):
     """List of {'check', 'ok', 'detail'}."""
     before, after = flash_view(before_data), flash_view(after_data)
     checks = []
@@ -76,6 +77,8 @@ def compare(before_data, after_data, expect_reseed=False, expect_trust_seed=Fals
         checks.append({'check': name, 'ok': bool(ok), 'detail': detail})
 
     for name, offset, size in REGIONS:
+        if v062_diag_tail and name == 'configuration':
+            size -= 8192
         pages = differing_pages(before(offset, size), after(offset, size))
         check(f'{name} 0x{offset:06x} unchanged', not pages,
               f'{len(pages)} of {size // dump_audit_journal.PAGE_SIZE} pages differ'
@@ -127,11 +130,13 @@ def main(argv=None):
     parser.add_argument('--expect-reseed', action='store_true', help='Require boot and store-reseed records')
     parser.add_argument('--expect-trust-seed', action='store_true',
                         help='Require a trust-list-update record (image with a build trust list)')
+    parser.add_argument('--v062-diag-tail', action='store_true',
+                        help='Exclude the v0.6.2 boot journal at 0xf9e000..0xf9ffff')
     parser.add_argument('--report', help='Also write the JSON report to this path')
     args = parser.parse_args(argv)
     try:
         checks = compare(Path(args.before).read_bytes(), Path(args.after).read_bytes(),
-                         args.expect_reseed, args.expect_trust_seed)
+                         args.expect_reseed, args.expect_trust_seed, args.v062_diag_tail)
     except (DumpError, ValueError, OSError) as exc:
         print(f'compare_security_store_dumps: {exc}', file=sys.stderr)
         return 2

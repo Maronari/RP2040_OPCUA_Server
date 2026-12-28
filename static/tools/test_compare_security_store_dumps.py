@@ -95,6 +95,13 @@ def main():
             failures.append(f'{name}: exit {code}, expected {code_expected}')
         print(f'{name}: exit {code}')
 
+    changed = bytearray(after)
+    changed[0xf9e000 - tool.STORE_BASE] ^= 1
+    expect_fail('legacy config tail changed', before, changed)
+    if run(before, changed, '--v062-diag-tail')[0] != 0:
+        failures.append('diagnostic tail mismatch')
+    changed[0xf9dfff - tool.STORE_BASE] ^= 1
+    expect_fail('last config byte changed', before, changed, '--v062-diag-tail')
     expect_fail('configuration changed', before, store_dump(ring(new), config_byte=0x22))
     pages = ring(new)
     pages[100] = page(101, 1, 'login', 'Changed')

@@ -72,7 +72,10 @@ static history_service_store_t *g_store;
 #if !defined(PICO_ON_DEVICE)
 static history_service_store_t g_host_store;
 #endif
-static bool g_initialized = false;
+/* InitTask hands initial allocation failure to SensorTask. Readers see
+ * the completed store only after binding and scanning all channels. */
+static _Atomic bool g_initialized = false;
+static TickType_t g_last_init_attempt;
 
 /* Bounds every lock hold to O(1) (write/claim/lookup) or to one bounded
  * chunk of a single channel's ring (read). Never held across a whole
@@ -289,6 +292,7 @@ static void history_service_bind_configured_channels_locked(void)
 
 bool history_service_init(void)
 {
+    g_last_init_attempt = xTaskGetTickCount();
     if (g_history_mutex == NULL)
     {
         g_history_mutex = xSemaphoreCreateMutexStatic(&g_history_mutex_storage);
@@ -314,12 +318,11 @@ bool history_service_init(void)
 #endif
     }
     g_initialized = false;
-    history_service_reset();
-
     if (!history_service_lock())
     {
         return false;
     }
+    memset(g_store, 0, sizeof(*g_store));
     history_service_bind_configured_channels_locked();
     history_service_unlock();
 
@@ -392,10 +395,34 @@ bool history_service_init(void)
     }
 #endif
 
-    /* Flash bind/scan occurs before HistoryRead is exposed, but not while
-     * holding the history mutex: backend I/O may be slow. */
+    /* Publish only after restore. A concurrent HistoryRead during recovery
+     * sees NOT_INITIALIZED until the entire store is ready. */
     g_initialized = true;
     return true;
+}
+
+bool history_service_poll(void)
+{
+    if (!g_initialized)
+    {
+        if ((TickType_t)(xTaskGetTickCount() - g_last_init_attempt) < pdMS_TO_TICKS(30000u) ||
+            ota_boot_window_is_unconfirmed() || !history_service_init())
+            return false;
+    }
+    if (!history_service_lock())
+        return false;
+    bool healthy = true;
+    for (size_t i = 0; i < HISTORY_SERVICE_MAX_CHANNELS; ++i)
+    {
+        const history_service_channel_ring_t *ring = &g_store->channels[i];
+        if (ring->channel_id[0] && ring->restore_status != HISTORY_SERVICE_RESTORE_STATUS_READY)
+        {
+            healthy = false;
+            break;
+        }
+    }
+    history_service_unlock();
+    return healthy;
 }
 
 void history_service_reset(void)
@@ -450,6 +477,7 @@ bool history_service_record_channel_sample(const char *channel_id,
     size_t ring_index = HISTORY_SERVICE_MAX_CHANNELS;
 #if defined(PICO_ON_DEVICE)
     bool freshly_claimed = false;
+    bool may_append = false;
     history_flash_backend_record_t flash_record;
 #endif
 
@@ -475,6 +503,8 @@ bool history_service_record_channel_sample(const char *channel_id,
 #endif
     }
 #if defined(PICO_ON_DEVICE)
+    if (freshly_claimed && !g_flash_ready)
+        g_store->channels[ring_index].restore_status = HISTORY_SERVICE_RESTORE_STATUS_FLASH_UNAVAILABLE;
     if (freshly_claimed && g_flash_ready)
     {
         /* This channel became historizable only after history_service_init()'s
@@ -551,13 +581,17 @@ bool history_service_record_channel_sample(const char *channel_id,
             sample.recorded_at_ms = now_ms;
             history_service_push_locked(ring, &sample);
             ring->last_recorded_ms = now_ms;
+#if defined(PICO_ON_DEVICE)
+            may_append = ring->restore_status == HISTORY_SERVICE_RESTORE_STATUS_READY ||
+                         ring->restore_status == HISTORY_SERVICE_RESTORE_STATUS_FLASH_APPEND_FAILED;
+#endif
             recorded = true;
         }
     }
     history_service_unlock();
 
 #if defined(PICO_ON_DEVICE)
-    if (recorded && g_flash_ready && !ota_boot_window_is_unconfirmed())
+    if (recorded && may_append && g_flash_ready && !ota_boot_window_is_unconfirmed())
     {
         memcpy(&flash_record.value, value, sizeof(flash_record.value));
         flash_record.value_type = value_type;

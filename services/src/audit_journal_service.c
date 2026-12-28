@@ -14,9 +14,12 @@
 #include <string.h>
 
 #include "services/ota_boot_window.h"
+#include "services/supervision_service.h"
 #include "services/time_service.h"
 
 #if defined(PICO_ON_DEVICE)
+#include "services/diag_service.h"
+#include "drivers/diag_journal.h"
 #include <FreeRTOS.h>
 #include <task.h>
 
@@ -483,7 +486,15 @@ void audit_journal_service_task(void *argument)
     audit_journal_service_attach(NULL);
     for (;;)
     {
+        /* Only this task uses the staging page, never across calls. */
+        _Static_assert(sizeof(g_backend.scratch) >= DIAG_PAGE_BYTES, "diagnostic staging");
+        if (!diag_service_flush_boot(g_backend.scratch))
+            puts("[DIAG] Boot journal unavailable");
         audit_journal_service_process();
+        AUDIT_LOCK();
+        const bool degraded = g_stats.state != AUDIT_JOURNAL_STATE_ACTIVE;
+        AUDIT_UNLOCK();
+        (void)supervision_report(SUPERVISION_STORAGE, degraded);
         /* Woken by submit; the timeout re-checks OTA confirmation and lets
          * the rate bucket refill without a producer. */
         (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000u));

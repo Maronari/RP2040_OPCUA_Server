@@ -1,6 +1,7 @@
 #include "ota/ota_state_v2.h"
 
 #include <stdint.h>
+#include "../fault_campaign/peak.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -121,11 +122,21 @@ static bool test_torn_successor_leaves_old_selected(void)
     return true;
 }
 
-int main(void)
+static bool run_checks(void)
 {
     CHECK(ota_boot_state_v2_crc32((const uint8_t *)"123456789", 9u) == UINT32_C(0xcbf43926));
     CHECK(test_round_trip_and_conflict());
     CHECK(test_torn_successor_leaves_old_selected());
+    return true;
+}
+
+int main(void)
+{
+    if (!run_checks())
+        return 1;
+    t6_evidence("metadata",
+           (unsigned)(OTA_BOOT_STATE_V2_COMMIT_OFFSET + OTA_BOOT_STATE_V2_COMMIT_BYTES),
+           (unsigned)(3u * OTA_BOOT_STATE_V2_SECTOR_BYTES));
     puts("ota_state_v2: PASS");
     return 0;
 }

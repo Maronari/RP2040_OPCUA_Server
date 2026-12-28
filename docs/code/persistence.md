@@ -1,34 +1,33 @@
 # Энергонезависимое хранение
 
-Существует шесть независимых механизмов энергонезависимого хранения на
-базе Flash, все они направляют запись через единый
-`flash_operation_coordinator`
-([hardware.md](hardware.md#flash-driver-layer)). Подробные форматы записей
-для обслуживания и истории уже описаны в отдельных документах — эта
-страница представляет собой межподсистемный указатель плюс карту областей
-Flash.
+Записи приложения во Flash проходят через `flash_operation_coordinator`
+([hardware.md](hardware.md#flash-driver-layer)). У загрузчика свой механизм записи.
 
 <a id="flash-region-map"></a>
 ## Карта областей Flash
 
-Генерируется файлом [ota/cmake/ota_layout.cmake](../../ota/cmake/ota_layout.cmake)
-на этапе конфигурации; полный вывод и диаграмму см. в
-[ota-bootloader.md](ota-bootloader.md#flash-layout). Для эталонной цели в
-16 МиБ:
+Для эталонной платы с 16 МиБ Flash границы задаёт
+[ota_layout.cmake](../../ota/cmake/ota_layout.cmake). В таблице приведены
+смещения от начала Flash с учётом внутренних границ хранилищ v0.6.2.
 
-| Region | Offset | Size | Owner |
+| Область | Смещение | Размер | Владелец |
 | --- | --- | --- | --- |
-| Загрузчик | `0x000000` | 64 КиБ | `bootloader/` |
-| Банк A (активная прошивка) | `0x010000` | `0x7A4000` | `ota/` |
-| Банк B (промежуточное хранение OTA) | `0x7B4000` | `0x7A4000` | `ota/` |
-| Журнал обслуживания | `0xF58000` | 32 КиБ | `drivers/maintenance_journal_backend.c` через `services/maintenance_service.c` |
-| Кольцевой буфер истории по каналу | `0xF60000` | 128 КиБ | `drivers/history_flash_backend.c` через `services/history_service.c` |
-| Область транзакций конфигурации (STAGED/RUNNING/LAST_KNOWN_GOOD, v0.5.0) | `0xF80000` | 128 КиБ (3×40 КиБ роли + 8 КиБ резерв) | `drivers/config_transaction_backend.c` через `services/config_store_service.c` |
-| Слот идентификации безопасности ×2 | после конфигурации | по 64 КиБ каждый | `services/security_service.c` |
-| Слот доверенных сертификатов ×2 | после идентификации | по 64 КиБ каждый | `services/security_service.c` |
-| Состояние жизненного цикла безопасности | после доверенных сертификатов | 64 КиБ | `services/security_state_service.c` |
-| Запись состояния OTA | конец Flash | 64 КиБ | `ota/src/ota_state.c` |
-| Устаревший сектор конфигурации только для чтения | `0xfff000-0xffffff` (вытеснен) | — | `drivers/flash_storage_driver.c`, импортёр только для чтения, используется лишь когда оба слота конфигурации недействительны, никогда не стирается и не перезаписывается |
+| Загрузчик | `0x000000` | 256 КиБ | `bootloader/` |
+| A, рабочая прошивка | `0x040000` | `0x508000` | OTA |
+| B, резервная копия | `0x548000` | `0x508000` | OTA |
+| C, кандидат | `0xA50000` | `0x508000` | OTA |
+| Журнал обслуживания | `0xF58000` | 32 КиБ | `maintenance_journal_backend` |
+| История каналов | `0xF60000` | 128 КиБ | `history_flash_backend` |
+| STAGED, RUNNING, LAST_KNOWN_GOOD | `0xF80000` | 3 × 40 КиБ | `config_transaction_backend` |
+| [Журнал загрузок и отказов](../releases/v0.6.2-t3-verification.md) | `0xF9E000` | 2 × 4 КиБ | `diag_journal` |
+| Исходная запись для миграции | `0xFA0000` | 64 КиБ | `security_service` |
+| Транзакции безопасности | `0xFB0000` | 128 КиБ | `config_transaction_backend` |
+| Аудит безопасности | `0xFD0000` | 64 КиБ | `audit_journal_backend` |
+| Состояние безопасности | `0xFE0000` | 64 КиБ | `security_state_service` |
+| Состояние OTA, включая резерв | `0xFF0000` | 64 КиБ | OTA v2 |
+
+В последнем секторе `0xFFF000` возможен импорт устаревшей конфигурации
+только для чтения. Для новых данных этот сектор не используется.
 
 ## Сравнение механизмов персистентности
 
@@ -47,8 +46,8 @@ Flash.
 `drivers/src/config_transaction_backend.c` — `services/config_store_service.c`
 больше не обращается к Flash напрямую нигде, только через
 `config_transaction_backend_*()` (см. заголовочный комментарий
-`services/src/config_store_service.c:1-40`). Тот же 128 КиБ бюджет
-(`OTA_LAYOUT_CONFIG_SLOT_0/1`) разбит на три равные роли по 40 КиБ —
+`services/src/config_store_service.c:1-40`). Из 128 КиБ
+(`OTA_LAYOUT_CONFIG_SLOT_0/1`) первые 120 КиБ разбиты на три равные роли по 40 КиБ —
 STAGED/RUNNING/LAST_KNOWN_GOOD — каждая со своей независимой
 commit-page/CRC-классификацией, той же техникой, что и
 `maintenance_journal_backend` (физическое чтение после записи, а не

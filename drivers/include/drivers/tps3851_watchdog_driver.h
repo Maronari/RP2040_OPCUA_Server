@@ -6,37 +6,11 @@
  *        host/mock-tested, but not hardware qualified -- see `ROADMAP.md`
  *        section 5.2.
  *
- * This is a **separate layer from the RP2350's own internal hardware
- * watchdog** (`drivers/watchdog_driver.h`) -- per `ROADMAP.md`, the
- * internal watchdog is retained "as a separate layer unless a later
- * design decision removes it." A future `WatchdogTask` integration (see
- * `app/basic_profile/main.c`, not touched by this release) would call
- * both this driver's `tps3851_watchdog_driver_kick()` and the internal
- * `watchdog_driver_kick()` together -- servicing one and not the other
- * would defeat the point of having two independent supervision layers.
- *
- * Board topology: `RESET_N`/`WDO_N` are wired-OR directly into
- * `SYS_RESET_N` in hardware -- a watchdog timeout is a full MCU reset,
- * not a software-observable event this driver could read back after the
- * fact (unlike `IPS2050`'s/`MAX22190`'s real fault-pin readbacks). Unlike
- * the internal watchdog's software-selectable timeout,
- * `TPS3851H33EDRBR`'s watchdog window is a fixed hardware property of the
- * selected part variant, not configurable from firmware -- this driver
- * has no timeout parameter.
- *
- * **Board-pin-conflict caveat, not silently ignored**: `HARDWARE_MVP.md`'s
- * frozen `RP2350_INDUSTRIAL_MVP_V1` GPIO map assigns `GPIO2`/`GPIO3` to
- * `WD_KICK`/`WD_ENABLE`. The *current* reference firmware's W5500 SPI
- * binding (`port/ioLibrary_Driver/inc/w5x00_spi.h`) still hardcodes
- * `PIN_SCK=2`/`PIN_MOSI=3` for a non-industrial board's Ethernet wiring --
- * a real conflict on real `RP2350_INDUSTRIAL_MVP_V1` hardware if both were
- * active simultaneously. This driver is inert until some future board-
- * bring-up code calls it (matching every other native driver added this
- * release -- none are wired into a live init path yet), so adding it does
- * not itself create a live conflict, but this dependency is exactly why
- * `ROADMAP.md`'s frozen Phase 1 order places the W5500 board-binding
- * rework (moving Ethernet to `GPIO4..GPIO8` per the same frozen map)
- * immediately after this item -- see `docs/releases/v0.5.1.md` T9/T10.
+ * Industrial runtime only. WatchdogTask services both layers on the
+ * same permitted decision. GPIO2/3 are W5500 pins on the reference pack.
+ * WDI accepts falling edges, so two toggles make one service period.
+ * CWD strapping determines the timeout. RESET_N and WDO_N share SYS_RESET_N,
+ * which does not identify a unique cause to software after reset.
  *
  * Hardware-safe default: both `WD_ENABLE` and `WD_KICK` have `100k`
  * pull-downs (`HARDWARE_MVP.md`), so an uninitialized/reset MCU already

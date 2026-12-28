@@ -12,6 +12,10 @@ static void configure_input(unsigned pin)
 
 void board_fault_inputs_init(void)
 {
+    /* Read both fault lines even when output channels are inactive.
+     * Do not touch the command or output-enable pins. */
+    configure_input(INDUSTRIAL_DO_FAULT_BASE_GPIO);
+    configure_input(INDUSTRIAL_DO_FAULT_BASE_GPIO + 1u);
     configure_input(INDUSTRIAL_POWER_INPUT_FAULT_GPIO);
     configure_input(INDUSTRIAL_BOARD_FAULT_GPIO);
     configure_input(INDUSTRIAL_3V3_PGOOD_GPIO);

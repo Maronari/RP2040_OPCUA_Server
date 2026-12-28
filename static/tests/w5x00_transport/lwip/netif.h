@@ -43,6 +43,7 @@ void netif_set_link_callback(struct netif *, void (*)(struct netif *));
 void netif_set_status_callback(struct netif *, void (*)(struct netif *));
 void netif_set_default(struct netif *);
 void netif_set_link_up(struct netif *);
+void netif_set_link_down(struct netif *);
 void netif_set_up(struct netif *);
 int netif_is_link_up(struct netif *);
 const ip4_addr_t *netif_ip4_addr(struct netif *);

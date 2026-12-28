@@ -124,6 +124,7 @@ class FlashPrerequisiteTests(unittest.TestCase):
             ROOT / "drivers/src/config_transaction_backend.c",
             # v0.6.1 step 5: the audit journal ring in trust slot 1.
             ROOT / "drivers/src/audit_journal_backend.c",
+            ROOT / "drivers/src/diag_journal.c",
             # v0.6.1: services/src/security_service.c no longer writes Flash
             # itself; its transactional record goes through
             # config_transaction_backend.c (listed above) via

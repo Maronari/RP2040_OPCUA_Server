@@ -27,6 +27,7 @@
  */
 
 #include "services/alarm_service.h"
+#include "services/supervision_service.h"
 #include "services/benchmark_profile.h"
 
 #include <stdio.h>
@@ -576,6 +577,7 @@ void alarm_service_task(void *argument)
     while (1)
     {
         alarm_service_evaluate_all((uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS));
+        (void)supervision_report(SUPERVISION_ALARM, false);
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(500));
     }
 }

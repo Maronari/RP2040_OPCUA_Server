@@ -278,6 +278,10 @@ int main(int argc, char **argv) {
     manifest[144] ^= 1u;
     context.mutate_manifest = NULL;
     context.reenter = false;
+#ifdef T6_SIGNED_CUTS
+    extern void t6_signed_power_cuts(const ota_verifier_policy_t *);
+    t6_signed_power_cuts(&policy);
+#endif
     free(public_key);
     free(image);
     free(manifest);

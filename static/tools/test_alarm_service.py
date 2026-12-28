@@ -34,6 +34,7 @@ def main() -> int:
                 f"-I{root / 'services' / 'include'}",
                 f"-I{root / 'port' / 'psram'}",
                 str(root / "services" / "src" / "alarm_service.c"),
+                str(root / "static/tests/supervision_stub.c"),
                 str(test_dir / "alarm_service_test.c"),
                 "-o", str(executable),
             ], check=True)

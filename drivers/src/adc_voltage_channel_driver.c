@@ -20,6 +20,7 @@
 #include "drivers/native_channel_driver.h"
 
 #include "hardware/adc.h"
+#include "drivers/industrial_board_pins.h"
 
 /** True once any ADC-voltage channel has called adc_init(); shared across all instances. */
 static bool g_adc_ready;
@@ -85,12 +86,41 @@ telemetry_driver_result_t native_adc_voltage_read(telemetry_channel_t *channel, 
     return TELEMETRY_DRIVER_RESULT_OK;
 }
 
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+_Static_assert(ADC_BASE_PIN + 4 == INDUSTRIAL_RAIL_BASE_GPIO, "industrial ADC pin mapping");
+
+/* Optional telemetry must never spin in SDK adc_init()/adc_read().
+ * SDK startup releases peripheral reset. Preserve temperature-sensor enable. */
+static bool monitor_ready(void)
+{
+    for (unsigned poll = 0; poll < 1024; ++poll)
+        if (adc_hw->cs & ADC_CS_READY_BITS)
+            return true;
+    return false;
+}
+#endif
+
 bool native_adc_voltage_read_raw(uint8_t adc_index, double *out_volts)
 {
     if (adc_index > 7u || out_volts == NULL)
     {
         return false;
     }
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+    if (adc_index >= 4u && adc_index <= 6u)
+    {
+        hw_set_bits(&adc_hw->cs, ADC_CS_EN_BITS);
+        if (!monitor_ready())
+            return false;
+        adc_gpio_init((uint)(ADC_BASE_PIN + adc_index));
+        adc_select_input(adc_index);
+        hw_set_bits(&adc_hw->cs, ADC_CS_START_ONCE_BITS);
+        if (!monitor_ready() || (adc_hw->cs & ADC_CS_ERR_BITS))
+            return false;
+        *out_volts = (double)adc_hw->result * (3.3 / 4095.0);
+        return true;
+    }
+#endif
     if (!g_adc_ready)
     {
         adc_init();
