@@ -17,6 +17,8 @@
  */
 #include "drivers/watchdog_driver.h"
 
+#include <stddef.h>
+
 #include "hardware/watchdog.h"
 #include "hardware/structs/watchdog.h"
 #include "hardware/address_mapped.h"

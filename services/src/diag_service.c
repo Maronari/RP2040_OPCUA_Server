@@ -54,12 +54,15 @@ typedef struct
 
 typedef struct
 {
-    bool initialized;
     uint64_t generation;
-    uint32_t last_raw_runtime_ms;
     uint64_t last_sample_uptime_ms;
     diag_service_counter_t extended_runtime_ms;
+    uint32_t last_raw_runtime_ms;
+    bool initialized;
 } diag_task_runtime_state_t;
+
+_Static_assert(sizeof(diag_task_runtime_state_t) <= 40u,
+               "Keep per-task diagnostic state within the SRAM budget");
 
 typedef struct
 {
