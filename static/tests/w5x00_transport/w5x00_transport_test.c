@@ -101,6 +101,11 @@ struct netif *netif_add(struct netif *n, const void *a, const void *b, const voi
 void netif_set_link_callback(struct netif *n, void (*callback)(struct netif *)) { (void)n; (void)callback; core_locked_call(); }
 void netif_set_status_callback(struct netif *n, void (*callback)(struct netif *)) { (void)n; (void)callback; core_locked_call(); }
 void netif_set_default(struct netif *n) { (void)n; core_locked_call(); }
+#include "../fault_campaign/fault.h"
+static t6_plan_t flap;
+static uint8_t phy = 1u;
+uint8_t getPHYCFGR(void) { return t6_fault_hit(&flap, T6_LINK) ? phy : 1u; }
+void netif_set_link_down(struct netif *n) { core_locked_call(); n->link_up = 0; }
 void netif_set_link_up(struct netif *n) { core_locked_call(); n->link_up = 1; }
 void netif_set_up(struct netif *n) { (void)n; core_locked_call(); }
 int netif_is_link_up(struct netif *n) { return n->link_up; }
@@ -567,7 +572,19 @@ static void test_netif_bring_up_runs_under_the_core_lock(void)
     assert(fake_core_lock_depth == 0);
     assert(fake_core_lock_takes == 1u);   /* one hold covers the whole netif bring-up */
     assert(fake_core_locked_calls == 6u); /* add, link/status callbacks, default, link up, up */
+    for (unsigned i = 0; i < 50; ++i)
+    {
+        T6_REQUIRE(t6_fault_arm(&flap, T6_LINK, 0, 2));
+        phy = i % 2 ? 0 : 255;
+        w5x00_ethernet_driver_refresh_link(&driver);
+        assert(!driver.netif.link_up);
+        w5x00_ethernet_driver_refresh_link(&driver);
+        assert(flap.fired == 2 && !driver.netif.link_up);
+        w5x00_ethernet_driver_refresh_link(&driver);
+        assert(driver.netif.link_up && fake_core_locked_calls == 8u + 2u * i);
+    }
     assert(driver.macraw_mutex->locked == 0);
+    t6_evidence("flap", 50, flap.fired);
 }
 
 /*

@@ -44,6 +44,7 @@ unsigned int gpio_get_dir(unsigned int gpio);
 void gpio_put(unsigned int gpio, bool value);
 bool gpio_get(unsigned int gpio);
 void gpio_pull_up(unsigned int gpio);
+void gpio_pull_down(unsigned int gpio);
 void gpio_disable_pulls(unsigned int gpio);
 
 #endif

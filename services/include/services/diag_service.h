@@ -212,6 +212,10 @@ typedef struct
  * during platform init, before any task registers itself.
  */
 void diag_service_init(void);
+
+/* AuditTask only, after init. Borrow one static DIAG_PAGE_BYTES SRAM page.
+ * True on defer/no work/success, false on the single failed attempt. */
+bool diag_service_flush_boot(uint8_t *page);
 /**
  * @brief Register a FreeRTOS task handle under a display name for later
  *        diag_service_get_task_info()/_by_name() lookup.
@@ -303,9 +307,8 @@ void diag_service_clear(void);
 /**
  * @brief Trigger a hardware watchdog reboot after @p delay_ms.
  *
- * Calls `watchdog_reboot()` from `hardware/watchdog.h` directly -- see the
- * note on diag_service_init(). Does not return before the reboot occurs (the
- * caller's remaining code, if any, still executes until the watchdog fires).
+ * The driver records the software request and starts the countdown.
+ * With a nonzero delay the caller may continue until the watchdog fires.
  *
  * @param delay_ms Delay before reboot, in milliseconds.
  */

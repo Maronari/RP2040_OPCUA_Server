@@ -6,6 +6,7 @@
 #include <limits.h>
 #include <string.h>
 
+#include "../fault_campaign/fault.h"
 #define TEST_MAX_CHANNELS PLATFORM_CHANNEL_LIMIT
 #define EVENT_START_BASE 100
 #define EVENT_STOP_BASE 200
@@ -19,7 +20,7 @@ typedef struct
     bool fail_start;
     bool fail_configure;
     bool fail_self_test;
-    bool fail_read;
+    t6_plan_t timeout;
     bool fail_write;
     bool reconfigure_during_write;
     telemetry_driver_result_t write_result;
@@ -95,7 +96,7 @@ static telemetry_driver_result_t loopback_read(telemetry_channel_t *channel, uin
     {
         return TELEMETRY_DRIVER_RESULT_INVALID_STATE;
     }
-    return context->fail_read ? TELEMETRY_DRIVER_RESULT_TIMEOUT : TELEMETRY_DRIVER_RESULT_OK;
+    return t6_fault_hit(&context->timeout, T6_TIMEOUT) ? TELEMETRY_DRIVER_RESULT_TIMEOUT : TELEMETRY_DRIVER_RESULT_OK;
 }
 
 static telemetry_driver_result_t loopback_write(telemetry_channel_t *channel,
@@ -343,13 +344,19 @@ static void test_all_types_boundaries_and_read_failure(void)
     memset(value.string, 'x', sizeof(value.string));
     assert(channel_manager_write_value("c07", TELEMETRY_CHANNEL_VALUE_STRING, &value, NULL) ==
            CHANNEL_MANAGER_WRITE_RESULT_TYPE_MISMATCH);
-    contexts[3].fail_read = true;
+    T6_REQUIRE(t6_fault_arm(&contexts[3].timeout, T6_TIMEOUT, 0, 1));
     assert(!channel_manager_poll_all(99u));
     assert(channel_manager_copy_snapshot_by_index(3u, &snapshot));
     assert(snapshot.channel.runtime.quality == SERVICE_QUALITY_BAD);
     assert(snapshot.channel.runtime.error_count == 1u);
     assert(channel_manager_copy_snapshot_by_index(0u, &snapshot));
     assert(snapshot.channel.runtime.source_timestamp_unix_us == 1700000000000000ULL);
+    assert(snapshot.channel.runtime.quality == SERVICE_QUALITY_GOOD);
+    assert(contexts[3].timeout.fired == 1);
+    assert(channel_manager_poll_all(10099u));
+    assert(channel_manager_copy_snapshot_by_index(3u, &snapshot));
+    assert(snapshot.channel.runtime.quality == SERVICE_QUALITY_GOOD);
+    t6_evidence("timeout", 1, TEST_MAX_CHANNELS);
 }
 
 static void test_write_rejections_and_failure_cleanup(void)

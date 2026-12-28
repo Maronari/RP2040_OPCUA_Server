@@ -13,11 +13,10 @@ maintenance.
 ## Scope and release discipline
 
 - Work only on the first unreleased roadmap version. The current target is
-  **v0.6.1 — Security and Provisioning Hardening**. Follow
-  `docs/releases/v0.6.1.md`. The owner confirmed completion of v0.6.0
-  on 2026-12-08; its release SHA is pending because implementation remains
-  partly uncommitted. The last identified committed baseline is `v0.5.2` at
-  `2a0bcd8027b37e176e3264f739ee70cfb105e64b` is the compatibility baseline.
+  **v0.6.2 — Reliability, Supervision and Fault Injection**. Follow
+  `docs/releases/v0.6.2.md`. The released source baseline is `v0.6.1` at
+  `0a395caae59e86d803e74a7f98911be2da294cdb`. Retain the historical
+  v0.5.2 compatibility and benchmark comparisons below.
 - Do not pull features, persistence, refactors, or abstractions from later
   releases into the current release. Do not change release scope or `ROADMAP.md` unless explicitly requested. If the requested work is outside the first unreleased release, report it and stop before implementation.
 - Stop when the current release acceptance criteria are met. Do not add
@@ -112,9 +111,9 @@ launch; the work they describe is done by the primary agent.
   private keys in firmware, configuration export, logs or committed artifacts.
 - Preserve a bootable known-good image. A failed-state flag alone is not rollback.
   Bound attempts, confirmation time, retries, buffers and recovery operations.
-- Scope health confirmation to the v0.6.0 boot window. General task supervision,
-  watchdog policy and board-health aggregation remain v0.6.2 work; security and
-  provisioning hardening outside OTA is the current v0.6.1 scope.
+- Keep OTA confirmation scoped to the candidate boot window. Define explicit
+  watchdog ownership at the handoff to v0.6.2 runtime supervision. Runtime
+  feeds must never extend the confirmation deadline or mask rollback.
 - Reference-board runnable verification remains RP2350 + W5500. Industrial
   drivers must not initialize on reference boot. Industrial artifacts remain
   **compile/mock validated, not hardware qualified** until ROADMAP section 5.2.
@@ -124,7 +123,7 @@ launch; the work they describe is done by the primary agent.
   Record key/recovery trust assumptions and development override behavior.
 - Follow the owner-approved operational decisions in `docs/releases/v0.6.0.md`:
   user-requested upload and separate activation, one candidate launch attempt,
-  measured short confirmation window, OTA-only watchdog recovery, compatible
+  measured short confirmation window, OTA-owned recovery during that window, compatible
   configuration rollback and blocked persistent mutations while unconfirmed.
   Do not add automatic update/retry policy or fixed 60-second/three-attempt defaults.
 - Signing runs only in a manually approved protected GitHub Environment for
@@ -163,7 +162,8 @@ For every feature:
 - Confirm affected behavior with an automated open62541/asyncua client and
   UaExpert when public OPC UA behavior is touched.
   Compare the public contract and exported NodeSet/inventory against the
-  v0.5.2 source baseline (`2a0bcd8027b37e176e3264f739ee70cfb105e64b`) and
+  v0.6.1 tag and the historical v0.5.2 source baseline
+  (`2a0bcd8027b37e176e3264f739ee70cfb105e64b`) and
   document every intended addition.
 - Record artifact sizes and memory/stack impact. Update public NodeId/schema
   documentation, README, release notes, and tools when affected.
@@ -177,11 +177,15 @@ resource bounds, documentation, and roadmap acceptance criteria agree. Review
 the general definition of done in `ROADMAP.md` in addition to the version-specific
 checklist before handing off or releasing.
 
-## v0.6.1 transition
+## v0.6.2 transition
 
-The owner authorized roadmap and instruction maintenance on 2026-12-08.
-Preserve the existing uncommitted v0.6.0 implementation and its recovery,
-signature and unconfirmed-boot mutation restrictions. The v0.6.0-specific
-constraints above remain inherited compatibility requirements; they do not
-limit current work to OTA. Follow docs/releases/v0.6.1.md for current scope.
-Do not claim missing v0.6.0 validation or GitHub protection as completed.
+The owner authorized this transition on 2026-12-27. Preserve signed OTA,
+recovery, v0.6.1 authorization, commissioning, trust rotation, signed
+configuration and audit behavior. Retain the exceptions recorded in
+`docs/releases/v0.6.1-verification.md` and earlier unverified checks.
+
+- Use one runtime health decision for RP2350 and industrial TPS3851 feeds.
+  Audit startup, server restart and library callbacks for bypasses.
+- Keep fault injection out of production builds. Verify reference recovery
+  on RP2350 + W5500 and run both soak profiles. Require host/mock tests for
+  industrial supervision and board health. Section 5.2 governs PCB qualification.

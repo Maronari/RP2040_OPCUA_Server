@@ -49,6 +49,7 @@
  * before any reader task runs).
  */
 #include "services/time_service.h"
+#include "services/supervision_service.h"
 
 #include <string.h>
 
@@ -74,6 +75,9 @@ static time_service_status_t g_status;
 static bool g_initialized = false;
 /** Incremented under the critical section by every set_system_time() publication; see the file header. */
 static uint32_t g_rtc_apply_generation;
+/* Three 600 s update intervals. Expire once even across tick wrap. */
+static TickType_t g_last_sync_tick;
+static bool g_sync_fresh;
 /**
  * The SNTP server name as handed to lwIP. sntp_setservername() keeps the
  * pointer, not a copy, and with SNTP_SERVER_DNS lwIP re-reads the string on
@@ -97,7 +101,7 @@ static char g_sntp_server_name[TIME_SERVICE_NTP_SERVER_MAX_LEN];
  *      lwip_freertos_init() -> tcpip_init() has created the core lock.
  * @pre The caller holds no critical section and not the RTC driver's lock.
  */
-static void time_service_start_sntp(const char *server, bool restart)
+static bool time_service_start_sntp(const char *server, bool restart)
 {
     LOCK_TCPIP_CORE();
     if (restart)
@@ -108,7 +112,13 @@ static void time_service_start_sntp(const char *server, bool restart)
     g_sntp_server_name[sizeof(g_sntp_server_name) - 1] = '\0';
     sntp_setservername(0, g_sntp_server_name);
     sntp_init();
+    const bool running = sntp_enabled() != 0;
+    /* Publish before a concurrent forced restart can supersede this attempt. */
+    taskENTER_CRITICAL();
+    g_status.sntp_started = running;
+    taskEXIT_CRITICAL();
     UNLOCK_TCPIP_CORE();
+    return running;
 }
 
 /**
@@ -117,7 +127,9 @@ static void time_service_start_sntp(const char *server, bool restart)
  */
 static void time_service_derive_locked(time_service_status_t *status)
 {
-    status->synchronized = status->last_sync_epoch_s > 0u && status->rtc_valid;
+    if (!status->rtc_valid || (TickType_t)(xTaskGetTickCount() - g_last_sync_tick) >= pdMS_TO_TICKS(1800000u))
+        g_sync_fresh = false;
+    status->synchronized = g_sync_fresh && status->last_sync_epoch_s > 0u && status->rtc_valid;
     if (status->synchronized)
     {
         status->quality = SERVICE_QUALITY_GOOD;
@@ -147,6 +159,7 @@ bool time_service_init(void)
 
     memset(&g_status, 0, sizeof(g_status));
     g_rtc_apply_generation = 0u;
+    g_sync_fresh = false;
     g_initialized = rtc_driver_init();
     strncpy(g_status.ntp_server, config->ntp_server, sizeof(g_status.ntp_server));
     g_status.ntp_server[sizeof(g_status.ntp_server) - 1] = '\0';
@@ -175,11 +188,16 @@ void set_system_time(uint32_t seconds)
     {
         g_status.unix_time_s = seconds;
         g_status.last_sync_epoch_s = seconds;
-        g_status.sync_count++;
+        g_last_sync_tick = xTaskGetTickCount();
+        g_sync_fresh = true;
+        if (g_status.sync_count != UINT32_MAX)
+            g_status.sync_count++;
     }
     else
     {
-        g_status.sync_error_count++;
+        g_sync_fresh = false;
+        if (g_status.sync_error_count != UINT32_MAX)
+            g_status.sync_error_count++;
     }
     time_service_derive_locked(&g_status);
     ++g_rtc_apply_generation;
@@ -234,10 +252,7 @@ void time_service_refresh(void)
     time_service_get_status(&snapshot);
     if (network_manager_is_ready() && !snapshot.sntp_started)
     {
-        time_service_start_sntp(snapshot.ntp_server, false);
-        taskENTER_CRITICAL();
-        g_status.sntp_started = true;
-        taskEXIT_CRITICAL();
+        (void)time_service_start_sntp(snapshot.ntp_server, false);
     }
 
     taskENTER_CRITICAL();
@@ -271,6 +286,10 @@ void time_service_task(void *argument)
     while (1)
     {
         time_service_refresh();
+        taskENTER_CRITICAL();
+        const bool degraded = g_status.quality != SERVICE_QUALITY_GOOD;
+        taskEXIT_CRITICAL();
+        (void)supervision_report(SUPERVISION_TIME, degraded);
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(1000));
     }
 }
@@ -297,9 +316,5 @@ bool time_service_request_sync_now(void)
     }
 
     time_service_get_status(&status);
-    time_service_start_sntp(status.ntp_server, true);
-    taskENTER_CRITICAL();
-    g_status.sntp_started = true;
-    taskEXIT_CRITICAL();
-    return true;
+    return time_service_start_sntp(status.ntp_server, true);
 }

@@ -8,6 +8,13 @@ import verify_opcua_public_contract as contract
 
 
 class StartupContractTests(unittest.TestCase):
+    def test_only_private_observer_includes_are_removed(self):
+        registration = b'UA_NODEID_STRING(1, "services/supervision_service.h");'
+        source = (b'#include "services/mqtt_recovery.h"\n'
+                  b'#include "services/supervision_service.h"\n'
+                  b'#include "services/ota_boot_window.h"\n' + registration)
+        self.assertEqual(contract.lifecycle_inventory_source(source), registration)
+
     def test_only_exact_reviewed_console_statements_are_normalized(self):
         old = b'printf("[OPC UA]\\tWaiting for IPv4 before server startup\\n");'
         new = b'printf("[OPC UA]\\tNo IPv4 address at server creation; using wildcard endpoint\\n");'

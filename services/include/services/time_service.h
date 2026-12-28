@@ -27,13 +27,9 @@
  * never publishes an RTC observation older than the latest SNTP apply (an
  * apply generation counter, see time_service.c).
  *
- * `synchronized` means "SNTP has set the RTC and the RTC still holds that
- * time": `last_sync_epoch_s > 0 && rtc_valid`. It is not sticky -- if the
- * RTC stops being valid, `synchronized` and `quality` drop with it, so
- * `Device.Time.TimeSynced` can never read true while the wall clock (and
- * therefore every OPC UA timestamp) is unavailable. `quality` is GOOD only
- * when synchronized, UNCERTAIN when the RTC is valid but was not set by
- * SNTP this boot (e.g. an AON timer carried over a soft reset), BAD
+ * A successful SNTP apply remains GOOD for up to 30 minutes while
+ * the RTC is valid. Losing validity, a rejected apply or expiry requires
+ * another successful apply. A valid holdover RTC is UNCERTAIN, BAD
  * otherwise. `sync_error_count` counts SNTP answers the RTC could not apply.
  */
 typedef struct

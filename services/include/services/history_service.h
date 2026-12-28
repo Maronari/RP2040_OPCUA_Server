@@ -133,6 +133,10 @@ typedef enum
  */
 bool history_service_init(void);
 
+/** SensorTask only. Retry missing storage after 30 s, never reset a live
+ * ring. False indicates unavailable storage, a failed channel or contention. */
+bool history_service_poll(void);
+
 /**
  * @brief Clear every channel ring's in-memory state (not the Flash mirror).
  *

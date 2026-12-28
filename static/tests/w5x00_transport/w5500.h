@@ -2,6 +2,8 @@
 #define TEST_W5500_H
 
 #include <stdint.h>
+#define PHYCFGR_LNK_ON 1u
+uint8_t getPHYCFGR(void);
 
 /* Minimal W5500 register surface used by the bounded TX-FSR reader. */
 #define WIZCHIP_SREG_BLOCK(N) (1u + (4u * (N)))

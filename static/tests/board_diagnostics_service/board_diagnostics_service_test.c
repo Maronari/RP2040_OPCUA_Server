@@ -15,6 +15,31 @@
 
 #include <assert.h>
 #include <math.h>
+#include <string.h>
+#include "services/device_health_service.h"
+#include "services/supervision_service.h"
+#include "services/diag_service.h"
+#include "services/config_import_service.h"
+#include "services/firmware_update_service.h"
+#include "ua_port_alloc.h"
+
+static bool locked, updating, runtime_fault;
+static TickType_t now = UINT32_MAX - 1000u;
+void diag_test_enter_critical(void) { assert(!locked); locked = true; }
+void diag_test_exit_critical(void) { assert(locked); locked = false; }
+TickType_t xTaskGetTickCount(void) { assert(locked); return now; }
+void diag_service_get_heap_stats(diag_service_heap_stats_t *out)
+{
+    out->available_heap_bytes = 50000;
+    out->largest_free_block_bytes = 20000;
+}
+void diag_service_get_system_stats(diag_service_system_stats_t *out)
+{
+    out->last_fault_code = runtime_fault ? DIAG_FAULT_CODE_STACK_OVERFLOW : DIAG_FAULT_CODE_NONE;
+}
+void firmware_update_service_get_status(firmware_update_service_status_t *out) { out->session_active = updating; }
+void config_import_service_get_status(config_import_service_status_t *out) { out->session_active = false; }
+void ua_port_alloc_get_stats(ua_port_alloc_stats_t *out) { out->psram_ready = false; }
 
 #define PWR_IN_FAULT_N_GPIO 11u
 #define BOARD_FAULT_N_GPIO 19u
@@ -159,11 +184,79 @@ static void test_rail_read_failure_leaves_field_false_and_zero(void)
     assert(snapshot.rail_read_ok[2] == true);
 }
 
+static void test_health(void)
+{
+    reset_fakes();
+    board_diagnostics_service_init();
+    assert(g_gpio_stub_pulls_disabled[22] && g_gpio_stub_pulls_disabled[23]);
+    assert(!g_gpio_stub_pulls_disabled[10]);
+    device_health_report_t report;
+    device_health_service_get_report(&report);
+    assert(report.state == DEVICE_HEALTH_MAINTENANCE_REQUIRED);
+    assert(board_diagnostics_health().unavailable == 511);
+    const unsigned pins[] = {11, 34, 35, 19};
+    const double nominal[] = {1.64, 2.70, 2.75};
+    assert(supervision_start_runtime(true));
+    for (unsigned faults = 0; faults < 512; ++faults)
+    {
+        for (unsigned i = 0; i < 4; ++i)
+            g_gpio_stub_external_level[pins[i]] = !(faults & (1u << i));
+        for (unsigned i = 0; i < 2; ++i)
+            g_do_fault[i] = faults & (16u << i);
+        for (unsigned i = 0; i < 3; ++i)
+            g_adc_volts[4+i] = (faults & (64u << i)) ? 0.1 : nominal[i];
+        board_diagnostics_sample();
+        board_health_t health = board_diagnostics_health();
+        assert(health.faults == faults && health.unavailable == 0);
+        for (unsigned owner = 0; owner < SUPERVISION_COUNT; ++owner)
+            assert(supervision_report((supervision_owner_t)owner,
+                                      owner == SUPERVISION_ACQUISITION && health.faults));
+        assert(supervision_evaluate().feed_permitted);
+        device_health_service_get_report(&report);
+        assert(report.state == (faults ? DEVICE_HEALTH_OFF_SPEC : DEVICE_HEALTH_NORMAL));
+        assert(report.reasons == faults << DEVICE_HEALTH_BOARD_FAULT_SHIFT);
+    }
+    g_do_fault_read_ok[1] = false;
+    g_adc_read_ok[4] = false;
+    g_adc_volts[5] = NAN;
+    g_adc_volts[6] = 3.3;
+    board_diagnostics_sample();
+    device_health_service_get_report(&report);
+    assert(report.state == DEVICE_HEALTH_OFF_SPEC);
+    assert(report.maintenance_required_reasons == (224u << DEVICE_HEALTH_BOARD_UNAVAILABLE_SHIFT));
+    assert(report.off_spec_reasons == (287u << DEVICE_HEALTH_BOARD_FAULT_SHIFT));
+    char text[256];
+    device_health_service_format_summary(&report, text, sizeof(text));
+    assert(strstr(text, "DO1 unavailable") && strstr(text, "ANA_5V fault"));
+    updating = true;
+    device_health_service_get_report(&report);
+    assert(report.state == DEVICE_HEALTH_CHECK_FUNCTION);
+    runtime_fault = true;
+    device_health_service_get_report(&report);
+    assert(report.state == DEVICE_HEALTH_FAILURE);
+    updating = runtime_fault = false;
+    now += 2999;
+    assert(board_diagnostics_health().faults == 287);
+    ++now;
+    assert(board_diagnostics_health().unavailable == 511 && !board_diagnostics_health().faults);
+    reset_fakes();
+    for (unsigned i = 0; i < 3; ++i) g_adc_volts[4+i] = nominal[i];
+    g_adc_read_ok[5] = false;
+    board_diagnostics_sample();
+    device_health_service_get_report(&report);
+    assert(report.state == DEVICE_HEALTH_MAINTENANCE_REQUIRED);
+    g_adc_read_ok[5] = true;
+    board_diagnostics_sample();
+    device_health_service_get_report(&report);
+    assert(report.state == DEVICE_HEALTH_NORMAL && !report.reasons);
+}
+
 int main(void)
 {
     test_direct_gpio_polarity_and_mapping();
     test_do_fields_pass_through();
     test_failing_underlying_read_leaves_field_false();
+    test_health();
     test_null_rejected();
     test_rail_voltages_pass_through_correct_adc_index();
     test_rail_read_failure_leaves_field_false_and_zero();

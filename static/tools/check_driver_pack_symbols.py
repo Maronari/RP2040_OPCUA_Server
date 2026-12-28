@@ -12,9 +12,7 @@ per FIRMWARE_DRIVER_PACK:
 
 The empty `industrial_board_bindings_apply()` stub is deliberately linked in
 every pack (main.c calls it unconditionally) and is not a driver symbol.
-Industrial-only options whose code nothing references yet (TPS3851
-watchdog, RS-485 transport, board diagnostics) are garbage-collected even
-from the industrial ELF, so their presence is not required.
+The industrial image also requires runtime supervision and diagnostics.
 """
 
 from __future__ import annotations
@@ -33,7 +31,8 @@ INDUSTRIAL_ONLY_PREFIXES = (
     "native_max22190_",
     "native_ips2050_",
     "native_uic_",
-    "native_tps3851_",
+    "tps3851_watchdog_driver_",
+    "board_fault_inputs_",
     "rp2350_pio_edge_counter_",
     "rp2350_rs485_",
     "board_diagnostics_",
@@ -43,6 +42,10 @@ INDUSTRIAL_ONLY_PREFIXES = (
 # Drivers the industrial image must link: every one the industrial seed and
 # board bindings reference (ADS8688, AD5422, MAX22190, IPS2050, UIC).
 INDUSTRIAL_REQUIRED_SYMBOLS = (
+    "tps3851_watchdog_driver_enable",
+    "tps3851_watchdog_driver_kick",
+    "board_diagnostics_sample",
+    "board_diagnostics_health",
     "native_ads8688_start",
     "native_ad5422_start",
     "native_max22190_start",

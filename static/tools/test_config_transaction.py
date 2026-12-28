@@ -20,6 +20,7 @@ def main() -> int:
             str(root / "services" / "src" / "config_presets.c"),
             str(root / "services" / "src" / "channel_manager.c"),
             str(root / "services" / "src" / "sensor_manager.c"),
+            str(root / "static/tests/supervision_stub.c"),
             str(test_dir / "config_transaction_test.c"), "-o", str(executable),
         ], check=True)
         subprocess.run([str(executable)], check=True)

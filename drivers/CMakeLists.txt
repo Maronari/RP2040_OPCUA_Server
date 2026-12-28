@@ -67,6 +67,7 @@ add_library(FIRMWARE_DRIVERS STATIC
         src/history_flash_backend.c
         src/config_transaction_backend.c
         src/audit_journal_backend.c
+        src/diag_journal.c
         ../services/src/maintenance_journal_codec.c
         src/led_driver.c
         src/platform_clock.c
@@ -119,6 +120,17 @@ if(FIRMWARE_ENABLE_NATIVE_UIC_DRIVER)
 endif()
 
 ota_layout_apply_to_target(FIRMWARE_DRIVERS)
+
+# Driver switches alone must never activate the industrial wiring on base.
+if(FIRMWARE_DRIVER_PACK STREQUAL "industrial")
+    if(NOT FIRMWARE_ENABLE_NATIVE_TPS3851_WATCHDOG_DRIVER OR
+       NOT FIRMWARE_ENABLE_NATIVE_BOARD_DIAGNOSTICS_SERVICE OR
+       NOT FIRMWARE_ENABLE_NATIVE_IPS2050_DRIVER OR
+       NOT FIRMWARE_ENABLE_NATIVE_ADC_VOLTAGE_DRIVER)
+        message(FATAL_ERROR "Industrial supervision requires TPS3851, board diagnostics, IPS2050 and ADC voltage")
+    endif()
+    target_compile_definitions(FIRMWARE_DRIVERS PUBLIC FIRMWARE_INDUSTRIAL_SUPERVISION=1)
+endif()
 
 target_compile_definitions(FIRMWARE_DRIVERS PUBLIC
         PICO_FLASH_ASSERT_ON_UNSAFE=0

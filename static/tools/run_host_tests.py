@@ -34,6 +34,8 @@ SUITES = (
     "test_check_build_artifacts.py",
     "test_v052_resource_instrumentation_sources.py",
     "test_diag_service.py",
+    "test_supervision_service.py",
+    "test_runtime_recovery.py",
     "test_psram_allocator.py",
     "test_opcua_resource_service.py",
     "test_channel_manager.py",
@@ -110,6 +112,7 @@ SUITES = (
     "test_ota_flash_copy.py",
     "test_ota_state_v2.py",
     "test_bootloader_recovery.py",
+    "test_watchdog_recovery.py",
     "test_ota_state_v2_design.py",
     "test_ota_boot_handoff_probe.py",
     "test_ota_boot_window.py",
@@ -135,6 +138,7 @@ SUITES = (
     "test_stage_ota_signed.py",
     "test_ota_status_formatter.py",
     "test_ota_release_gates.py",
+    "test_version_integrity.py",
     "test_package_signed_ota.py",
 )
 

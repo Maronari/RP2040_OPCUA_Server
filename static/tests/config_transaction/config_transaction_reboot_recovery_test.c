@@ -77,6 +77,8 @@ static bool media_read(void *context, uint32_t offset, uint8_t *destination, siz
     return true;
 }
 
+#include "../fault_campaign/fault.h"
+static t6_plan_t flash;
 static bool media_program(void *context, uint32_t offset, const uint8_t page[CONFIG_TXN_PAGE_SIZE_BYTES])
 {
     simulated_media_t *media = context;
@@ -85,6 +87,8 @@ static bool media_program(void *context, uint32_t offset, const uint8_t page[CON
     {
         return false;
     }
+    if (t6_fault_hit(&flash, T6_FLASH))
+        return false;
     if (media->fail_program_number == media->program_count && !media->apply_failed_program)
     {
         return false;
@@ -135,6 +139,7 @@ void vTaskDelayUntil(TickType_t *last_wake_time, TickType_t period) { (void)last
 void vTaskDelay(TickType_t ticks) { (void)ticks; }
 void pico_get_unique_board_id(pico_unique_board_id_t *id_out) { memset(id_out, 0, sizeof(*id_out)); }
 bool time_service_get_utc_time_us(uint64_t *timestamp) { *timestamp = 1u; return true; }
+bool history_service_poll(void) { return true; }
 bool history_service_record_channel_sample(const char *id, telemetry_channel_value_type_t value_type,
                                            const history_service_value_t *value, service_quality_t quality,
                                            uint64_t timestamp, uint32_t interval)
@@ -284,10 +289,11 @@ static void test_point1_power_loss_before_stage_commit_page(unsigned stage_calls
     g_event_length = 0u; g_events[0] = '\0';
 
     stage_source(2u);
-    media.fail_program_number = media.program_count + 1u; /* the very first program call: the header page. */
+    T6_REQUIRE(t6_fault_arm(&flash, T6_FLASH, 0, 1));
     media.apply_failed_program = false;
     assert(!config_service_apply());
-    media.fail_program_number = 0u;
+    assert(flash.fired == 1u);
+    t6_evidence("flash", flash.fired, sizeof(media.bytes));
     /* The stage failed before any Flash commit-page write was even attempted
      * -- activation must never have been reached. */
     assert(g_event_length == 0u);
@@ -413,7 +419,11 @@ static void test_point5_corrupted_running_falls_back_to_last_known_good(void)
 
     /* Simulated bit-rot, not a transaction: corrupt RUNNING's payload directly. */
     running_offset = (uint32_t)CONFIG_TXN_ROLE_RUNNING * CONFIG_TXN_ROLE_SIZE_BYTES;
-    media.bytes[running_offset + CONFIG_TXN_PAGE_SIZE_BYTES] ^= 0xFFu;
+    t6_plan_t corruption = {0};
+    T6_REQUIRE(t6_fault_arm(&corruption, T6_CONFIG, 0, 1));
+    if (t6_fault_hit(&corruption, T6_CONFIG))
+        media.bytes[running_offset + CONFIG_TXN_PAGE_SIZE_BYTES] ^= 0xFFu;
+    t6_evidence("corrupt", corruption.fired, sizeof(media.bytes));
 
     reboot_storage_only(&media);
     assert(config_store_get_recovery_state() == CONFIG_TXN_RECOVERY_FALLBACK_REQUIRED);

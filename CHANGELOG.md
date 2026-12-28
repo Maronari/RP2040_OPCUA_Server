@@ -2,6 +2,43 @@
 
 Annotated tag SHAs are reported as the target commit.
 
+## v0.6.2 — Unreleased
+
+- Set firmware version 0.6.2 and pinned Release to `-Os` so Bank A fits.
+  CI retains both Debug checks and verifies Release for both driver packs.
+  Tagged OTA signing inputs now come from the reference Release build.
+  See [T7.1 verification](docs/releases/v0.6.2-t7.1-verification.md).
+
+- Recorded the [T7 acceptance review](docs/releases/v0.6.2-t7-verification.md)
+  with host results, memory deltas and outstanding release checks.
+
+- Added a standalone host fault campaign, signed OTA interruption and
+  rollback tests, and CI checks for test code in firmware ELFs.
+  See [T6 verification](docs/releases/v0.6.2-t6-verification.md).
+
+- Added bounded recovery for network and MQTT outages, stale clock quality,
+  optional PSRAM and history failures. SecureChannel admission now waits for
+  cleanup at capacity. See [T5 verification](docs/releases/v0.6.2-t5-verification.md).
+
+- Integrated the industrial TPS3851 and board health into runtime supervision
+  and DeviceHealth. Reserved monitoring pins against generic GPIO channel
+  assignments. See [T4 verification](docs/releases/v0.6.2-t4-verification.md).
+
+- Added a two-sector boot and fault journal with delayed OTA-safe writes,
+  watchdog reset evidence and an offline dump reader.
+  See [T3 verification](docs/releases/v0.6.2-t3-verification.md).
+
+- Added the runtime supervision decision service and simulated-clock host
+  tests.
+  See [T1 verification](docs/releases/v0.6.2-t1-verification.md).
+- Replaced open62541 timer reloads with debugger progress markers. The
+  inherited watchdog remains reserved for the OTA window until durable
+  confirmation. See [T2.1 verification](docs/releases/v0.6.2-t2.1-verification.md).
+- Connected seven worker progress reports to WatchdogTask, with a bounded
+  OPC UA restart interval. See [T2.2 verification](docs/releases/v0.6.2-t2.2-verification.md).
+- Added 27 host scenarios for watchdog expiry, OTA commit interruption and
+  reboot selection. See [T2.3 verification](docs/releases/v0.6.2-t2.3-verification.md).
+
 ## v0.6.1 — Security and Provisioning Hardening
 
 Published 2026-12-27 from `0a395caae59e86d803e74a7f98911be2da294cdb`.

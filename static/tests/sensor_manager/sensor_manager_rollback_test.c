@@ -3,6 +3,7 @@
 #include "services/driver_catalog.h"
 #include "services/history_service.h"
 #include "services/sensor_manager.h"
+#include "services/supervision_service.h"
 #include "psram_allocator.h"
 #include "FreeRTOS.h"
 #include "semphr.h"
@@ -24,6 +25,15 @@ static uint32_t g_timeout_start_mask;
 static uint32_t g_timeout_self_test_mask;
 static uint32_t g_fail_self_test_mask;
 static jmp_buf g_delay_exit;
+static unsigned reports;
+
+bool supervision_report(supervision_owner_t owner, bool degraded)
+{
+    (void)degraded;
+    assert(owner == (reports == 0 ? SUPERVISION_ACQUISITION : SUPERVISION_HISTORY));
+    ++reports;
+    return true;
+}
 
 bool psram_allocator_is_ready(void) { return true; }
 void *psram_calloc(size_t count, size_t size) { return calloc(count, size); }
@@ -31,6 +41,8 @@ void *psram_calloc(size_t count, size_t size) { return calloc(count, size); }
 TickType_t xTaskGetTickCount(void) { return 100u; }
 void vTaskDelayUntil(TickType_t *last_wake_time, TickType_t period)
 {
+    assert(reports == 2);
+    reports = 0;
     (void)last_wake_time;
     (void)period;
     longjmp(g_delay_exit, 1);
@@ -64,6 +76,7 @@ void config_service_set_runtime_apply_callback(config_service_runtime_apply_fn c
 {
     (void)callback;
 }
+bool history_service_poll(void) { return true; }
 bool history_service_record_channel_sample(const char *id, telemetry_channel_value_type_t value_type,
                                            const history_service_value_t *value, service_quality_t quality,
                                            uint64_t timestamp, uint32_t interval)

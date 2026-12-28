@@ -25,6 +25,9 @@ def parse_args() -> argparse.Namespace:
         type=pathlib.Path,
         help="Repository root",
     )
+    parser.add_argument("--expected-build-type", choices=("Release", "Debug"))
+    parser.add_argument("--require-ota-payload", action="store_true",
+                        help="Require the ota_artifacts target and byte-identical Bank A payload")
     parser.add_argument("--expected-tag", help="Expected Git tag name, for example v0.3.4")
     parser.add_argument("--output", type=pathlib.Path, help="Optional JSON evidence output path")
     return parser.parse_args()
@@ -62,24 +65,39 @@ def parse_cache(cache_path: pathlib.Path) -> dict[str, str]:
     return values
 
 
-def parse_compile_definition(compile_commands_path: pathlib.Path) -> str:
-    if not compile_commands_path.exists():
-        fail(f"missing compile commands: {compile_commands_path}")
-    entries = json.loads(compile_commands_path.read_text(encoding="utf-8"))
+def verify_compile_commands(path: pathlib.Path, version: str, release: bool, ota: bool) -> dict:
+    """Check both app revisions and the effective flags after target overrides."""
+    entries = load_json(path)
+    required = {"device_profile_basic"}
+    if ota:
+        required.add("device_profile_basic_bank_a")
+    applications = set()
+    optimized = verifier = 0
     for entry in entries:
-        file_name = pathlib.Path(entry.get("file", "")).name
-        if file_name != "main.c":
+        command = entry.get("command") or " ".join(entry.get("arguments", []))
+        output = (entry.get("output") or command).replace("\\", "/")
+        if release:
+            flags = re.findall(r"(?<!\S)-O\w*", command)
+            loader_crypto = "/OTA_VERIFIER_BOOT.dir/" in output
+            expected = ["-Os", "-O2"] if loader_crypto else ["-Os"]
+            if flags != expected:
+                fail(f"{entry['file']} optimization {flags}, expected {expected}")
+            verifier += int(loader_crypto)
+            optimized += int(not loader_crypto)
+        if not entry["file"].replace("\\", "/").endswith("app/basic_profile/main.c"):
             continue
-        command_text = entry.get("command")
-        if not command_text:
-            command_text = " ".join(entry.get("arguments", []))
-        match = re.search(
-            r"DEVICE_PROFILE_FW_REVISION=[^0-9]*([0-9]+\.[0-9]+\.[0-9]+)",
-            command_text,
-        )
-        if match:
-            return match.group(1)
-    fail("unable to find DEVICE_PROFILE_FW_REVISION in compile commands")
+        for target in required:
+            if f"/{target}.dir/" in output:
+                matches = re.findall(r'DEVICE_PROFILE_FW_REVISION=[^0-9\s]*([0-9]+\.[0-9]+\.[0-9]+)(?=[\s"\\]|$)', command)
+                if matches != [version]:
+                    fail(f"{target} firmware definitions {matches}, expected {version}")
+                applications.add(target)
+    if required != applications:
+        fail(f"missing application compile commands for {sorted(required - applications)}")
+    if release and ota and not verifier:
+        fail("missing Release loader verifier compile commands")
+    return {"applications": sorted(applications), "size_optimized": optimized if release else None,
+            "loader_verifier_O2": verifier if release else None}
 
 
 def load_json(path: pathlib.Path) -> Any:
@@ -132,9 +150,6 @@ def main() -> int:
     require_equal("CMake cache RP2_FIRMWARE_VERSION_NUMBER", cache.get("RP2_FIRMWARE_VERSION_NUMBER"), str(packed))
     require_equal("CMake project version", cache_project_version, version)
 
-    compile_version = parse_compile_definition(build_dir / "compile_commands.json")
-    require_equal("firmware compile definition", compile_version, version)
-
     config_export = load_json(build_dir / "config_export.json")
     require_equal("config export fwRevision", config_export["device"]["fwRevision"], version)
 
@@ -149,6 +164,11 @@ def main() -> int:
         "YES",
         "Y",
     }
+    build_type = cache.get("CMAKE_BUILD_TYPE", "")
+    if args.expected_build_type:
+        require_equal("build type", build_type, args.expected_build_type)
+    release = build_type.lower() == "release"
+    flags = verify_compile_commands(build_dir / "compile_commands.json", version, release, ota_artifacts_enabled)
     ota_payload_path = build_dir / "ota_artifacts" / "ota_payload.json"
     ota_payload_summary: dict[str, Any] | None = None
     if ota_payload_path.exists():
@@ -162,6 +182,18 @@ def main() -> int:
         }
 
     artifacts = collect_release_artifacts(build_dir)
+    if ota_artifacts_enabled:
+        bank = build_dir / "app/basic_profile/device_profile_basic_bank_a.bin"
+        payload = build_dir / "ota_artifacts/ota_payload.bin"
+        if not bank.is_file() or not 0 < bank.stat().st_size <= int(ota_layout["constraints"]["bank_payload_size_bytes"]):
+            fail("missing, empty or oversized Bank A image")
+        artifacts.append(bank)
+        if args.require_ota_payload or payload.exists():
+            if not payload.is_file() or sha256_file(payload) != sha256_file(bank):
+                fail("missing OTA payload or mismatch with Bank A")
+            artifacts.append(payload)
+    elif args.require_ota_payload:
+        fail("OTA payload requires OTA_BUILD_BOOTLOADER")
     artifact_entries = [
         {
             "path": str(path.relative_to(build_dir)),
@@ -176,7 +208,9 @@ def main() -> int:
         "firmware_version_number": packed,
         "expected_tag": expected_tag,
         "cmake_project_version": cache_project_version,
-        "compile_definition_version": compile_version,
+        "compile_definition_version": version,
+        "build_type": build_type,
+        "compile_checks": flags,
         "config_export_path": "config_export.json",
         "ota_layout_manifest_path": "generated/ota_layout/ota_layout.json",
         "ota_artifacts_enabled": ota_artifacts_enabled,

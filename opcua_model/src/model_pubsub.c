@@ -45,6 +45,9 @@ void model_pubsub_state_change_callback(UA_Server *server,
         component_name = model_pubsub_component_type_to_string(component_type);
     }
 
+    /* Do not reopen from the EventLoop close callback. Drain first. */
+    if (state == UA_PUBSUBSTATE_ERROR || status != UA_STATUSCODE_GOOD)
+        g_model_pubsub.failed = true;
     model_node_id_to_text(&id, id_text, sizeof(id_text));
     printf("[OPC UA]\tPubSub %s %s -> %s (0x%x %s)\n",
            component_name,
@@ -70,7 +73,11 @@ UA_StatusCode model_pubsub_register_mqtt_manager(UA_ServerConfig *config)
         return UA_STATUSCODE_BADOUTOFMEMORY;
     }
 
-    return config->eventLoop->registerEventSource(config->eventLoop, (UA_EventSource *)mqtt_manager);
+    UA_EventSource *source = (UA_EventSource *)mqtt_manager;
+    const UA_StatusCode result = config->eventLoop->registerEventSource(config->eventLoop, source);
+    if (result != UA_STATUSCODE_GOOD && source->eventLoop == NULL)
+        (void)source->free(source);
+    return result;
 }
 
 void model_pubsub_update_event_mirror(const UA_NodeId *event_type_id,
@@ -107,7 +114,7 @@ void model_pubsub_trigger_event_publish(UA_Server *server)
 {
     UA_StatusCode status;
 
-    if (server == NULL || !g_model_pubsub.configured || UA_NodeId_isNull(&g_model_pubsub.event_writer_group_id))
+    if (server == NULL || !g_model_pubsub.active || g_model_pubsub.failed || UA_NodeId_isNull(&g_model_pubsub.event_writer_group_id))
     {
         return;
     }
@@ -115,6 +122,7 @@ void model_pubsub_trigger_event_publish(UA_Server *server)
     status = UA_Server_triggerWriterGroupPublish(server, g_model_pubsub.event_writer_group_id);
     if (status != UA_STATUSCODE_GOOD)
     {
+        g_model_pubsub.failed = true;
         printf("[OPC UA]\tPubSub event publish trigger failed: 0x%x (%s)\n",
                status,
                UA_StatusCode_name(status));

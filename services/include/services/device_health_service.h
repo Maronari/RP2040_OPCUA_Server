@@ -45,6 +45,10 @@ typedef enum
     DEVICE_HEALTH_REASON_CONFIG_IMPORT = 1u << 7
 } device_health_reason_t;
 
+/* Nine bits per group in board_diagnostics_service.h signal order. */
+#define DEVICE_HEALTH_BOARD_FAULT_SHIFT 8u
+#define DEVICE_HEALTH_BOARD_UNAVAILABLE_SHIFT 17u
+
 /**
  * @brief One point-in-time device health snapshot, freshly computed on every
  *        device_health_service_get_report() call (this service holds no

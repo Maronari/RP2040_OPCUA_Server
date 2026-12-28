@@ -226,8 +226,11 @@ def main() -> int:
      * Production and measurement builds intentionally proceed without DHCP. */
     while (!network_manager_is_ready())
     {
+        (void)supervision_report(SUPERVISION_OPCUA, true);
         vTaskDelay(pdMS_TO_TICKS(100));
     }
+    /* End benchmark-only lease waiting with one bounded build interval. */
+    (void)supervision_begin_opcua_restart();
 #endif"""
     assert source.count("network_manager_is_ready()") == 1
     assert benchmark_wait in source
@@ -301,6 +304,8 @@ def main() -> int:
                                                       source.index("const TickType_t diag_now")))
     assert "late_network_status.initialized && late_network_status.has_ipv4" in late_update
     assert "model_publish_discovery_url(config," in late_update
+    assert "strcmp(network_status.ipv4_address, late_network_status.ipv4_address)" in source
+    assert "network_status = late_network_status;" in late_update
     assert "discovery_url_update_pending = false;" in late_update
     # newWithConfig moves/clears the stack configuration. Late publication
     # must use the live server-owned config rather than that moved-from object.

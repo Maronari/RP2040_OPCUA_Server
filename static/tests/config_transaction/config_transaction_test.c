@@ -103,6 +103,7 @@ void vTaskDelayUntil(TickType_t *last_wake_time, TickType_t period)
 void vTaskDelay(TickType_t ticks) { (void)ticks; }
 void pico_get_unique_board_id(pico_unique_board_id_t *id_out) { memset(id_out, 0, sizeof(*id_out)); }
 bool time_service_get_utc_time_us(uint64_t *timestamp) { *timestamp = 1u; return true; }
+bool history_service_poll(void) { return true; }
 bool history_service_record_channel_sample(const char *id, telemetry_channel_value_type_t value_type,
                                            const history_service_value_t *value, service_quality_t quality,
                                            uint64_t timestamp, uint32_t interval)

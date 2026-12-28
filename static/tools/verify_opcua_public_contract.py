@@ -514,15 +514,21 @@ bool model_is_admin_only_method(const UA_NodeId *method_id)
     return data[:start_index] + legacy_policy + data[end_index:]
 
 
+def lifecycle_inventory_source(data: bytes) -> bytes:
+    """Apply identical startup and private observer rules to both revisions."""
+    data = canonicalize_v060_startup_console(data)
+    for header in (b"ota_boot_window", b"supervision_service", b"mqtt_recovery"):
+        data = data.replace(b'#include "services/' + header + b'.h"\n', b'')
+    return data
+
+
 def aggregate_current_source(source_dir: pathlib.Path) -> bytes:
     """Read the refactored model in its fixed public-registration order."""
     chunks: list[bytes] = []
     for path in MODEL_SOURCE_SET:
         data = normalized_source((source_dir / path).read_bytes())
         if path == "opcua_model/src/model_core_lifecycle.c":
-            data = canonicalize_v060_startup_console(data)
-            # The OTA health observer adds no OPC UA registration or text.
-            data = data.replace(b'#include "services/ota_boot_window.h"\n', b'')
+            data = lifecycle_inventory_source(data)
         # Module-local private-header includes are build plumbing, not source
         # inventory. The baseline has the declarations inline in one file.
         data = data.replace(b'#include "opcua_model_internal.h"\n', b'')
@@ -630,6 +636,8 @@ def aggregate_baseline_source(source_dir: pathlib.Path, baseline: str) -> bytes:
     chunks: list[bytes] = []
     for path in MODEL_SOURCE_SET:
         data = normalized_source(baseline_bytes(source_dir, baseline, path))
+        if path == "opcua_model/src/model_core_lifecycle.c":
+            data = lifecycle_inventory_source(data)
         data = data.replace(b'#include "opcua_model_internal.h"\n', b'')
         data = data.replace(b'#include "services/benchmark_profile.h"\n', b'')
         data = data.replace(b'#include "services/benchmark_timing.h"\n', b'')
@@ -1048,6 +1056,12 @@ def main() -> int:
                 f"v0.5.1@{EXPECTED_V051_COMMIT}, got {args.baseline}@{baseline_commit}"
             )
         for relative in MODEL_SOURCE_SET:
+            # T5 changed only MQTT runtime ownership and recovery. Pin the
+            # reviewed file here, retaining the inventory comparison below.
+            if (args.allow_v061_authorization and relative == "opcua_model/src/model_pubsub.c"
+                    and hashlib.sha256((source_dir / relative).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+                    == "82e6321d091d9d70936e2dd1a964434d2c8a00396aa85c30f72309d5e1d8fa14"):
+                continue
             if relative in V052_REVIEWED_MODEL_DRIFT_PATHS or (
                 args.allow_v060_ota and relative in (
                     "opcua_model/src/model_ota.c",

@@ -229,6 +229,10 @@ int main(void)
     g_psram_allocation_fails = true;
     assert(!history_service_init());
     g_psram_allocation_fails = false;
+    g_tick = 29999u;
+    assert(!history_service_poll());
+    g_tick = 30000u;
+    assert(history_service_poll());
 #endif
 
     assert(channel_manager_init());
@@ -249,6 +253,10 @@ int main(void)
     assert(history_service_get_channel_restore_status("channel.float") ==
            HISTORY_SERVICE_RESTORE_STATUS_FLASH_UNAVAILABLE);
 
+    assert(!history_service_poll());
+    assert(history_service_record_channel_sample("late", TELEMETRY_CHANNEL_VALUE_FLOAT,
+            &(history_service_value_t){.f32 = 1}, SERVICE_QUALITY_GOOD, 1700000000123456ULL, 1));
+    assert(history_service_get_channel_restore_status("late") == HISTORY_SERVICE_RESTORE_STATUS_FLASH_UNAVAILABLE);
     /* A ready backend plus a temporary restore-scratch allocation failure is
      * also explicit; init succeeds only in the documented degraded state. */
     g_flash_backend_ready = true;
@@ -577,6 +585,7 @@ int main(void)
                                                   SERVICE_QUALITY_GOOD, 1900000000000000ULL, 1u));
     assert(history_service_get_channel_restore_status("channel.float") ==
            HISTORY_SERVICE_RESTORE_STATUS_FLASH_APPEND_FAILED);
+    assert(!history_service_poll());
     g_flash_append_result = HISTORY_FLASH_BACKEND_OK;
 
     /* MEM-02 regression: a transient append failure (e.g. the shared Flash
@@ -589,6 +598,24 @@ int main(void)
                                                   SERVICE_QUALITY_GOOD, 1900000001000000ULL, 1u));
     assert(history_service_get_channel_restore_status("channel.float") ==
            HISTORY_SERVICE_RESTORE_STATUS_READY);
+
+    for (unsigned cycle = 0; cycle < 32; ++cycle)
+    {
+        g_tick += 1000;
+        g_flash_append_result = HISTORY_FLASH_BACKEND_IO;
+        assert(history_service_record_channel_sample("channel.float", TELEMETRY_CHANNEL_VALUE_FLOAT,
+            &(history_service_value_t){.f32 = 2}, SERVICE_QUALITY_GOOD, 1900000002000000ULL, 1));
+        assert(!history_service_poll());
+        g_flash_append_result = HISTORY_FLASH_BACKEND_OK;
+        assert(history_service_record_channel_sample("channel.bool", TELEMETRY_CHANNEL_VALUE_BOOLEAN,
+            &(history_service_value_t){.boolean = true}, SERVICE_QUALITY_GOOD, 1900000002000000ULL, 1));
+        assert(history_service_get_channel_restore_status("channel.bool") == HISTORY_SERVICE_RESTORE_STATUS_READY);
+        assert(!history_service_poll());
+        ++g_tick;
+        assert(history_service_record_channel_sample("channel.float", TELEMETRY_CHANNEL_VALUE_FLOAT,
+            &(history_service_value_t){.f32 = 3}, SERVICE_QUALITY_GOOD, 1900000003000000ULL, 1));
+        assert(history_service_poll());
+    }
 
     /* MEM-02 regression: a channel history_service_bind_configured_channels_locked()
      * never saw at boot (e.g. because sensor_manager's activation verify-gate

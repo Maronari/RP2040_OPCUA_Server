@@ -412,6 +412,8 @@ typedef struct
     bool enabled;
     bool configured;
     bool use_json;
+    bool active;
+    bool failed;
     char broker_url[CONFIG_SERVICE_TEXT_MAX_LEN];
     char topic_root[CONFIG_SERVICE_TEXT_MAX_LEN];
     char client_id[64];

@@ -18,7 +18,7 @@ def between(source: str, start: str, end: str) -> str:
     return source[begin:finish]
 
 
-def main() -> int:
+def write_loader_fixture(path: Path) -> None:
     source = (ROOT / "bootloader/main.c").read_text(encoding="utf-8")
     entry = source[source.index("\nint main(void)"):]
     for call in ("bootloader_run_boot_state(&boot_state, &boot_policy, watchdog_reboot)",
@@ -29,9 +29,13 @@ def main() -> int:
         between(source, "static uint8_t g_bootloader_copy_page[", "/** Function-pointer type for an application's"),
         between(source, "typedef struct {\n    uintptr_t slot_origin;", "/**\n * @brief Bootloader entry point."),
     ))
+    (path / "bootloader_state_machine.inc").write_text(extracted, encoding="utf-8")
+
+
+def main() -> int:
     with tempfile.TemporaryDirectory(prefix="bootloader-recovery-") as directory:
         path = Path(directory)
-        (path / "bootloader_state_machine.inc").write_text(extracted, encoding="utf-8")
+        write_loader_fixture(path)
         executable = path / "bootloader_recovery_test.exe"
         subprocess.run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1",
                         f"-I{path}", f"-I{ROOT / 'ota' / 'include'}",

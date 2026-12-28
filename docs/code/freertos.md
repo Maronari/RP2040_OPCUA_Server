@@ -13,23 +13,20 @@
 
 | Задача | Место создания | Функция входа | Приоритет | Стек | Условие |
 | --- | --- | --- | --- | --- | --- |
-| `InitTask` | `main.c:609-614` | `app_init_task` — `main.c:432` | 4 | 6 КиБ | всегда |
-| `NetworkTask` | `main.c:546` | `network_manager_task` — `services/src/network_manager.c:224` | 2 | 4 КиБ | всегда |
-| `SensorTask` | `main.c:550` | `sensor_manager_task` — `services/src/sensor_manager.c:394` | 3 | 2 КиБ | только если `channel_manager_count() > 0` (`main.c:548-551`) |
-| `TimeTask` | `main.c:553` | `time_service_task` — `services/src/time_service.c:92` | 3 | 2 КиБ | всегда |
-| `AlarmTask` | `main.c:554` | `alarm_service_task` — `services/src/alarm_service.c:408` | 3 | 2 КиБ | всегда |
-| `OpcUaTask` | `main.c:556` | `opcua_model_task` (`opcua_model/src/opcua_model.c:9`) → `model_core_task` (`opcua_model/src/model_core_lifecycle.c:618`) | 1 | 64 КиБ | только когда `W5X00_DIAGNOSTIC_NO_OPCUA` не определён |
-| `WatchdogTask` | `main.c:561-566` | `watchdog_task` — `main.c:416` | 3 | 1 КиБ | только если `watchdog_driver_is_enabled()` (`main.c:559-575`) |
+| `InitTask` | `main` | `app_init_task` | 4 | 6 КиБ | при запуске |
+| `OtaBootWindow` | `main` | `app_ota_boot_window_task` | 5 | 7 КиБ | только неподтверждённый кандидат |
+| `NetworkTask` | `app_init_task` | `network_manager_task` | 2 | 4 КиБ | всегда |
+| `SensorTask` | `app_init_task` | `sensor_manager_task` | 3 | 2 КиБ | в том числе без каналов |
+| `TimeTask` | `app_init_task` | `time_service_task` | 3 | 2 КиБ | всегда |
+| `AlarmTask` | `app_init_task` | `alarm_service_task` | 3 | 2 КиБ | всегда |
+| `AuditTask` | `app_init_task` | `audit_journal_service_task` | 1 | 2 КиБ | всегда |
+| `OpcUaTask` | `app_init_task` | `opcua_model_task` → `model_core_task` | 1 | 64 КиБ | кроме `W5X00_DIAGNOSTIC_NO_OPCUA` |
+| `WatchdogTask` | `app_start_watchdog_task` | `watchdog_task` | 3 | 1 КиБ | после запуска контроля задач |
 
-`InitTask` самоудаляется (`vTaskDelete(NULL)`, `main.c:579`) после завершения
-своей последовательности (см. [startup-flow.md](startup-flow.md)); остальные
-шесть задач работают всё время жизни устройства.
-
-Константы приоритетов/стеков: `main.c:45-65`. Создание задач (кроме
-`WatchdogTask`/`InitTask`, которые вызывают `xTaskCreate` напрямую) идёт
-через локальный вспомогательный `create_task(...)` (`main.c:291-314`),
-который также регистрирует хендл через `diag_service_register_task()`
-(`main.c:307`).
+`InitTask` и `OtaBootWindow` завершаются после запуска. При обычной загрузке
+контроль запускает `InitTask`, при обновлении — `OtaBootWindow` только после
+подтверждения кандидата. Сроки и точки контроля описаны в
+[отчёте T2.2](../releases/v0.6.2-t2.2-verification.md).
 
 ```mermaid
 graph TD
@@ -46,7 +43,9 @@ graph TD
     InitTask -->|создаёт| TimeTask
     InitTask -->|создаёт| AlarmTask
     InitTask -->|создаёт| OpcUaTask
-    InitTask -->|создаёт| WatchdogTask
+    InitTask -->|создаёт| AuditTask
+    InitTask -->|обычная загрузка| WatchdogTask
+    OtaBootWindow -->|после подтверждения| WatchdogTask
 ```
 
 ## Тела циклов задач
@@ -58,7 +57,14 @@ graph TD
 | `TimeTask` | `vTaskDelayUntil`, 1000 мс | читает/пишет состояние, запускает SNTP после `network_manager_is_ready()` (`time_service.c:103-108`), читает RTC (`:110-111`), выводит флаг качества (`:114-125`) |
 | `AlarmTask` | `vTaskDelayUntil`, 500 мс | `alarm_service_evaluate_all()` (`alarm_service.c:417`) → перебирает снимки каналов, `alarm_service_evaluate_channel()` для каждого канала |
 | `OpcUaTask` | `while(1)`, `UA_Server_run_iterate` + ограниченная задержка `vTaskDelay` 10-100 мс | см. [opcua-flow.md](opcua-flow.md) |
-| `WatchdogTask` | `vTaskDelay`, ~половина таймаута или нижний предел 1000 мс | `watchdog_driver_kick()` (`main.c:426`), если установлен `g_watchdog_kick_enabled` |
+| `AuditTask` | уведомление или 1000 мс | проход обработчика журнала и отчёт о работе хранилища |
+| `WatchdogTask` | `vTaskDelay`, до 250 мс на base и 50 мс на industrial | единое разрешение `supervision_evaluate()` для RP2350 и подключённого TPS3851, вне окна OTA и без аварийного запрета |
+
+В [промышленном профиле](../releases/v0.6.2-t4-verification.md)
+`SensorTask` опрашивает плату не чаще раза в секунду, без ожидания мьютекса
+активации. Через три секунды без обновления DeviceHealth показывает
+недоступность данных. Ошибки измерений отмечают деградацию сбора данных.
+Если задача продолжает работать, они не останавливают обслуживание watchdog.
 
 **Наблюдение**: `network_manager_task` (в `services/`) вызывает функцию
 опроса драйвера W5500 напрямую (`w5x00_ethernet_driver.c`, функция
@@ -77,8 +83,8 @@ graph TD
 владеющая стеком протокола open62541 — выполняется с **самым низким**
 прикладным приоритетом (1). `NetworkTask` (цикл опроса Ethernet) —
 следующий по приоритету снизу (2). `SensorTask`/`TimeTask`/`AlarmTask`/
-`WatchdogTask` делят приоритет 3. `InitTask` имеет наивысший приоритет (4),
-но выполняется лишь непродолжительное время при загрузке. Приведено как
+`WatchdogTask` делят приоритет 3. Приоритет `InitTask` равен 4, у `OtaBootWindow` он равен 5. `InitTask`
+выполняется лишь непродолжительное время при загрузке. Приведено как
 архитектурное наблюдение, корректность в рамках этой документации не
 оценивается.
 

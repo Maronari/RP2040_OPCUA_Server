@@ -115,6 +115,19 @@ set(PROJECT_NAME RP2-HAT-LWIP-C)
 # Set project informations
 project(${PROJECT_NAME} VERSION ${RP2_FIRMWARE_VERSION} LANGUAGES C CXX ASM)
 
+# The default -O3 image overflows OTA Bank A. Normalize only Release
+# optimization, retaining SDK debug info, NDEBUG and other toolchain flags.
+# The loader verifier still applies its target-local -O2 for its time budget.
+foreach(_lang IN ITEMS C CXX ASM)
+    set(_flags CMAKE_${_lang}_FLAGS_RELEASE)
+    string(REGEX REPLACE "(^|[ \t])-O[^ \t]*" "" _release_flags "${${_flags}}")
+    string(STRIP "${_release_flags} -Os" _release_flags)
+    set(${_flags} "${_release_flags}" CACHE STRING
+        "Flags used by the ${_lang} compiler during Release builds." FORCE)
+endforeach()
+unset(_flags)
+unset(_release_flags)
+
 include(${CMAKE_SOURCE_DIR}/cmake/ota_measurement.cmake)
 
 set(CMAKE_C_STANDARD 11)

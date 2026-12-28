@@ -4,6 +4,9 @@
 /* RP2350_INDUSTRIAL_MVP_V1 schematic binding. Compile/mock validated,
  * not hardware qualified. Shared by drivers and resource validation so a
  * pin revision cannot silently invalidate conflict detection. */
+#define INDUSTRIAL_WD_KICK_GPIO 2u
+#define INDUSTRIAL_WD_ENABLE_GPIO 3u
+#define INDUSTRIAL_RAIL_BASE_GPIO 44u
 #define INDUSTRIAL_UIC_BASE_GPIO 40u
 /* MAX22190 /READY (DI_READY_N), active low. Direct MCU input as of the
  * 2026-09-10 HARDWARE_MVP.md revision -- it previously reached the MCU
@@ -36,5 +39,14 @@
 #define INDUSTRIAL_BOARD_FAULT_GPIO 19u
 #define INDUSTRIAL_3V3_PGOOD_GPIO 34u
 #define INDUSTRIAL_5V_PGOOD_GPIO 35u
+
+/* Generic channel configuration cannot take over a supervision pin,
+ * even when no IPS2050 channel is configured. */
+#define INDUSTRIAL_SUPERVISION_PIN(pin) (\
+    (pin) == INDUSTRIAL_WD_KICK_GPIO || (pin) == INDUSTRIAL_WD_ENABLE_GPIO || \
+    (pin) == INDUSTRIAL_POWER_INPUT_FAULT_GPIO || (pin) == INDUSTRIAL_BOARD_FAULT_GPIO || \
+    (pin) == INDUSTRIAL_3V3_PGOOD_GPIO || (pin) == INDUSTRIAL_5V_PGOOD_GPIO || \
+    (pin) == INDUSTRIAL_DO_FAULT_BASE_GPIO || (pin) == INDUSTRIAL_DO_FAULT_BASE_GPIO + 1u || \
+    ((pin) >= INDUSTRIAL_RAIL_BASE_GPIO && (pin) < INDUSTRIAL_RAIL_BASE_GPIO + 3u))
 
 #endif

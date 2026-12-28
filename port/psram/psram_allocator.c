@@ -607,6 +607,12 @@ bool psram_allocator_init(void)
 #if defined(PSRAM_ALLOCATOR_TEST_HOOKS)
     return false;
 #elif defined(PSRAM_CS_PIN)
+    /* Hardware probing changes the QMI mapping. Only boot may probe.
+     * A failed probe must not be repeated by each lazy allocation. */
+    static bool attempted;
+    if (attempted)
+        return false;
+    attempted = true;
     if (!g_psram_mutex_initialized)
     {
         g_psram_mutex = xSemaphoreCreateMutexStatic(&g_psram_mutex_storage);

@@ -28,8 +28,8 @@
  * config_transaction_backend_init_flash()): the three roles are carved out
  * of the existing 128 KiB config-slot pair (OTA_LAYOUT_CONFIG_SLOT_0/1,
  * unchanged by this module -- see ota/cmake/ota_layout.cmake) as three
- * equal CONFIG_TXN_ROLE_SIZE_BYTES regions, leaving a small reserved tail
- * unused (see the .c file's target-only offset constants). No new Flash
+ * equal CONFIG_TXN_ROLE_SIZE_BYTES regions, leaving the final 8 KiB
+ * for the diagnostic journal (see the .c file's target-only offset constants). No new Flash
  * region and no OTA-bank shrink; this repartitions the same budget the
  * pre-v0.5.0 two-slot config_store_service already owned.
  *

@@ -113,16 +113,153 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t handle)
     return handle != NULL ? pdTRUE : pdFALSE;
 }
 
-bool watchdog_caused_reboot(void)
+#include "hardware/structs/watchdog.h"
+#include "drivers/diag_journal.h"
+#include "drivers/flash_operation_coordinator.h"
+#include "ota_layout.h"
+#include "../../../drivers/src/journal_codec.h"
+
+static mock_watchdog_t timer;
+mock_watchdog_t *watchdog_hw = &timer;
+static bool reset, blocked;
+static uint32_t reboot_delay;
+bool watchdog_caused_reboot(void) { return reset; }
+bool ota_boot_window_is_unconfirmed(void) { return blocked; }
+void watchdog_reboot(uint32_t pc, uint32_t sp, uint32_t ms)
 {
-    return false;
+    assert(!pc && !sp);
+    reboot_delay = ms;
+}
+uint32_t watchdog_get_time_remaining_us(void) { return 0; }
+void watchdog_update(void) { assert(false); }
+void watchdog_enable(uint32_t ms, bool pause) { (void)ms; (void)pause; assert(false); }
+
+uint8_t config_pair[131072];
+#define MEDIA (config_pair + 120 * 1024)
+static uint8_t staging[256], saved[8192];
+static unsigned written, erased[2], program_bytes = 256, erase_bytes = 4096;
+static bool late_error;
+
+flash_operation_result_t flash_operation_program_page(uint32_t offset, const uint8_t *page)
+{
+    assert(!blocked && offset >= 0xf9e000 && offset < 0xfa0000 && !(offset % 256));
+    uint8_t *dest = config_pair + (offset - 0xf80000);
+    for (unsigned i = 0; i < 256; ++i) assert(dest[i] == 255);
+    memcpy(dest, page, program_bytes);
+    ++written;
+    return program_bytes == 256 && !late_error ? FLASH_OPERATION_OK : FLASH_OPERATION_TIMEOUT;
 }
 
-void watchdog_reboot(uint32_t pc, uint32_t sp, uint32_t delay_ms)
+flash_operation_result_t flash_operation_erase_sector(uint32_t offset)
 {
-    (void)pc;
-    (void)sp;
-    (void)delay_ms;
+    assert(!blocked && (offset == 0xf9e000 || offset == 0xf9f000));
+    ++erased[offset == 0xf9f000];
+    memset(config_pair + (offset - 0xf80000), 255, erase_bytes);
+    return erase_bytes == 4096 ? FLASH_OPERATION_OK : FLASH_OPERATION_TIMEOUT;
+}
+
+static void test_boot_history(void)
+{
+    memset(config_pair, 0xa5, sizeof(config_pair));
+    memset(MEDIA, 255, 8192);
+    reset = false;
+    diag_service_init();
+    blocked = true;
+    assert(diag_service_flush_boot(staging) && !written);
+    reset = true;
+    diag_service_init(); /* candidate reset, fallback has no evidence */
+    blocked = false;
+    assert(diag_service_flush_boot(staging) && written == 1);
+    assert(diag_service_flush_boot(staging) && written == 1);
+    assert(get_le32(staging + 4) == 1 && staging[8] == RESET_WATCHDOG && !staging[11]);
+
+    for (unsigned i = 0; i < 5; ++i) timer.scratch[i] = 100 + i;
+    diag_service_set_last_fault_code(DIAG_FAULT_CODE_SELF_TEST_FAILED);
+    watchdog_driver_note_deadline(0x41);
+    diag_service_init();
+    assert(diag_service_flush_boot(staging));
+    assert(staging[8] == RESET_DEADLINE && staging[9] == 0x41 && staging[10] == 3 && staging[11]);
+    for (unsigned i = 0; i < 5; ++i) assert(timer.scratch[i] == 100 + i);
+    diag_service_init();
+    assert(diag_service_flush_boot(staging) && !staging[11]);
+    watchdog_driver_note_deadline(2);
+    watchdog_driver_note_deadline(0);
+    diag_service_init();
+    assert(diag_service_flush_boot(staging) && staging[8] == RESET_WATCHDOG && !staging[9]);
+    diag_service_set_last_fault_code(DIAG_FAULT_CODE_STACK_OVERFLOW);
+    watchdog_driver_note_fatal();
+    diag_service_init();
+    assert(diag_service_flush_boot(staging) && staging[8] == RESET_FATAL && staging[10] == 2);
+    diag_service_reboot(5);
+    diag_service_init();
+    assert(diag_service_flush_boot(staging) && staging[8] == RESET_REQUESTED);
+    watchdog_driver_note_fatal();
+    timer.scratch[6] ^= 1;
+    diag_service_init();
+    assert(diag_service_flush_boot(staging) && !staging[11]);
+    watchdog_driver_note_fatal();
+    reset = false;
+    diag_service_init();
+    assert(diag_service_flush_boot(staging) && staging[8] == RESET_UNKNOWN && !staging[11]);
+    blocked = true;
+    diag_service_init();
+    assert(diag_service_flush_boot(staging) && written == 8);
+    blocked = false;
+    late_error = true;
+    assert(diag_service_flush_boot(staging) && written == 9);
+    late_error = false;
+
+    FILE *out = fopen("journal.bin", "wb");
+    assert(out && fwrite(MEDIA, 8192, 1, out) == 1 && fclose(out) == 0);
+    const watchdog_evidence_t ev = {0};
+    for (unsigned n = 10; n <= 96; ++n)
+        assert(diag_journal_append(ev, staging) == n);
+    assert(erased[0] == 2 && erased[1] == 2);
+    memcpy(saved, MEDIA, 8192);
+    for (erase_bytes = 0; erase_bytes < 4096; ++erase_bytes)
+    {
+        memcpy(MEDIA, saved, 8192);
+        assert(!diag_journal_append(ev, staging));
+        assert(!memcmp(MEDIA + 4096, saved + 4096, 4096));
+        unsigned cut = erase_bytes;
+        erase_bytes = 4096;
+        assert(diag_journal_append(ev, staging) == 97);
+        erase_bytes = cut;
+    }
+    for (program_bytes = 0; program_bytes < 256; ++program_bytes)
+    {
+        memcpy(MEDIA, saved, 8192);
+        diag_service_init();
+        assert(!diag_service_flush_boot(staging));
+        unsigned attempts = written;
+        assert(diag_service_flush_boot(staging) && written == attempts);
+        unsigned cut = program_bytes;
+        program_bytes = 256;
+        assert(diag_journal_append(ev, staging) == 97);
+        program_bytes = cut;
+    }
+    memset(MEDIA, 255, 8192);
+    program_bytes = 12;
+    assert(!diag_journal_append(ev, staging));
+    program_bytes = 256;
+    assert(diag_journal_append(ev, staging) == 1);
+    memcpy(MEDIA, saved, 8192);
+    MEDIA[31 * 256 + 8] ^= 1; /* corrupt newest */
+    assert(diag_journal_append(ev, staging) == 96);
+    memset(MEDIA, 0, 8192);
+    assert(!diag_journal_append(ev, staging));
+    memset(MEDIA, 255, 8192);
+    memcpy(MEDIA, staging, 256);
+    memcpy(MEDIA + 256, staging, 256);
+    assert(!diag_journal_append(ev, staging)); /* ambiguous */
+    memset(MEDIA + 256, 255, 256);
+    MEDIA[12] ^= 1;
+    assert(!diag_journal_append(ev, staging)); /* only record corrupt */
+    put_le32(MEDIA + 4, UINT32_MAX);
+    put_le32(MEDIA + 12, journal_crc32(MEDIA, 12));
+    for (unsigned i = 0; i < 16; ++i) MEDIA[16 + i] = (uint8_t)~MEDIA[i];
+    assert(!diag_journal_append(ev, staging));
+    for (unsigned i = 0; i < 120 * 1024; ++i) assert(config_pair[i] == 0xa5);
 }
 
 void *psram_calloc(size_t count, size_t size)
@@ -188,6 +325,9 @@ int main(void)
     static int task_c;
     static int interleave_old;
     static int interleave_new;
+
+    diag_service_reboot(10u);
+    assert(reboot_delay == 10u);
 
     g_heap_stats.xAvailableHeapSpaceInBytes = 3072u;
     g_heap_stats.xMinimumEverFreeBytesRemaining = 2048u;
@@ -329,6 +469,7 @@ int main(void)
     assert(snapshot.task_list_truncated);
     assert(snapshot.task_model_incomplete);
 
+    test_boot_history();
     assert(g_task_critical_depth == 0u);
     return 0;
 }

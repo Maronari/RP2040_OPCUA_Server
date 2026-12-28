@@ -32,8 +32,8 @@
  * Populated by `network_manager_update_status()` (network_manager.c) from
  * driver/lwIP state and published to the single owned `g_status` under a
  * critical section; obtained by callers via network_manager_get_status().
- * `quality` is derived: GOOD if an IPv4 address is assigned, UNCERTAIN if
- * the link is up but no IPv4 yet, BAD otherwise.
+ * `quality` is derived: GOOD requires carrier and usable IPv4 (including
+ * a supplied lease in DHCP mode), UNCERTAIN means carrier only, BAD no link.
  */
 typedef struct
 {
@@ -64,7 +64,7 @@ typedef struct
  *
  * @return true if the underlying driver initialized successfully; false if
  *         `w5x00_ethernet_driver_init()` failed (DHCP start failure alone
- *         does not fail this call - it only logs).
+ *         does not fail this call and is retried by NetworkTask).
  *
  * @note Reads network configuration via `config_service_get()`; does not
  *       read hardware/config directly.
@@ -74,6 +74,8 @@ bool network_manager_init(void);
 /**
  * @brief FreeRTOS task entry point ("NetworkTask") that polls the Ethernet
  *        driver and refreshes published status every 10 ms.
+ *        Samples PHY every 250 ms and retries missing/stopped DHCP every
+ *        5 s while linked. Active DHCP negotiation stays with lwIP.
  *
  * Runs forever; never returns. No-ops (skips polling) until
  * network_manager_init() has completed successfully. Drives

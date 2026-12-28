@@ -15,6 +15,15 @@
 
 typedef unsigned int uint;
 
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+typedef struct { volatile uint32_t cs, result; } mock_adc_t;
+extern mock_adc_t *adc_hw;
+#define ADC_CS_EN_BITS 1u
+#define ADC_CS_READY_BITS 2u
+#define ADC_CS_ERR_BITS 4u
+#define ADC_CS_START_ONCE_BITS 8u
+void hw_set_bits(volatile uint32_t *reg, uint32_t bits);
+#endif
 #define ADC_BASE_PIN 40u
 #define NUM_ADC_CHANNELS 8u
 #define NUM_BANK0_GPIOS 48u

@@ -28,6 +28,7 @@ def main() -> int:
             str(root / "services" / "src" / "config_store_service.c"),
             str(root / "services" / "src" / "channel_manager.c"),
             str(root / "services" / "src" / "sensor_manager.c"),
+            str(root / "static/tests/supervision_stub.c"),
             str(root / "drivers" / "src" / "config_transaction_backend.c"),
             str(test_dir / "config_transaction_reboot_recovery_test.c"), "-o", str(executable),
         ], check=True)

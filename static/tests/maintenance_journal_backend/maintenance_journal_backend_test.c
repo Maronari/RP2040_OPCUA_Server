@@ -1,6 +1,7 @@
 #include "drivers/maintenance_journal_backend.h"
 
 #include <assert.h>
+#include "../fault_campaign/cut.h"
 #include <limits.h>
 #include <string.h>
 
@@ -32,6 +33,7 @@ static bool media_program(void *context, uint32_t offset, const uint8_t page[256
         return false;
     if (media->programmed[offset / 256u])
         media->reprogrammed = true;
+    t6_cut_page(&media->bytes[offset], page, &media->programmed[offset / 256u]);
     media->programmed[offset / 256u] = true;
     if (media->fail_program_number == media->program_count && !media->apply_failed_program)
         return false;
@@ -551,8 +553,82 @@ static void test_recovery_rejects_semantic_and_lineage_ambiguity(void)
     assert(reboot.has_active && reboot.active.record.sequence == 3u);
 }
 
+static void cut_append(unsigned page)
+{
+    static simulated_media_t media;
+    maintenance_journal_backend_t backend, reboot;
+    maintenance_journal_record_location_t location;
+    init_media(&media);
+    maintenance_journal_storage_t io = storage(&media);
+    maintenance_journal_backend_init(&backend, &io);
+    assert(maintenance_journal_backend_recover(&backend) == MAINTENANCE_JOURNAL_BACKEND_OK);
+    assert(append_candidate(&backend, 1u, &location) == MAINTENANCE_JOURNAL_BACKEND_OK);
+    T6_REQUIRE(t6_fault_arm(&t6_program, T6_CUT, page - 1u, 1u));
+    if (setjmp(t6_reset) == 0) {
+        (void)append_candidate(&backend, 2u, &location);
+        assert(false);
+    }
+    assert(t6_program.fired == 1u);
+    maintenance_journal_backend_init(&reboot, &io);
+    assert(maintenance_journal_backend_recover(&reboot) == MAINTENANCE_JOURNAL_BACKEND_OK);
+    /* Only the four-byte commit word is programmed on the last page. */
+    const unsigned seq = page == 4 && t6_prefix >= 4 ? 2 : 1;
+    assert(reboot.has_active && reboot.active.record.sequence == seq);
+    assert(reboot.active.record.snapshot.revision == seq + 1u);
+    assert(append_candidate(&reboot, seq + 1u, &location) == MAINTENANCE_JOURNAL_BACKEND_OK);
+    assert(location.record.sequence > seq && location.record.sequence <= 3u);
+    if (page == 4u)
+        assert(location.record.sequence == 3u); /* valid body reserves sequence 2 */
+    maintenance_journal_backend_init(&backend, &io);
+    assert(maintenance_journal_backend_recover(&backend) == MAINTENANCE_JOURNAL_BACKEND_OK);
+    assert(backend.active.record.sequence == location.record.sequence);
+    assert(backend.active.record.snapshot.revision == seq + 2u);
+    assert(!media.reprogrammed);
+}
+
+static void cut_reset_commit(void)
+{
+    static simulated_media_t media;
+    maintenance_journal_backend_t backend, reboot;
+    maintenance_journal_record_location_t location;
+    maintenance_journal_record_t snapshot = candidate(2u);
+    init_media(&media);
+    maintenance_journal_storage_t io = storage(&media);
+    maintenance_journal_backend_init(&backend, &io);
+    assert(maintenance_journal_backend_recover(&backend) == MAINTENANCE_JOURNAL_BACKEND_OK);
+    assert(append_candidate(&backend, 1u, &location) == MAINTENANCE_JOURNAL_BACKEND_OK);
+    /* One epoch header and three body pages precede the reset commit. */
+    T6_REQUIRE(t6_fault_arm(&t6_program, T6_CUT, 4, 1));
+    if (setjmp(t6_reset) == 0) {
+        (void)maintenance_journal_backend_reset(&backend, &snapshot, &location);
+        assert(false);
+    }
+    assert(t6_program.fired == 1u);
+    maintenance_journal_backend_init(&reboot, &io);
+    assert(maintenance_journal_backend_recover(&reboot) == MAINTENANCE_JOURNAL_BACKEND_OK);
+    const bool reset = t6_prefix >= 4u;
+    assert(reboot.has_active && reboot.active.epoch == (reset ? 2u : 1u));
+    assert(reboot.active.record.snapshot.revision == 2u);
+    assert((reboot.active.record.type == MAINTENANCE_JOURNAL_RECORD_RESET) == reset);
+    const unsigned before = media.program_count;
+    assert(maintenance_journal_backend_reset(&reboot, &snapshot, &location) == MAINTENANCE_JOURNAL_BACKEND_OK);
+    assert((media.program_count == before) == reset);
+    assert(location.epoch == 2u && location.record.sequence == 1u);
+    maintenance_journal_backend_init(&backend, &io);
+    assert(maintenance_journal_backend_recover(&backend) == MAINTENANCE_JOURNAL_BACKEND_OK);
+    assert(backend.active.epoch == 2u && backend.active.record.snapshot.revision == 2u);
+    assert(!media.reprogrammed);
+}
+
 int main(void)
 {
+    for (t6_prefix = 0; t6_prefix <= 256; ++t6_prefix)
+        cut_reset_commit();
+    t6_evidence("reset", 257, sizeof(((simulated_media_t *)0)->bytes));
+    for (unsigned page = 1; page <= 4; ++page)
+        for (t6_prefix = 0; t6_prefix <= 256; ++t6_prefix)
+            cut_append(page);
+    t6_evidence("journal", 4u * 257u, sizeof(((simulated_media_t *)0)->bytes));
     test_commit_post_state();
     test_append_recover_rotate_and_reset();
     test_commit_failure_classification_and_corruption();

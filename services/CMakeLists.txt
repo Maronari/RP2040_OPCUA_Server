@@ -34,6 +34,7 @@ set(FIRMWARE_SERVICES_SOURCES
         src/security_trust_expiry_service.c
         src/security_trust_import_service.c
         src/sensor_manager.c
+        src/supervision_service.c
         src/time_service.c
         )
 

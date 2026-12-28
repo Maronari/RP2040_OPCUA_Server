@@ -45,12 +45,29 @@ static fault_t g_fault;
 static unsigned g_fault_at;
 static unsigned g_state_writes;
 static uint64_t g_now_us;
-static uint64_t g_watchdog_fed_us;
 static uint8_t g_state[2][OTA_BOOT_STATE_V2_SECTOR_BYTES];
 
+#ifdef T6_SIGNED_CUTS
+#if defined(PICO_ON_DEVICE) || defined(__arm__) || defined(__thumb__) || defined(__riscv)
+#error "Signed fault campaign requires a native host"
+#endif
+#include <setjmp.h>
+#include "signed_banks.h"
+static jmp_buf t6_reset;
+static unsigned t6_cut_at, t6_written, t6_copy_at, t6_copies;
+static ota_verifier_policy_t t6_policy;
+#endif
+
+#ifdef WATCHDOG_RECOVERY_TEST
+/* The combined application/loader harness supplies an independent timer. */
+static void advance_us(uint32_t us);
+#else
+static uint64_t g_watchdog_fed_us;
+static void advance_us(uint32_t us) { g_now_us += us; }
 static uint64_t time_us_64(void) { return g_now_us; }
 static void watchdog_update(void) { g_watchdog_fed_us = g_now_us; }
 static void watchdog_enable(uint32_t delay_ms, bool pause) { (void)delay_ms; (void)pause; watchdog_update(); }
+#endif
 
 static int state_select(ota_boot_state_v2_record_t *out)
 {
@@ -94,15 +111,22 @@ static ota_flash_status_t ota_flash_write_boot_state_v2(const ota_boot_state_v2_
         memset(g_state[index ^ 1], 0xff, sizeof(g_state[0]));
         return OTA_FLASH_STATUS_ERROR;
     }
+#ifdef T6_SIGNED_CUTS
+    if (t6_cut_at && g_state_writes == t6_cut_at) {
+        memset(g_state[index ^ 1], 0xff, sizeof(encoded));
+        memcpy(g_state[index ^ 1], encoded, t6_written);
+        longjmp(t6_reset, 1);
+    }
+#endif
     memcpy(g_state[index ^ 1], encoded, sizeof(encoded));
-    g_now_us += 50000u;
+    advance_us(50000u);
     if (hit && g_fault == FAULT_LATE)
     {
-        g_now_us += 3000000u; /* past the 2 s checkpoint, before the 4 s watchdog */
+        advance_us(3000000u); /* past the 2 s checkpoint, before the 4 s watchdog */
     }
     if (hit && g_fault == FAULT_BUDGET)
     {
-        g_now_us += 651000000u;
+        advance_us(651000000u);
     }
     return hit && g_fault == FAULT_ERROR_AFTER_DURABLE ? OTA_FLASH_STATUS_ERROR : OTA_FLASH_STATUS_OK;
 }
@@ -111,13 +135,21 @@ static ota_flash_status_t ota_flash_copy_sector(uint32_t source, uint32_t destin
 {
     (void)page;
     (void)size;
+#ifdef T6_SIGNED_CUTS
+    if (t6_copy_at && ++t6_copies == t6_copy_at) {
+        memset(g_flash + destination, 0xff, SECTOR);
+        memcpy(g_flash + destination, g_flash + source, t6_written);
+        longjmp(t6_reset, 1);
+    }
+#endif
     memcpy(g_flash + destination, g_flash + source, SECTOR);
-    g_now_us += 40000u;
+    advance_us(40000u);
     return OTA_FLASH_STATUS_OK;
 }
 
 static uint32_t version_of(const uint8_t *manifest) { return manifest[28]; }
 
+#ifndef T6_SIGNED_CUTS
 ota_verify_result_t ota_verify_candidate(const ota_verifier_policy_t *policy, const uint8_t *manifest,
                                          size_t manifest_size, ota_image_reader_fn reader, void *context,
                                          uint32_t available, ota_verified_candidate_snapshot_t *out)
@@ -132,7 +164,7 @@ ota_verify_result_t ota_verify_candidate(const ota_verifier_policy_t *policy, co
     }
     for (uint32_t offset = 0u; offset < available; offset += sizeof(block))
     {
-        g_now_us += 1000u;
+        advance_us(1000u);
         if (!reader(context, offset, block, sizeof(block)) || block[0] != version_of(manifest) ||
             memcmp(block, block + 1u, sizeof(block) - 1u) != 0)
         {
@@ -144,9 +176,17 @@ ota_verify_result_t ota_verify_candidate(const ota_verifier_policy_t *policy, co
     return OTA_VERIFY_OK;
 }
 
+#endif
 #include "bootloader_state_machine.inc"
 
 /* ---- scenarios ---- */
+#ifdef T6_SIGNED_CUTS
+static void make_manifest(uint8_t manifest[OTA_MANIFEST_BYTES], uint32_t version)
+{
+    CHECK(version == VERSION_OLD || version == VERSION_NEW);
+    memcpy(manifest, version == VERSION_OLD ? t6_version_5 : t6_version_6, OTA_MANIFEST_BYTES);
+}
+#else
 static void put32(uint8_t *bytes, uint32_t value)
 {
     for (unsigned index = 0u; index < 4u; ++index)
@@ -179,6 +219,7 @@ static void make_manifest(uint8_t manifest[OTA_MANIFEST_BYTES], uint32_t version
     manifest[288u + 31u] = 1u;
 }
 
+#endif
 static void put_bank(uint32_t offset, uint32_t version)
 {
     memset(g_flash + offset, 0xff, BANK);
@@ -229,10 +270,15 @@ static void prepare(ota_boot_state_v2_phase_t phase)
     g_now_us = 1000000u;
 }
 
+#ifndef WATCHDOG_RECOVERY_TEST
 /* The boot decision of main(): returns the started version, or 0 for a stop. */
 static uint32_t run_board(ota_boot_state_v2_record_t *stored)
 {
+#ifdef T6_SIGNED_CUTS
+    const ota_verifier_policy_t policy = t6_policy;
+#else
     const ota_verifier_policy_t policy = {0};
+#endif
     bool watchdog_reset = false;
 
     for (unsigned resets = 0u; resets < 4u; ++resets)
@@ -339,6 +385,9 @@ static void test_permanent_write_failure_stops(void)
     g_fault = FAULT_NONE;
 }
 
+#ifdef T6_SIGNED_CUTS
+#include "../fault_campaign/signed_cuts.inc"
+#else
 int main(void)
 {
     test_no_fault();
@@ -347,3 +396,5 @@ int main(void)
     puts("bootloader recovery: PASS");
     return 0;
 }
+#endif
+#endif

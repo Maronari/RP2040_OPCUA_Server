@@ -795,11 +795,11 @@ typedef struct
 
 /* Three equal CONFIG_TXN_ROLE_SIZE_BYTES regions carved out of the existing
  * 128 KiB config-slot pair (OTA_LAYOUT_CONFIG_SLOT_0/1, unchanged by this
- * module), leaving a small reserved tail unused. No new Flash region, no
+ * module), reserving the final two sectors for diagnostics. No new Flash region, no
  * OTA-bank shrink -- see the header's file-level doc comment. */
 static const config_txn_flash_region_t g_config_txn_config_region = {
     OTA_LAYOUT_CONFIG_SLOT_0_OFFSET_BYTES, OTA_LAYOUT_CONFIG_SLOT_0_ORIGIN,
-    (uint32_t)(OTA_LAYOUT_CONFIG_SLOT_SIZE_BYTES) * 2u
+    CONFIG_TXN_ROLE_SIZE_BYTES * CONFIG_TXN_ROLE_COUNT
 };
 /* v0.6.1: the same role layout in the previously unused identity slot 1 +
  * trust slot 0 pair. Identity slot 0 (legacy v1 record) and trust slot 1 stay

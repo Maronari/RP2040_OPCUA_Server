@@ -29,6 +29,10 @@
 #include "services/firmware_update_service.h"
 #include "pico.h"
 #include "ua_port_alloc.h"
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+#include "services/board_diagnostics_service.h"
+_Static_assert(BOARD_SIGNAL_COUNT == 9, "DeviceHealth reason mask layout");
+#endif
 
 #define DEVICE_HEALTH_FREE_HEAP_WARN_BYTES 32768u
 #define DEVICE_HEALTH_LARGEST_HEAP_BLOCK_WARN_BYTES 16384u
@@ -133,6 +137,11 @@ void device_health_service_get_report(device_health_report_t *out_report)
         }
     }
 
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+    const board_health_t board = board_diagnostics_health();
+    off_spec_reasons |= (uint32_t)board.faults << DEVICE_HEALTH_BOARD_FAULT_SHIFT;
+    maintenance_required_reasons |= (uint32_t)board.unavailable << DEVICE_HEALTH_BOARD_UNAVAILABLE_SHIFT;
+#endif
     out_report->last_fault_code = system.last_fault_code;
     out_report->failure_reasons = failure_reasons;
     out_report->check_function_reasons = check_function_reasons;
@@ -258,4 +267,19 @@ void device_health_service_format_summary(const device_health_report_t *report,
     {
         device_health_append_reason(buffer, buffer_size, "configuration import in progress");
     }
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+    static const char *const signals[BOARD_SIGNAL_COUNT] = {
+        "PWR_IN", "3V3", "5V", "BOARD", "DO0", "DO1", "VIN", "AO_15V", "ANA_5V"
+    };
+    for (unsigned i = 0; i < BOARD_SIGNAL_COUNT; ++i)
+    {
+        const bool fault = report->reasons & (1u << (DEVICE_HEALTH_BOARD_FAULT_SHIFT + i));
+        if (fault || (report->reasons & (1u << (DEVICE_HEALTH_BOARD_UNAVAILABLE_SHIFT + i))))
+        {
+            char reason[32];
+            (void)snprintf(reason, sizeof(reason), "%s %s", signals[i], fault ? "fault" : "unavailable");
+            device_health_append_reason(buffer, buffer_size, reason);
+        }
+    }
+#endif
 }

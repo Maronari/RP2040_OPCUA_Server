@@ -7,6 +7,41 @@ industrial OPC UA device with PSRAM and W5500 Ethernet. The reference target is
 
 ## Release Status
 
+The current development builds carry version 0.6.2. The
+[T7.1 artifact review](docs/releases/v0.6.2-t7.1-verification.md)
+resolves the version and Bank A size findings from the
+[T7 acceptance review](docs/releases/v0.6.2-t7-verification.md).
+Release signing, reference hardware, endurance and client checks remain open.
+
+Development for v0.6.2 now gates runtime watchdog service on seven progress
+reports. The [supervision limits and host results](docs/releases/v0.6.2-t2.2-verification.md)
+are provisional pending RP2350 measurements. The [boot journal](docs/releases/v0.6.2-t3-verification.md)
+retains reset evidence after OTA confirmation. Read a Flash dump offline with
+`python static/tools/dump_diag_journal.py dump.bin`.
+
+The [T6 host campaign](docs/releases/v0.6.2-t6-verification.md) exercises
+allocation and Flash failures, corrupt configuration, driver timeouts,
+link flaps and interrupted commits. Run with native GCC, CMake, Python
+and cryptography from the repository root.
+
+```sh
+cmake -S static/tests/fault_campaign -B build-fault -DCMAKE_C_COMPILER=gcc
+cmake --build build-fault --target fault_campaign
+```
+
+The report is written to `build-fault/campaign.json`. The host target is
+separate from firmware builds and adds no device control surface.
+
+[Runtime recovery](docs/releases/v0.6.2-t5-verification.md) covers link and
+lease loss, MQTT reconnects, stale time, optional PSRAM allocations, history
+storage failures and SecureChannel capacity. These paths have host coverage.
+The network heap still requires working PSRAM at boot.
+
+The [industrial profile](docs/releases/v0.6.2-t4-verification.md) now gates
+the RP2350 and TPS3851 watchdogs together. Nine board signals contribute to
+DeviceHealth. This profile has compile and mock coverage only. Confirm CWD
+strapping and measure WDI timing before board qualification.
+
 [`v0.6.1` — Security and Provisioning Hardening](https://github.com/Maronari/RP2040_OPCUA_Server/releases/tag/v0.6.1)
 is the latest published release. The signed OTA archive and factory UF2 are for
 the Core2350B + W5500 reference configuration. The release adds an enforced
@@ -212,8 +247,21 @@ that metadata and the generated `config_export.json` against the profile ID.
 
 ## Release Artifacts
 
-The `v0.4.2` release workflow treats these as required artifacts for the
-reference Debug build:
+CI builds Debug and Release for both driver packs. Release uses `-Os`
+for C, C++ and assembly. The GNU loader verifier retains its target-specific
+`-O2` timing setting. Configure the reference Release build as follows.
+
+```sh
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DFIRMWARE_DRIVER_PACK=base -DOTA_BUILD_BOOTLOADER=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build-release --target all ota_artifacts
+python static/tools/verify_version_integrity.py --build-dir build-release --expected-build-type Release --expected-tag v0.6.2 --require-ota-payload
+```
+
+These commands check an unsigned build. The reference Release job alone
+supplies signing inputs on tag pushes. The protected workflow still requires
+the public OTA and configuration policies and separate signing approval.
+
+The reference Debug checks include these artifacts:
 
 - `device_profile_basic.elf`
 - `device_profile_basic.uf2`
@@ -239,8 +287,8 @@ The blocking `v0.4.2` CI split is:
 - `host`: the deterministic host/static suite runner plus its explicit injected
   failure proof, the blocking `v0.4.1` public OPC UA inventory comparison, and
   the generic channel-model contract checks.
-- `firmware`: reference Debug configure/build, size reporting, version
-  verification, and positive/negative artifact checks.
+- `firmware` builds both packs in Debug and Release and checks size, version,
+  optimization, OTA payload identity and artifact integrity.
 - `analysis`: first-party cppcheck over `drivers`, `services`, `opcua_model`,
   `ota`, `bootloader`, and `app`, excluding generated/vendor noise.
 
