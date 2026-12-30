@@ -13,10 +13,9 @@
  *
  * Concurrency:
  * `g_history_mutex` (a static FreeRTOS mutex, 10 ms timeout -
- * HISTORY_SERVICE_LOCK_TIMEOUT_MS) bounds every lock hold to O(1) (write/
- * claim/lookup) or to one bounded chunk of a single channel's ring (read,
- * HISTORY_SERVICE_READ_CHUNK_SAMPLES entries). The lock is never held
- * across a whole channel scan, let alone across more than one channel -
+ * HISTORY_SERVICE_LOCK_TIMEOUT_MS) limits the wait for the lock. Normal
+ * writes update a single ring and reads copy one bounded chunk. A first
+ * claim can also reconcile pending owners and restore Flash cursors -
  * see history_service_read_channel_samples() for the generation-based
  * consistency check this enables. The Flash append in
  * history_service_record_channel_sample() happens strictly after the PSRAM
@@ -39,6 +38,7 @@
 
 #if defined(PICO_ON_DEVICE)
 #include "drivers/history_flash_backend.h"
+#include "services/config_service.h"
 #endif
 
 /**
@@ -50,12 +50,18 @@
  * is full and wraps); readers use it to detect a stale continuation point
  * or a mid-scan eviction (see history_service_read_channel_samples()).
  */
+_Static_assert(HISTORY_SERVICE_CHANNEL_CAPACITY <= UINT16_MAX, "History ring index width");
+_Static_assert(HISTORY_SERVICE_MAX_CHANNELS <= 32, "History ownership mask width");
 typedef struct
 {
     char channel_id[HISTORY_SERVICE_CHANNEL_ID_MAX_LEN]; /* empty string => unclaimed slot */
     telemetry_channel_value_type_t value_type;
-    size_t count;
-    size_t write_index;
+    uint16_t count;
+    uint16_t write_index;
+#if defined(PICO_ON_DEVICE)
+    uint32_t owner_hash; /* ID and source, retained even while the ring is dormant. */
+    uint32_t previous_hash; /* durable owner until the replacement writes a page */
+#endif
     uint32_t generation; /* bumped whenever a write evicts the current oldest sample */
     uint32_t last_recorded_ms;
     history_service_restore_status_t restore_status;
@@ -66,6 +72,13 @@ typedef struct
 typedef struct
 {
     history_service_channel_ring_t channels[HISTORY_SERVICE_MAX_CHANNELS];
+    uint32_t binding_seed;
+    uint32_t evictions;
+#if defined(PICO_ON_DEVICE)
+    uint32_t owners; /* one bit per reserved ring, including hash zero */
+    uint32_t pending; /* replacement has yet to confirm physical ownership */
+    uint8_t slot[HISTORY_SERVICE_MAX_CHANNELS]; /* ring to physical slot permutation */
+#endif
 } history_service_store_t;
 
 static history_service_store_t *g_store;
@@ -124,12 +137,33 @@ static bool history_service_ids_equal(const char *lhs, const char *rhs)
     return lhs != NULL && rhs != NULL && strcmp(lhs, rhs) == 0;
 }
 
+/* Reserve a fresh generation range even when the ID moves to a different
+ * slot. Descending cursors also include the number of retained samples. */
+static void history_release_ring_locked(size_t index)
+{
+    g_store->binding_seed += g_store->evictions + HISTORY_SERVICE_CHANNEL_CAPACITY + 1u;
+    g_store->evictions = 0;
+    history_service_channel_ring_t *ring = &g_store->channels[index];
+#if defined(PICO_ON_DEVICE)
+    const uint32_t owner = ring->owner_hash;
+    const uint32_t previous = ring->previous_hash;
+#endif
+    memset(ring, 0, sizeof(*ring));
+    ring->generation = g_store->binding_seed;
+#if defined(PICO_ON_DEVICE)
+    ring->owner_hash = owner;
+    ring->previous_hash = previous;
+    if (g_flash_ready)
+        (void)history_flash_backend_bind_channel(&g_flash_backend, g_store->slot[index], NULL);
+#endif
+}
+
 /**
  * @brief Finds the ring slot bound to @p channel_id.
  * @return Slot index, or HISTORY_SERVICE_MAX_CHANNELS if no ring is bound to this id.
  * @note Caller must hold the lock. Bounded to HISTORY_SERVICE_MAX_CHANNELS.
  */
-static size_t history_service_find_ring_locked(const char *channel_id)
+static size_t history_lookup_id_locked(const char *channel_id)
 {
     for (size_t index = 0u; index < HISTORY_SERVICE_MAX_CHANNELS; ++index)
     {
@@ -142,34 +176,182 @@ static size_t history_service_find_ring_locked(const char *channel_id)
     return HISTORY_SERVICE_MAX_CHANNELS;
 }
 
-/**
- * @brief Claims the first free ring slot for @p channel_id/@p value_type,
- *        initializing it to an empty ring in READY restore status.
- * @return Newly claimed slot index, or HISTORY_SERVICE_MAX_CHANNELS if no
- *         free slot remains.
- * @note Caller must hold the lock. Bounded to HISTORY_SERVICE_MAX_CHANNELS.
- */
+#if defined(PICO_ON_DEVICE)
+static uint32_t history_identity(const char *id)
+{
+    return history_flash_backend_id_hash(id) ^ config_service_history_source(id);
+}
+#endif
+
+static size_t history_service_find_ring_locked(const char *id)
+{
+    const size_t index = history_lookup_id_locked(id);
+#if defined(PICO_ON_DEVICE)
+    /* A post-commit clear may have timed out. Never read or append through
+     * an old binding; the next writer restores the current source first. */
+    if (index != HISTORY_SERVICE_MAX_CHANNELS &&
+        g_store->channels[index].owner_hash != history_identity(id))
+    {
+        history_release_ring_locked(index);
+        return HISTORY_SERVICE_MAX_CHANNELS;
+    }
+#endif
+    return index;
+}
+
+#if defined(PICO_ON_DEVICE)
+/* At capacity reclaim only dormant slots whose source has left the
+ * configured registry. A disabled history flag does not release ownership. */
+static size_t history_reclaimable_slot(uint32_t dormant)
+{
+    for (size_t i = 0; dormant && i < HISTORY_SERVICE_MAX_CHANNELS; ++i)
+    {
+        telemetry_channel_snapshot_t snapshot;
+        if (!channel_manager_copy_snapshot_by_index(i, &snapshot))
+            continue;
+        const uint32_t hash = history_identity(snapshot.channel.metadata.id);
+        for (size_t j = 0; j < HISTORY_SERVICE_MAX_CHANNELS; ++j)
+            if ((dormant & (1u << j)) && g_store->channels[j].owner_hash == hash)
+                dormant &= ~(1u << j);
+    }
+    for (size_t i = 0; i < HISTORY_SERVICE_MAX_CHANNELS; ++i)
+        if (dormant & (1u << i))
+            return i;
+    return HISTORY_SERVICE_MAX_CHANNELS;
+}
+
+/* Look up the source before considering any free slot. Never bind a
+ * second live ID to a hash already in use, even on a hash collision. */
+static size_t history_available_ring(uint32_t hash)
+{
+    size_t available = HISTORY_SERVICE_MAX_CHANNELS;
+    uint32_t dormant = 0;
+    for (size_t i = 0; i < HISTORY_SERVICE_MAX_CHANNELS; ++i)
+    {
+        const history_service_channel_ring_t *ring = &g_store->channels[i];
+        if (!(g_store->owners & (1u << i)))
+        {
+            if (available == HISTORY_SERVICE_MAX_CHANNELS)
+                available = i;
+        }
+        else if (ring->owner_hash == hash)
+            return ring->channel_id[0] ? HISTORY_SERVICE_MAX_CHANNELS : i;
+        else if (!ring->channel_id[0])
+            dormant |= 1u << i;
+    }
+    return available < HISTORY_SERVICE_MAX_CHANNELS ? available : history_reclaimable_slot(dormant);
+}
+
+/* A successful append may only have staged a sample. Resolve a pending
+ * handoff from the media when the previous identity returns or the RAM
+ * binding was cleared. A read failure must never authorize a second slot. */
+static bool history_pending_owner(uint32_t hash, size_t *borrower)
+{
+    *borrower = HISTORY_SERVICE_MAX_CHANNELS;
+    for (size_t i = 0; i < HISTORY_SERVICE_MAX_CHANNELS; ++i)
+    {
+        history_service_channel_ring_t *ring = &g_store->channels[i];
+        if (!(g_store->pending & (1u << i)) || (ring->channel_id[0] && ring->previous_hash != hash))
+            continue;
+        history_flash_owner_t owner;
+        const history_flash_backend_result_t result =
+            history_flash_backend_slot_info(&g_flash_backend, g_store->slot[i], &owner);
+        /* Even the original reservation may have ended before page one. */
+        if (result == HISTORY_FLASH_BACKEND_NOT_BOUND)
+        {
+            g_store->pending &= ~(1u << i);
+            if (!ring->channel_id[0])
+                g_store->owners &= ~(1u << i);
+            continue;
+        }
+        if (result != HISTORY_FLASH_BACKEND_OK)
+            return false;
+        if (!ring->channel_id[0] || owner.hash == ring->owner_hash)
+        {
+            ring->owner_hash = owner.hash;
+            g_store->pending &= ~(1u << i);
+        }
+        else if (owner.hash == hash)
+            *borrower = i;
+        else
+            return false;
+    }
+    return true;
+}
+
+/* Keep the live ring and its read cursors in place. Only the writer's
+ * physical slot and its uncommitted page move. Publish after success. */
+static bool history_move_pending(size_t borrower, size_t target)
+{
+    history_flash_backend_scan_entry_t *scratch =
+        psram_malloc(HISTORY_SERVICE_CHANNEL_CAPACITY * sizeof(*scratch));
+    if (!scratch)
+        return false;
+    const uint8_t from = g_store->slot[borrower], to = g_store->slot[target];
+    const history_flash_backend_result_t result = history_flash_backend_move_pending(
+        &g_flash_backend, from, to, scratch, HISTORY_SERVICE_CHANNEL_CAPACITY);
+    psram_free(scratch);
+    if (result != HISTORY_FLASH_BACKEND_OK)
+        return false;
+    g_store->slot[borrower] = to;
+    g_store->slot[target] = from;
+    g_store->channels[borrower].previous_hash = g_store->channels[target].owner_hash;
+    if (!(g_store->owners & (1u << target)))
+        g_store->pending &= ~(1u << borrower);
+    return true;
+}
+
+static size_t history_owner_slot(uint32_t hash)
+{
+    size_t borrower;
+    if (!history_pending_owner(hash, &borrower))
+        return HISTORY_SERVICE_MAX_CHANNELS;
+    const size_t index = history_available_ring(hash);
+    if (index == HISTORY_SERVICE_MAX_CHANNELS)
+        return index;
+    history_service_channel_ring_t *ring = &g_store->channels[index];
+    if (borrower < HISTORY_SERVICE_MAX_CHANNELS)
+    {
+        if (!history_move_pending(borrower, index))
+            return HISTORY_SERVICE_MAX_CHANNELS;
+    }
+    else if (g_flash_ready && (g_store->owners & (1u << index)) && ring->owner_hash != hash)
+    {
+        ring->previous_hash = ring->owner_hash;
+        g_store->pending |= 1u << index;
+    }
+    return index;
+}
+#endif
+
+/* Called with the history mutex held. Slot identity is independent of
+ * registry order, including after a flag-only edit or a channel move. */
 static size_t history_service_claim_ring_locked(const char *channel_id,
                                                  telemetry_channel_value_type_t value_type)
 {
-    for (size_t index = 0u; index < HISTORY_SERVICE_MAX_CHANNELS; ++index)
-    {
-        history_service_channel_ring_t *ring = &g_store->channels[index];
-
-        if (ring->channel_id[0] != '\0')
-        {
-            continue;
-        }
-        memcpy(ring->channel_id, channel_id, strlen(channel_id) + 1u);
-        ring->value_type = value_type;
-        ring->count = 0u;
-        ring->write_index = 0u;
-        ring->generation = 0u;
-        ring->last_recorded_ms = 0u;
-        ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_READY;
+#if defined(PICO_ON_DEVICE)
+    const uint32_t hash = history_identity(channel_id);
+    const size_t index = history_owner_slot(hash);
+#else
+    size_t index = 0;
+    while (index < HISTORY_SERVICE_MAX_CHANNELS && g_store->channels[index].channel_id[0])
+        ++index;
+#endif
+    if (index == HISTORY_SERVICE_MAX_CHANNELS)
         return index;
-    }
-    return HISTORY_SERVICE_MAX_CHANNELS;
+    history_service_channel_ring_t *ring = &g_store->channels[index];
+#if defined(PICO_ON_DEVICE)
+    ring->owner_hash = hash;
+    g_store->owners |= 1u << index;
+#endif
+    memcpy(ring->channel_id, channel_id, strlen(channel_id) + 1u);
+    ring->value_type = value_type;
+    ring->count = 0u;
+    ring->write_index = 0u;
+    ring->generation = g_store->binding_seed;
+    ring->last_recorded_ms = 0u;
+    ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_READY;
+    return index;
 }
 
 /**
@@ -178,7 +360,7 @@ static size_t history_service_claim_ring_locked(const char *channel_id,
  *
  * Once `count` reaches HISTORY_SERVICE_CHANNEL_CAPACITY, every further push
  * overwrites the oldest retained sample and bumps `generation` - this is
- * the ring's wraparound point, and the sole place generation changes.
+ * the ring's wraparound point. Rebinding also changes the generation.
  * @note Caller must hold the lock. O(1).
  */
 static void history_service_push_locked(history_service_channel_ring_t *ring,
@@ -193,6 +375,7 @@ static void history_service_push_locked(history_service_channel_ring_t *ring,
     else
     {
         ring->generation++;
+        g_store->evictions++;
     }
 }
 
@@ -259,36 +442,120 @@ static void history_service_restore_sample(void *user_context, const history_fla
     sample.recorded_at_ms = 0u; /* Not reconstructible across reboot; debounce keys off the next live write only. */
     history_service_push_locked(context->ring, &sample);
 }
+
+/* Called exclusively during boot or under the history mutex on a new
+ * claim. Both paths must derive the same identity from the running profile. */
+static void restore_channel(size_t index, history_flash_backend_scan_entry_t *scratch, bool lazy)
+{
+    history_service_channel_ring_t *ring = &g_store->channels[index];
+    const uint32_t source = ring->owner_hash ^ history_flash_backend_id_hash(ring->channel_id);
+    if (history_flash_backend_bind_source(&g_flash_backend, g_store->slot[index], ring->channel_id, source) !=
+        HISTORY_FLASH_BACKEND_OK)
+    {
+        ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_FLASH_BIND_FAILED;
+        return;
+    }
+    /* Boot shares one buffer across all slots. A later claim owns its buffer. */
+    if (lazy)
+        scratch = psram_malloc(HISTORY_SERVICE_CHANNEL_CAPACITY * sizeof(*scratch));
+    if (scratch == NULL)
+    {
+        ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_SCRATCH_ALLOCATION_FAILED;
+        return;
+    }
+    history_service_restore_context_t context = {.ring = ring};
+    if (history_flash_backend_restore(&g_flash_backend, g_store->slot[index], scratch,
+                                      HISTORY_SERVICE_CHANNEL_CAPACITY, history_service_restore_sample,
+                                      &context) != HISTORY_FLASH_BACKEND_OK)
+        ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_FLASH_RESTORE_FAILED;
+    if (lazy)
+        psram_free(scratch);
+}
 #endif
 
-/**
- * @brief Claims a ring for every currently-configured, historization-eligible
- *        channel that does not already have one.
- *
- * Iterates the full channel registry (via `channel_manager_copy_snapshot_by_index()`)
- * up to HISTORY_SERVICE_MAX_CHANNELS, claiming a PSRAM ring for each
- * eligible channel (history_service_channel_is_historizable()) not already
- * bound. Called once from history_service_init(); does not itself touch Flash.
- * @note Caller must hold the lock.
- */
-static void history_service_bind_configured_channels_locked(void)
+#if defined(PICO_ON_DEVICE)
+/* Previous builds could write the same source into multiple slots after
+ * a registry move. Select one canonical slot by the last valid source UTC.
+ * On equal timestamps the lower slot wins. Sequences are slot-local. */
+static bool history_discover_owners(uint32_t *hashes, uint32_t *owners)
 {
-    for (size_t index = 0u; index < HISTORY_SERVICE_MAX_CHANNELS; ++index)
+    uint64_t latest[HISTORY_SERVICE_MAX_CHANNELS];
+    *owners = 0;
+    for (unsigned i = 0; g_flash_ready && i < HISTORY_SERVICE_MAX_CHANNELS; ++i)
     {
-        telemetry_channel_snapshot_t snapshot = {0};
-
-        if (!channel_manager_copy_snapshot_by_index(index, &snapshot) ||
-            !history_service_channel_is_historizable(&snapshot))
-        {
+        history_flash_owner_t owner;
+        const history_flash_backend_result_t result =
+            history_flash_backend_slot_info(&g_flash_backend, (uint8_t)i, &owner);
+        if (result == HISTORY_FLASH_BACKEND_NOT_BOUND)
             continue;
-        }
-        if (history_service_find_ring_locked(snapshot.channel.metadata.id) < HISTORY_SERVICE_MAX_CHANNELS)
+        if (result != HISTORY_FLASH_BACKEND_OK)
+            return false;
+        hashes[i] = owner.hash;
+        latest[i] = owner.timestamp_us;
+        *owners |= 1u << i;
+        for (unsigned j = 0; j < i; ++j)
         {
-            continue;
+            if ((*owners & (1u << j)) && hashes[j] == hashes[i])
+            {
+                const unsigned loser = latest[i] > latest[j] ? j : i;
+                *owners &= ~(1u << loser);
+                break;
+            }
         }
-        (void)history_service_claim_ring_locked(snapshot.channel.metadata.id, snapshot.channel.metadata.value_type);
     }
+    return true;
 }
+#endif
+
+/* Release the large snapshot frame before a full store requires another
+ * registry pass to reclaim a dormant slot. */
+static bool history_configured_channel(size_t index, char *id, telemetry_channel_value_type_t *type)
+{
+    telemetry_channel_snapshot_t snapshot;
+    if (!channel_manager_copy_snapshot_by_index(index, &snapshot) ||
+        !history_service_channel_is_historizable(&snapshot))
+        return false;
+    const telemetry_channel_metadata_t *metadata = &snapshot.channel.metadata;
+    memcpy(id, metadata->id, strlen(metadata->id) + 1u);
+    *type = metadata->value_type;
+    return true;
+}
+
+static bool history_bind_configured_locked(void)
+{
+    char id[HISTORY_SERVICE_CHANNEL_ID_MAX_LEN];
+    telemetry_channel_value_type_t type;
+    for (size_t i = 0; i < HISTORY_SERVICE_MAX_CHANNELS; ++i)
+    {
+        if (!history_configured_channel(i, id, &type))
+            continue;
+        if (history_service_claim_ring_locked(id, type) == HISTORY_SERVICE_MAX_CHANNELS)
+            return false;
+    }
+    return true;
+}
+
+#if defined(PICO_ON_DEVICE)
+static void history_restore_bindings(void)
+{
+    /* Share one temporary restore buffer. A failed allocation is reported
+     * by restore_channel for each bound ring, as on first use. */
+    history_flash_backend_scan_entry_t *scratch = g_flash_ready
+        ? psram_malloc(HISTORY_SERVICE_CHANNEL_CAPACITY * sizeof(*scratch)) : NULL;
+    for (size_t index = 0; index < HISTORY_SERVICE_MAX_CHANNELS; ++index)
+    {
+        history_service_channel_ring_t *ring = &g_store->channels[index];
+        if (!g_flash_ready)
+            ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_FLASH_UNAVAILABLE;
+        else if (!ring->channel_id[0])
+            (void)history_flash_backend_bind_channel(&g_flash_backend, g_store->slot[index], NULL);
+        else
+            restore_channel(index, scratch, false);
+    }
+    if (scratch)
+        psram_free(scratch);
+}
+#endif
 
 bool history_service_init(void)
 {
@@ -318,81 +585,36 @@ bool history_service_init(void)
 #endif
     }
     g_initialized = false;
+#if defined(PICO_ON_DEVICE)
+    /* Discovery is read-only and runs outside the mutex. On I/O failure
+     * leave recording disabled until the existing poll retry succeeds. */
+    history_flash_backend_init_flash(&g_flash_backend);
+    g_flash_ready = g_flash_backend.ready;
+    uint32_t hashes[HISTORY_SERVICE_MAX_CHANNELS], owners;
+    if (!history_discover_owners(hashes, &owners))
+        return false;
+#endif
     if (!history_service_lock())
     {
         return false;
     }
     memset(g_store, 0, sizeof(*g_store));
-    history_service_bind_configured_channels_locked();
+#if defined(PICO_ON_DEVICE)
+    g_store->owners = owners;
+    for (size_t i = 0; i < HISTORY_SERVICE_MAX_CHANNELS; ++i)
+    {
+        g_store->slot[i] = (uint8_t)i;
+        if (owners & (1u << i))
+            g_store->channels[i].owner_hash = hashes[i];
+    }
+#endif
+    const bool bound = history_bind_configured_locked();
     history_service_unlock();
+    if (!bound)
+        return false;
 
 #if defined(PICO_ON_DEVICE)
-    history_flash_backend_init_flash(&g_flash_backend);
-    g_flash_ready = g_flash_backend.ready;
-    if (!g_flash_ready)
-    {
-        for (size_t index = 0u; index < HISTORY_SERVICE_MAX_CHANNELS; ++index)
-        {
-            history_service_channel_ring_t *ring = &g_store->channels[index];
-
-            if (ring->channel_id[0] != '\0')
-            {
-                ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_FLASH_UNAVAILABLE;
-            }
-        }
-    }
-    else
-    {
-        /* One temporary PSRAM scratch buffer is reused sequentially across
-         * every channel restore, avoiding a permanent internal-SRAM cost. */
-        history_flash_backend_scan_entry_t *restore_scratch =
-            (history_flash_backend_scan_entry_t *)psram_malloc(HISTORY_SERVICE_CHANNEL_CAPACITY *
-                                                                sizeof(*restore_scratch));
-
-        for (size_t index = 0u; index < HISTORY_SERVICE_MAX_CHANNELS; ++index)
-        {
-            history_service_channel_ring_t *ring = &g_store->channels[index];
-
-            if (ring->channel_id[0] == '\0')
-            {
-                /* Bind every physical slot once. A dynamic claim that cannot
-                 * later persist will transition to an explicit degraded state. */
-                (void)history_flash_backend_bind_channel(&g_flash_backend, (uint8_t)index, NULL);
-                continue;
-            }
-
-            if (history_flash_backend_bind_channel(&g_flash_backend, (uint8_t)index, ring->channel_id) !=
-                HISTORY_FLASH_BACKEND_OK)
-            {
-                ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_FLASH_BIND_FAILED;
-                continue;
-            }
-            if (restore_scratch == NULL)
-            {
-                /* Do not expose a partial RAM-only window as restored
-                 * persistent history. Recording remains available, while the
-                 * adapter receives a deterministic resource failure. */
-                ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_SCRATCH_ALLOCATION_FAILED;
-                continue;
-            }
-            {
-                history_service_restore_context_t restore_context = {.ring = ring};
-                const history_flash_backend_result_t restore_result =
-                    history_flash_backend_restore(&g_flash_backend, (uint8_t)index, restore_scratch,
-                                                  HISTORY_SERVICE_CHANNEL_CAPACITY,
-                                                  history_service_restore_sample, &restore_context);
-
-                if (restore_result != HISTORY_FLASH_BACKEND_OK)
-                {
-                    ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_FLASH_RESTORE_FAILED;
-                }
-            }
-        }
-        if (restore_scratch != NULL)
-        {
-            psram_free(restore_scratch);
-        }
-    }
+    history_restore_bindings();
 #endif
 
     /* Publish only after restore. A concurrent HistoryRead during recovery
@@ -435,7 +657,11 @@ void history_service_reset(void)
     {
         return;
     }
-    memset(g_store, 0, sizeof(*g_store));
+    for (size_t i = 0; i < HISTORY_SERVICE_MAX_CHANNELS; ++i)
+        if (g_store->channels[i].channel_id[0])
+            history_release_ring_locked(i);
+    g_store->binding_seed = 0;
+    g_store->evictions = 0;
     history_service_unlock();
 }
 
@@ -465,6 +691,80 @@ history_service_restore_status_t history_service_get_channel_restore_status(cons
     return status;
 }
 
+/* Restore a newly claimed slot before its first live sample. Existing
+ * rings have already completed their boot or first-use restore pass. */
+static size_t history_service_recording_slot_locked(const char *id, telemetry_channel_value_type_t type)
+{
+    size_t index = history_service_find_ring_locked(id);
+    if (index != HISTORY_SERVICE_MAX_CHANNELS)
+        return index;
+
+    index = history_service_claim_ring_locked(id, type);
+#if defined(PICO_ON_DEVICE)
+    if (index != HISTORY_SERVICE_MAX_CHANNELS)
+    {
+        if (g_flash_ready)
+            restore_channel(index, NULL, true);
+        else
+            g_store->channels[index].restore_status = HISTORY_SERVICE_RESTORE_STATUS_FLASH_UNAVAILABLE;
+    }
+#endif
+    return index;
+}
+
+static bool history_service_record_locked(size_t index, const history_service_channel_sample_t *sample,
+                                          uint32_t interval_ms)
+{
+    if (index == HISTORY_SERVICE_MAX_CHANNELS)
+        return false;
+
+    history_service_channel_ring_t *ring = &g_store->channels[index];
+    if (ring->value_type != sample->value_type)
+        return false;
+    if (ring->count != 0u && ring->last_recorded_ms != 0u &&
+        (uint32_t)(sample->recorded_at_ms - ring->last_recorded_ms) < interval_ms)
+        return false;
+
+    history_service_push_locked(ring, sample);
+    ring->last_recorded_ms = sample->recorded_at_ms;
+    return true;
+}
+
+#if defined(PICO_ON_DEVICE)
+static bool history_service_may_append_locked(size_t index)
+{
+    const history_service_channel_ring_t *ring = &g_store->channels[index];
+    return ring->restore_status == HISTORY_SERVICE_RESTORE_STATUS_READY ||
+           ring->restore_status == HISTORY_SERVICE_RESTORE_STATUS_FLASH_APPEND_FAILED;
+}
+
+/* The sample already belongs to the RAM ring. Keep slow Flash operations
+ * outside the mutex and only reacquire it to publish persistence status. */
+static void history_service_persist_sample(size_t index, const history_service_channel_sample_t *sample)
+{
+    if (!g_flash_ready || ota_boot_window_is_unconfirmed())
+        return;
+
+    history_flash_backend_record_t record;
+    memcpy(&record.value, &sample->value, sizeof(record.value));
+    record.value_type = sample->value_type;
+    record.quality = sample->quality;
+    record.source_timestamp_unix_us = sample->source_timestamp_unix_us;
+    const history_flash_backend_result_t result =
+        history_flash_backend_append(&g_flash_backend, g_store->slot[index], &record);
+
+    if (!history_service_lock())
+        return;
+    history_service_channel_ring_t *ring = &g_store->channels[index];
+    if (result != HISTORY_FLASH_BACKEND_OK)
+        ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_FLASH_APPEND_FAILED;
+    else if (ring->restore_status == HISTORY_SERVICE_RESTORE_STATUS_FLASH_APPEND_FAILED)
+        /* A later successful append clears only a transient append failure. */
+        ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_READY;
+    history_service_unlock();
+}
+#endif
+
 bool history_service_record_channel_sample(const char *channel_id,
                                             telemetry_channel_value_type_t value_type,
                                             const history_service_value_t *value,
@@ -473,14 +773,6 @@ bool history_service_record_channel_sample(const char *channel_id,
                                             uint32_t record_interval_ms)
 {
     const uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
-    bool recorded = false;
-    size_t ring_index = HISTORY_SERVICE_MAX_CHANNELS;
-#if defined(PICO_ON_DEVICE)
-    bool freshly_claimed = false;
-    bool may_append = false;
-    history_flash_backend_record_t flash_record;
-#endif
-
     if (!g_initialized || !history_service_channel_id_is_bounded(channel_id) || value == NULL ||
         record_interval_ms == 0u || quality != SERVICE_QUALITY_GOOD ||
         value_type == TELEMETRY_CHANNEL_VALUE_STRING ||
@@ -494,151 +786,24 @@ bool history_service_record_channel_sample(const char *channel_id,
         return false;
     }
 
-    ring_index = history_service_find_ring_locked(channel_id);
-    if (ring_index == HISTORY_SERVICE_MAX_CHANNELS)
-    {
-        ring_index = history_service_claim_ring_locked(channel_id, value_type);
+    const size_t index = history_service_recording_slot_locked(channel_id, value_type);
+    const history_service_channel_sample_t sample = {
+        .value = *value,
+        .value_type = value_type,
+        .quality = quality,
+        .source_timestamp_unix_us = source_timestamp_unix_us,
+        .recorded_at_ms = now_ms,
+    };
+    const bool recorded = history_service_record_locked(index, &sample, record_interval_ms);
 #if defined(PICO_ON_DEVICE)
-        freshly_claimed = (ring_index != HISTORY_SERVICE_MAX_CHANNELS);
+    const bool may_append = recorded && history_service_may_append_locked(index);
 #endif
-    }
-#if defined(PICO_ON_DEVICE)
-    if (freshly_claimed && !g_flash_ready)
-        g_store->channels[ring_index].restore_status = HISTORY_SERVICE_RESTORE_STATUS_FLASH_UNAVAILABLE;
-    if (freshly_claimed && g_flash_ready)
-    {
-        /* This channel became historizable only after history_service_init()'s
-         * one-time boot Flash-bind/restore pass already ran -- e.g. its
-         * driver's first reading was not yet SERVICE_QUALITY_GOOD when
-         * sensor_manager's activation verify-gate first ran, so
-         * channel_manager did not yet report it as eligible at that exact
-         * moment (MEM-02). Without this, the channel's Flash slot is left
-         * permanently bound to "no channel" from that one-time boot pass,
-         * and every future append fails NOT_BOUND forever, gating
-         * HistoryRead shut for the rest of the device's uptime even though
-         * the PSRAM ring itself is otherwise fine.
-         *
-         * Bind and restore now, exactly as the boot pass would have. Held
-         * under the same lock as the boot pass's equivalent scan would
-         * have implicitly had exclusivity for (nothing else has ever seen
-         * this ring_index yet, since it was just claimed above) -- kept
-         * inside the lock here specifically because, unlike at boot,
-         * other tasks (e.g. OpcUaTask serving a concurrent HistoryRead)
-         * are already running and could otherwise race a lock-free replay
-         * into this same ring. This is safe unconditionally: reaching this
-         * branch means no ring existed for this channel_id moments ago, so
-         * the boot pass's fallback loop is guaranteed to have already
-         * bound this exact slot to "no channel" and never restored or
-         * wrote to it -- there is no armed write cursor or prior data here
-         * to clobber. */
-        history_service_channel_ring_t *ring = &g_store->channels[ring_index];
-
-        if (history_flash_backend_bind_channel(&g_flash_backend, (uint8_t)ring_index, channel_id) !=
-            HISTORY_FLASH_BACKEND_OK)
-        {
-            ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_FLASH_BIND_FAILED;
-        }
-        else
-        {
-            history_flash_backend_scan_entry_t *restore_scratch =
-                (history_flash_backend_scan_entry_t *)psram_malloc(HISTORY_SERVICE_CHANNEL_CAPACITY *
-                                                                    sizeof(*restore_scratch));
-
-            if (restore_scratch == NULL)
-            {
-                ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_SCRATCH_ALLOCATION_FAILED;
-            }
-            else
-            {
-                history_service_restore_context_t restore_context = {.ring = ring};
-                const history_flash_backend_result_t restore_result = history_flash_backend_restore(
-                    &g_flash_backend, (uint8_t)ring_index, restore_scratch, HISTORY_SERVICE_CHANNEL_CAPACITY,
-                    history_service_restore_sample, &restore_context);
-
-                if (restore_result != HISTORY_FLASH_BACKEND_OK)
-                {
-                    ring->restore_status = HISTORY_SERVICE_RESTORE_STATUS_FLASH_RESTORE_FAILED;
-                }
-                psram_free(restore_scratch);
-            }
-        }
-    }
-#endif
-    if (ring_index != HISTORY_SERVICE_MAX_CHANNELS)
-    {
-        history_service_channel_ring_t *ring = &g_store->channels[ring_index];
-
-        if (ring->value_type == value_type &&
-            (ring->count == 0u || ring->last_recorded_ms == 0u ||
-             (uint32_t)(now_ms - ring->last_recorded_ms) >= record_interval_ms))
-        {
-            history_service_channel_sample_t sample;
-
-            sample.value = *value;
-            sample.value_type = value_type;
-            sample.quality = quality;
-            sample.source_timestamp_unix_us = source_timestamp_unix_us;
-            sample.recorded_at_ms = now_ms;
-            history_service_push_locked(ring, &sample);
-            ring->last_recorded_ms = now_ms;
-#if defined(PICO_ON_DEVICE)
-            may_append = ring->restore_status == HISTORY_SERVICE_RESTORE_STATUS_READY ||
-                         ring->restore_status == HISTORY_SERVICE_RESTORE_STATUS_FLASH_APPEND_FAILED;
-#endif
-            recorded = true;
-        }
-    }
     history_service_unlock();
 
 #if defined(PICO_ON_DEVICE)
-    if (recorded && may_append && g_flash_ready && !ota_boot_window_is_unconfirmed())
-    {
-        memcpy(&flash_record.value, value, sizeof(flash_record.value));
-        flash_record.value_type = value_type;
-        flash_record.quality = quality;
-        flash_record.source_timestamp_unix_us = source_timestamp_unix_us;
-        /* Best-effort persistence performed outside the PSRAM lock so a slow
-         * Flash program/erase never blocks other channels' reads/writes.
-         * PSRAM already holds the sample regardless of this call's result. */
-        const history_flash_backend_result_t append_result =
-            history_flash_backend_append(&g_flash_backend, (uint8_t)ring_index, &flash_record);
-
-        if (append_result != HISTORY_FLASH_BACKEND_OK)
-        {
-            /* A failed append means that persistence is no longer known
-             * complete; do not hide it behind the PSRAM cache. */
-            if (history_service_lock())
-            {
-                if (ring_index < HISTORY_SERVICE_MAX_CHANNELS)
-                {
-                    g_store->channels[ring_index].restore_status =
-                        HISTORY_SERVICE_RESTORE_STATUS_FLASH_APPEND_FAILED;
-                }
-                history_service_unlock();
-            }
-        }
-        else if (history_service_lock())
-        {
-            /* A Flash append failure can be transient (the shared Flash
-             * coordinator momentarily busy with another channel/subsystem,
-             * not a hardware fault). Without this, one such hiccup would
-             * permanently gate this channel out of HistoryRead for the rest
-             * of the device's uptime even though every following sample
-             * persists fine -- MEM-02. Clearing back to READY only on a
-             * ring this call itself found degraded, and only via a real
-             * subsequent success, keeps the fail-closed HistoryRead contract
-             * (services/include/services/history_service.h) intact: it still
-             * fails closed for as long as persistence is actually degraded. */
-            if (ring_index < HISTORY_SERVICE_MAX_CHANNELS &&
-                g_store->channels[ring_index].restore_status == HISTORY_SERVICE_RESTORE_STATUS_FLASH_APPEND_FAILED)
-            {
-                g_store->channels[ring_index].restore_status = HISTORY_SERVICE_RESTORE_STATUS_READY;
-            }
-            history_service_unlock();
-        }
-    }
+    if (may_append)
+        history_service_persist_sample(index, &sample);
 #endif
-
     return recorded;
 }
 
@@ -703,6 +868,134 @@ static bool history_service_sample_in_range(uint64_t sample_timestamp_unix_us,
     return sample_epoch_s >= lower_bound && sample_epoch_s <= upper_bound;
 }
 
+typedef struct
+{
+    size_t index;
+    size_t count;
+    size_t oldest;
+    uint32_t generation;
+} history_read_snapshot_t;
+
+typedef struct
+{
+    history_service_channel_sample_t *samples;
+    size_t limit;
+    size_t skip;
+    size_t collected;
+} history_read_page_t;
+
+typedef enum
+{
+    HISTORY_READ_DONE,
+    HISTORY_READ_MORE,
+    HISTORY_READ_BUSY
+} history_read_result_t;
+
+static size_t history_read_limit(size_t requested, size_t capacity)
+{
+    const size_t limit = requested == 0u || requested > capacity ? capacity : requested;
+    return limit > HISTORY_SERVICE_MAX_RETURN_COUNT ? HISTORY_SERVICE_MAX_RETURN_COUNT : limit;
+}
+
+/* A missing channel is an empty result. Only lock contention requires a retry. */
+static bool history_read_snapshot(const char *id, history_read_snapshot_t *snapshot)
+{
+    if (!history_service_lock())
+        return false;
+
+    snapshot->index = history_service_find_ring_locked(id);
+    /* Invalidate the old cursor even before the first replacement sample. */
+    snapshot->generation = g_store->binding_seed;
+    if (snapshot->index != HISTORY_SERVICE_MAX_CHANNELS)
+    {
+        const history_service_channel_ring_t *ring = &g_store->channels[snapshot->index];
+        snapshot->count = ring->count;
+        snapshot->oldest = ring->count >= HISTORY_SERVICE_CHANNEL_CAPACITY ? ring->write_index : 0u;
+        snapshot->generation = ring->generation;
+    }
+    history_service_unlock();
+    return true;
+}
+
+/* Caller holds the mutex. An eviction changes the physical mapping, so
+ * validate the generation under the same lock as the bounded copy. */
+static bool history_copy_chunk_locked(const history_read_snapshot_t *snapshot, bool descending,
+                                      size_t scanned, history_service_channel_sample_t *chunk,
+                                      size_t count)
+{
+    const history_service_channel_ring_t *ring = &g_store->channels[snapshot->index];
+    if (ring->generation != snapshot->generation)
+        return false;
+
+    for (size_t i = 0u; i < count; ++i)
+    {
+        const size_t position = scanned + i;
+        const size_t offset = descending ? snapshot->count - 1u - position : position;
+        chunk[i] = ring->samples[(snapshot->oldest + offset) % HISTORY_SERVICE_CHANNEL_CAPACITY];
+    }
+    return true;
+}
+
+/* A full page needs a continuation only when another match exists. */
+static bool history_collect_chunk(history_read_page_t *page, const history_service_channel_sample_t *chunk,
+                                  size_t count, uint32_t start_epoch_s, uint32_t end_epoch_s)
+{
+    for (size_t i = 0u; i < count; ++i)
+    {
+        if (!history_service_sample_in_range(chunk[i].source_timestamp_unix_us, start_epoch_s, end_epoch_s))
+            continue;
+        if (page->skip != 0u)
+        {
+            --page->skip;
+            continue;
+        }
+        if (page->collected == page->limit)
+            return true;
+        page->samples[page->collected++] = chunk[i];
+    }
+    return false;
+}
+
+static history_read_result_t history_scan_page(const history_read_snapshot_t *snapshot,
+                                                history_read_page_t *page, const char *channel_id,
+                                                uint32_t start_epoch_s, uint32_t end_epoch_s, bool descending)
+{
+#if defined(HISTORY_SERVICE_TEST_HOOKS)
+    /* Both writer interleavings must run outside the history mutex. */
+    extern void history_service_test_before_scan(const char *channel_id);
+    extern void history_service_test_after_chunk(const char *channel_id, size_t chunk_start_scanned);
+    history_service_test_before_scan(channel_id);
+#else
+    (void)channel_id;
+#endif
+
+    size_t scanned = 0u;
+    while (scanned < snapshot->count)
+    {
+        history_service_channel_sample_t chunk[HISTORY_SERVICE_READ_CHUNK_SAMPLES];
+        const size_t remaining = snapshot->count - scanned;
+        const size_t count = remaining < HISTORY_SERVICE_READ_CHUNK_SAMPLES ?
+                             remaining : HISTORY_SERVICE_READ_CHUNK_SAMPLES;
+        if (!history_service_lock())
+            return scanned == 0u ? HISTORY_READ_BUSY : HISTORY_READ_MORE;
+
+        const bool valid = history_copy_chunk_locked(snapshot, descending, scanned, chunk, count);
+        history_service_unlock();
+        /* Preserve an already copied prefix and its original generation.
+         * With no matches yet, a changed mapping requires a fresh scan. */
+        if (!valid)
+            return page->collected == 0u ? HISTORY_READ_BUSY : HISTORY_READ_MORE;
+
+#if defined(HISTORY_SERVICE_TEST_HOOKS)
+        history_service_test_after_chunk(channel_id, scanned);
+#endif
+        if (history_collect_chunk(page, chunk, count, start_epoch_s, end_epoch_s))
+            return HISTORY_READ_MORE;
+        scanned += count;
+    }
+    return HISTORY_READ_DONE;
+}
+
 size_t history_service_read_channel_samples(const char *channel_id,
                                             uint32_t start_epoch_s,
                                             uint32_t end_epoch_s,
@@ -715,203 +1008,31 @@ size_t history_service_read_channel_samples(const char *channel_id,
                                             bool *out_more,
                                             bool *out_busy)
 {
-    size_t ring_index;
-    size_t ring_count = 0u;
-    size_t oldest_index = 0u;
-    size_t requested_limit;
-    size_t collected = 0u;
-    size_t matched = 0u;
-    size_t scanned = 0u;
-    uint32_t captured_generation = 0u;
-    bool more = false;
-    bool first_chunk = true;
+    history_read_snapshot_t snapshot = {0};
+    history_read_page_t page = {
+        .samples = out_samples,
+        .limit = history_read_limit(max_samples, out_capacity),
+        .skip = skip_matches,
+    };
+    history_read_result_t result = HISTORY_READ_DONE;
+
+    if (g_initialized && channel_id != NULL && out_samples != NULL && out_capacity != 0u)
+    {
+        if (!history_read_snapshot(channel_id, &snapshot))
+            result = HISTORY_READ_BUSY;
+        else if (snapshot.index != HISTORY_SERVICE_MAX_CHANNELS)
+            result = history_scan_page(&snapshot, &page, channel_id, start_epoch_s, end_epoch_s, descending);
+    }
 
     if (out_generation != NULL)
-    {
-        *out_generation = 0u;
-    }
+        /* A new head changes the descending skip offset even before eviction.
+         * The in-call snapshot still uses the original fixed count. */
+        *out_generation = snapshot.generation + (descending ? (uint32_t)snapshot.count : 0u);
     if (out_more != NULL)
-    {
-        *out_more = false;
-    }
+        *out_more = result == HISTORY_READ_MORE;
     if (out_busy != NULL)
-    {
-        *out_busy = false;
-    }
-
-    if (!g_initialized || channel_id == NULL || out_samples == NULL || out_capacity == 0u)
-    {
-        return 0u;
-    }
-
-    requested_limit = (max_samples == 0u || max_samples > out_capacity) ? out_capacity : max_samples;
-    if (requested_limit > HISTORY_SERVICE_MAX_RETURN_COUNT)
-    {
-        requested_limit = HISTORY_SERVICE_MAX_RETURN_COUNT;
-    }
-
-    if (!history_service_lock())
-    {
-        if (out_busy != NULL)
-        {
-            *out_busy = true;
-        }
-        return 0u;
-    }
-    ring_index = history_service_find_ring_locked(channel_id);
-    if (ring_index != HISTORY_SERVICE_MAX_CHANNELS)
-    {
-        const history_service_channel_ring_t *ring = &g_store->channels[ring_index];
-
-        ring_count = ring->count;
-        oldest_index = (ring->count >= HISTORY_SERVICE_CHANNEL_CAPACITY) ? ring->write_index : 0u;
-        captured_generation = ring->generation;
-        if (out_generation != NULL)
-        {
-            *out_generation = captured_generation;
-        }
-    }
-    history_service_unlock();
-
-    if (ring_index == HISTORY_SERVICE_MAX_CHANNELS)
-    {
-        return 0u;
-    }
-
-#if defined(HISTORY_SERVICE_TEST_HOOKS)
-    /* Host-only deterministic interleaving hook. Runs outside the lock,
-     * modelling an independent writer task racing between this call's
-     * initial ring_count/oldest_index/generation snapshot and its first
-     * chunk's lock/generation re-check below -- the gap before any chunk
-     * has been copied at all. */
-    extern void history_service_test_before_scan(const char *channel_id);
-    history_service_test_before_scan(channel_id);
-#endif
-
-    while (scanned < ring_count)
-    {
-        history_service_channel_sample_t chunk[HISTORY_SERVICE_READ_CHUNK_SAMPLES];
-        const size_t chunk_size = (ring_count - scanned) < HISTORY_SERVICE_READ_CHUNK_SAMPLES
-                                      ? (ring_count - scanned)
-                                      : HISTORY_SERVICE_READ_CHUNK_SAMPLES;
-
-        if (!history_service_lock())
-        {
-            if (first_chunk && collected == 0u)
-            {
-                if (out_busy != NULL)
-                {
-                    *out_busy = true;
-                }
-                return 0u;
-            }
-            /* Data already collected is still valid; conservatively report
-             * that more may remain rather than silently truncating. */
-            more = true;
-            break;
-        }
-        first_chunk = false;
-
-        /* oldest_index/ring_count were captured outside this lock hold (and,
-         * for chunk 2+, outside every earlier chunk's lock hold too). The
-         * writer task (history_service_record_channel_sample, driven from
-         * sensor_manager.c's sampling path) can run in the gap between lock
-         * holds and evict/overwrite ring slots via history_service_push_locked,
-         * which bumps generation on every eviction. If that happened, the
-         * oldest_index/ring_count mapping no longer describes the physical
-         * ring: sample_index below could now name a slot the writer has
-         * already overwritten with a newer, unrelated sample. Re-checking
-         * generation here, still under the lock that guards the copy below,
-         * catches that before trusting the mapping -- this is what stops a
-         * single multi-chunk call from silently returning corrupted,
-         * duplicated, or out-of-order samples. */
-        if (g_store->channels[ring_index].generation != captured_generation)
-        {
-            history_service_unlock();
-            if (collected == 0u)
-            {
-                /* Nothing from this call can be trusted yet; ask the caller
-                 * to retry the whole request rather than hand back samples
-                 * read through a mapping already known to be stale. */
-                if (out_busy != NULL)
-                {
-                    *out_busy = true;
-                }
-                return 0u;
-            }
-            /* Samples already collected were each copied atomically while
-             * the ring's generation still matched this call's snapshot, so
-             * they remain valid; only continuing the scan with the now-stale
-             * mapping is unsafe. out_generation still reports the originally
-             * captured value, so a follow-up call built on this page's
-             * continuation point will observe a different generation and be
-             * rejected by the existing cross-call check (see
-             * history_service.h and model_history_read_raw's
-             * observed_generation != requested_generation check) instead of
-             * silently paging over the change. */
-            more = true;
-            break;
-        }
-
-        for (size_t offset = 0u; offset < chunk_size; ++offset)
-        {
-            const size_t position = scanned + offset;
-            size_t sample_index;
-
-            if (descending)
-            {
-                sample_index = (oldest_index + ring_count - 1u - position) % HISTORY_SERVICE_CHANNEL_CAPACITY;
-            }
-            else
-            {
-                sample_index = (oldest_index + position) % HISTORY_SERVICE_CHANNEL_CAPACITY;
-            }
-            chunk[offset] = g_store->channels[ring_index].samples[sample_index];
-        }
-        history_service_unlock();
-
-#if defined(HISTORY_SERVICE_TEST_HOOKS)
-        /* Host-only deterministic interleaving hook. Runs outside the lock,
-         * modelling an independent writer task racing between this chunk's
-         * copy and the next chunk's lock/generation re-check above. */
-        extern void history_service_test_after_chunk(const char *channel_id, size_t chunk_start_scanned);
-        history_service_test_after_chunk(channel_id, scanned);
-#endif
-
-        for (size_t offset = 0u; offset < chunk_size; ++offset)
-        {
-            if (!history_service_sample_in_range(chunk[offset].source_timestamp_unix_us, start_epoch_s, end_epoch_s))
-            {
-                continue;
-            }
-            if (matched < skip_matches)
-            {
-                ++matched;
-                continue;
-            }
-            ++matched;
-            if (collected < requested_limit)
-            {
-                out_samples[collected++] = chunk[offset];
-            }
-            else
-            {
-                more = true;
-                break;
-            }
-        }
-        scanned += chunk_size;
-        if (more)
-        {
-            break;
-        }
-    }
-
-    if (out_more != NULL)
-    {
-        *out_more = more;
-    }
-    return collected;
+        *out_busy = result == HISTORY_READ_BUSY;
+    return page.collected;
 }
 
 bool history_service_clear_channel(const char *channel_id)
@@ -929,23 +1050,10 @@ bool history_service_clear_channel(const char *channel_id)
         return false;
     }
 
-    ring_index = history_service_find_ring_locked(channel_id);
+    ring_index = history_lookup_id_locked(channel_id);
     if (ring_index != HISTORY_SERVICE_MAX_CHANNELS)
     {
-        /* Zeroing channel_id[0] to '\0' is what history_service_claim_ring_locked()
-         * treats as "unclaimed" -- this makes the slot reclaimable exactly
-         * like a never-used one. */
-        memset(&g_store->channels[ring_index], 0, sizeof(g_store->channels[ring_index]));
-#if defined(PICO_ON_DEVICE)
-        /* bind_channel(slot, NULL) is a pure in-memory reset (no Flash I/O,
-         * see history_flash_backend_bind_channel()) -- cheap enough to do
-         * while still holding the lock, unlike history_flash_backend_append()
-         * which is deliberately called outside it. */
-        if (g_flash_ready)
-        {
-            (void)history_flash_backend_bind_channel(&g_flash_backend, (uint8_t)ring_index, NULL);
-        }
-#endif
+        history_release_ring_locked(ring_index);
         found = true;
     }
 

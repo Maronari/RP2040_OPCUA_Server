@@ -145,6 +145,38 @@ def run_tool(argv, document, public_keys, defects=()):
     return code, output.getvalue()
 
 
+def check_signed_rtu(base, document, keys, failures):
+    rtu = json.loads(json.dumps(document))
+    rtu['schemaVersion'] = 2
+    rtu['device']['hwRevision'] = 'rp2350_industrial_mvp_v1/W5500'
+    rtu['channels'][0].update(inUse=True, driverId=11, kind=0, valueType=1, sourceIndex=0,
+                              sourceFlags=0, enabled=True, unit='°C', flags=1, scale=0.25, samplePeriodMs=2000)
+    rtu['modbusRtu'] = dict(baud=19200, parity=1, stopBits=1, mappings=[
+        dict(index=0, slave=1, function=3, address=100, type=4, width=2, byteOrder=0, wordOrder=1)])
+    code, out = run_tool(base, rtu, keys)
+    if code or FakeDevice.state['config'] != rtu or FakeDevice.state['floor'] != 8:
+        failures.append('schema 2 signed round trip failed')
+    for limit in (1, 4, 16):
+        reduced = dict(rtu, channels=rtu['channels'][:limit])
+        if len(json.loads(tool.canonical(reduced))['channels']) != limit:
+            failures.append(f'schema 2 lost channel capacity {limit}')
+    for enabled, flags in ((True, 6), (False, 7)):
+        invalid = json.loads(json.dumps(rtu))
+        invalid['channels'][0].update(enabled=enabled, flags=flags)
+        try:
+            tool.canonical(invalid)
+        except ValueError:
+            continue
+        failures.append('accepted inconsistent RTU enabled flag')
+    rtu['modbusRtu']['mappings'][0]['address'] = 65535
+    try:
+        tool.canonical(rtu)
+    except ValueError:
+        pass
+    else:
+        failures.append('accepted wrapping RTU mapping')
+
+
 def main():
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -173,6 +205,8 @@ def main():
         if FakeDevice.state['floor'] != 8 or FakeDevice.state['config'] != json.loads(json.dumps(document)):
             failures.append('compliant device: run must leave floor N+1 and the original configuration')
         print(f'compliant device: exit {code}, {checks} checks')
+
+        check_signed_rtu(base, document, keys, failures)
 
         for defect in ('accept_high_s', 'no_replay', 'floor_lost_on_reboot', 'leak_secret', 'apply_noop',
                        'accept_any_target', 'accept_any_signer', 'apply_skips_validation', 'reboot_ignored'):

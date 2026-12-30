@@ -191,7 +191,7 @@ static void test_v040(void)
 
     migrated = true;
     assert(config_compat_decode_binary((const uint8_t *)&decoded,
-                                       sizeof(decoded),
+                                       CONFIG_PROFILE_V1_BYTES,
                                        &decoded,
                                        &migrated));
     assert(!migrated);
@@ -338,6 +338,7 @@ static void test_v042(void)
     assert(sizeof(old_config) == config_compat_v042_payload_size());
     assert(sizeof(old_config) != sizeof(device_profile_config_t));
     strcpy(old_config.device_name, "v042-device");
+    old_config.channels[PLATFORM_CHANNEL_LIMIT - 1].settings.offset = 1.25;
     strcpy(old_config.asset_id, "asset-v042");
     old_config.opcua_port = 4840u;
     old_config.channels[0].in_use = 1u;
@@ -353,6 +354,11 @@ static void test_v042(void)
                                        sizeof(old_config),
                                        &decoded,
                                        &migrated));
+    device_profile_config_t shared;
+    memset(&shared, 0x55, sizeof(shared));
+    memcpy(&shared, &old_config, sizeof(old_config));
+    assert(config_compat_decode_versioned(1u, (const uint8_t *)&shared, sizeof(old_config), &shared, NULL));
+    assert(!memcmp(&shared, &decoded, sizeof(shared)));
     assert(migrated);
     assert(strcmp(decoded.device_name, old_config.device_name) == 0);
     assert(strcmp(decoded.asset_id, old_config.asset_id) == 0);
@@ -411,7 +417,7 @@ static void test_decode_versioned(void)
     assert(config_compat_schema_version_is_supported(CONFIG_STORE_SCHEMA_VERSION_CURRENT));
     assert(config_compat_decode_versioned(CONFIG_STORE_SCHEMA_VERSION_CURRENT,
                                           (const uint8_t *)&native,
-                                          sizeof(native),
+                                          CONFIG_PROFILE_V1_BYTES,
                                           &decoded,
                                           &migrated));
     assert(!migrated);
@@ -419,13 +425,26 @@ static void test_decode_versioned(void)
     assert(strcmp(decoded.asset_id, native.asset_id) == 0);
     assert(decoded.opcua_port == native.opcua_port);
 
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    assert(config_compat_schema_version_is_supported(2u));
+    assert(!config_compat_decode_versioned(2, (const uint8_t *)&native, CONFIG_PROFILE_V1_BYTES, &decoded, NULL));
+    assert(!config_compat_decode_versioned(1, (const uint8_t *)&native, sizeof(native), &decoded, NULL));
+    native.modbus_rtu.baud = 19200;
+    assert(config_compat_decode_versioned(2, (const uint8_t *)&native, sizeof(native), &decoded, &migrated));
+    assert(!migrated && decoded.modbus_rtu.baud == 19200);
+    assert(config_compat_decode_versioned(1, (const uint8_t *)&decoded, CONFIG_PROFILE_V1_BYTES, &decoded, &migrated));
+    assert(!migrated && !decoded.modbus_rtu.baud);
+#else
+    assert(!config_compat_schema_version_is_supported(2u));
+#endif
+
     /* An unrecognized schema_version must be refused outright, without
      * touching the caller's last known-good output -- regardless of whether
      * payload_size happens to match a known layout. */
     memset(&decoded, 0, sizeof(decoded));
     strcpy(decoded.device_name, "known-good-versioned");
-    assert(!config_compat_schema_version_is_supported(CONFIG_STORE_SCHEMA_VERSION_CURRENT + 1u));
-    assert(!config_compat_decode_versioned(CONFIG_STORE_SCHEMA_VERSION_CURRENT + 1u,
+    assert(!config_compat_schema_version_is_supported(3u));
+    assert(!config_compat_decode_versioned(3u,
                                            (const uint8_t *)&native,
                                            sizeof(native),
                                            &decoded,
@@ -459,6 +478,11 @@ static void test_decode_versioned(void)
                                               &migrated));
         assert(migrated);
         assert(strcmp(decoded.device_name, legacy.device_name) == 0);
+        union { device_profile_config_t current; v040_profile_t old; } shared;
+        memset(&shared, 0x55, sizeof(shared));
+        shared.old = legacy;
+        assert(config_compat_decode_versioned(1u, (const uint8_t *)&shared, sizeof(legacy), &shared.current, NULL));
+        assert(!memcmp(&shared.current, &decoded, sizeof(decoded)));
         assert(decoded.channels[0].settings.low_threshold == DBL_MAX);
     }
 }

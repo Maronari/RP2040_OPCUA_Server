@@ -23,6 +23,27 @@
 #include <stddef.h>
 #include <stdint.h>
 
+typedef enum
+{
+    UART_BUS_TX_IDLE,
+    UART_BUS_TX_ACTIVE,
+    UART_BUS_TX_COMPLETE,
+    UART_BUS_TX_FAILED
+} uart_bus_tx_t;
+
+typedef enum
+{
+    UART_BUS_RX_EMPTY,
+    UART_BUS_RX_BYTE,
+    UART_BUS_RX_LOST
+} uart_bus_rx_t;
+
+typedef struct
+{
+    uint64_t completed_us;
+    uint8_t byte;
+} uart_bus_sample_t;
+
 /**
  * @brief Operation table for one half-duplex UART/RS-485 bus.
  */
@@ -44,6 +65,15 @@ typedef struct
      *         currently available) -- never blocks waiting for more.
      */
     size_t (*read)(void *context, uint8_t *data, size_t length);
+
+    /* Optional single-owner, nonblocking interface. Start copies the input.
+     * Terminal status persists until the next start. All times are monotonic
+     * microseconds in the same domain. LOST invalidates the partial frame. */
+    uint64_t (*now_us)(void *context);
+    bool (*start)(void *context, const uint8_t *data, size_t length);
+    uart_bus_tx_t (*status)(void *context, uint64_t *finished_us);
+    void (*abort_tx)(void *context);
+    uart_bus_rx_t (*receive)(void *context, uart_bus_sample_t *sample);
 } uart_bus_vtbl_t;
 
 /** @brief One bound UART/RS-485 bus: an operation table plus its private context. */
@@ -57,5 +87,11 @@ typedef struct
 bool uart_bus_write(const uart_bus_t *bus, const uint8_t *data, size_t length);
 /** @brief NULL-safe wrapper around @c vtbl->read. @return 0 if @p bus, its vtbl, or read is NULL, or none are currently available. */
 size_t uart_bus_read(const uart_bus_t *bus, uint8_t *data, size_t length);
+
+bool uart_bus_has_timing(const uart_bus_t *bus);
+bool uart_bus_start(const uart_bus_t *bus, const uint8_t *data, size_t length);
+uart_bus_tx_t uart_bus_status(const uart_bus_t *bus, uint64_t *finished_us);
+void uart_bus_abort(const uart_bus_t *bus);
+uart_bus_rx_t uart_bus_receive(const uart_bus_t *bus, uart_bus_sample_t *sample);
 
 #endif

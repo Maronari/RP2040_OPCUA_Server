@@ -64,19 +64,14 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
 void *pvPortMalloc(size_t size) { return malloc(size); }
 void vPortFree(void *pointer) { free(pointer); }
 
-/* ---- driver catalog: no channels are used by the exported payload ---- */
-bool driver_catalog_supports_value_type(const driver_catalog_entry_t *entry, telemetry_channel_value_type_t type)
-{ (void)entry; (void)type; return false; }
-bool driver_catalog_get_resource_claims(uint8_t driver_id, uint8_t source_index, uint8_t source_flags,
-                                        driver_catalog_resource_claim_t *out_claims, size_t capacity,
-                                        size_t *out_count)
-{ (void)driver_id; (void)source_index; (void)source_flags; (void)out_claims; (void)capacity; (void)out_count; return false; }
-bool driver_catalog_claims_are_compatible(const driver_catalog_resource_claim_t *claims, size_t count)
-{ (void)claims; return count == 0u; }
-const driver_catalog_entry_t *driver_catalog_get_by_id(uint8_t driver_id) { (void)driver_id; return NULL; }
-const driver_catalog_entry_t *driver_catalog_get_by_name(const char *name) { (void)name; return NULL; }
-size_t driver_catalog_count(void) { return 0u; }
-const driver_catalog_entry_t *driver_catalog_get_by_index(size_t index) { (void)index; return NULL; }
+/* Real RTU catalog, no physical bus during package validation. */
+#include "drivers/modbus_rtu_channel_driver.h"
+bool modbus_rtu_port_open(uart_bus_t *bus, uint32_t baud, uint8_t parity, uint8_t stops)
+{
+    (void)bus; (void)baud; (void)parity; (void)stops;
+    abort();
+}
+void modbus_rtu_port_close(uart_bus_t *bus) { (void)bus; abort(); }
 
 /* ---- security service stubs ---- */
 bool security_service_is_commissioning_mode(void) { return g_commissioning; }

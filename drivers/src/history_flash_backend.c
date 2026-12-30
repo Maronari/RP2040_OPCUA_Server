@@ -13,7 +13,7 @@
  *   sector once the active sector fills (two-generation double-buffer).
  *
  * Ownership: g_restore_page is the only driver-owned static buffer (one
- * page, reused across every restore() call); the much larger per-channel
+ * page for discovery, restore and program checks); the larger per-channel
  * scan working set is caller-owned (see the header's scan_entry_t doc).
  *
  * Concurrency: none -- see history_flash_backend_t's doc comment in the
@@ -36,15 +36,8 @@
  * _Static_assert chain in the header). Widening channel_id_hash from 1 byte
  * to 4 bytes (see the header's "Channel identity binding" comment) required
  * finding 3 bytes elsewhere within the fixed 32-byte record: SEQUENCE
- * narrows from 64 to 32 bits.  This backend already compares sequence
- * numbers with plain unsigned '>' (no modular/serial-wraparound handling,
- * unlike drivers/maintenance_journal_backend.c's serial_newer()), so a
- * 32-bit counter changes nothing about that comparison logic -- it only
- * changes the number of appends before wraparound, from practically
- * unbounded to ~4.29 billion per channel (physical-slot lifetime), which is
- * decades of continuous operation even at a sustained 10 Hz record rate and
- * is judged an acceptable trade against the identity-collision risk this
- * change closes.
+ * narrows from 64 to 32 bits. Serial arithmetic orders the retained
+ * window of at most 256 records across a counter rollover.
  *
  * The freed bytes also fund an explicit 1-byte RECORD_FORMAT_VERSION field
  * at the exact offset the pre-widening layout always wrote as its fixed
@@ -82,6 +75,13 @@ enum
  * range in both layouts and therefore still validates for genuine
  * old-format data) or on the widened hash coincidentally mismatching. */
 #define RECORD_FORMAT_VERSION 0x02u
+
+/* Records with this sequence bit belong to one order across all owners of
+ * a slot. Builds up to v0.6.2 restarted at zero for each new owner and never
+ * set it: reaching 2^31 records takes over 8 million erases per sector,
+ * far beyond NOR endurance. The remaining 31 bits are a serial number.
+ * Older builds read the whole field as a larger, still increasing sequence. */
+#define RECORD_SEQUENCE_ORDERED (UINT32_C(1) << 31)
 
 /**
  * @brief Result of classifying one 32-byte on-Flash record slot during
@@ -150,7 +150,7 @@ static uint64_t read_u64(const uint8_t *p)
  * identity binding" comment for why the false-accept rate this bounds
  * matters). */
 /** @brief Full 32-bit FNV-1a hash of @p channel_id (0 for NULL); see the header's "Channel identity binding" doc. */
-static uint32_t hash_channel_id(const char *channel_id)
+uint32_t history_flash_backend_id_hash(const char *channel_id)
 {
     uint32_t hash = 2166136261u;
     const char *p = channel_id;
@@ -244,13 +244,14 @@ static void unpack_raw_value(uint64_t raw, telemetry_channel_value_type_t type,
  * fields, writes RECORD_MARKER_VALID and RECORD_FORMAT_VERSION, and appends
  * a CRC32 over the first RECORD_CRC_COVERED_SIZE bytes.
  *
+ * @param sequence Slot counter; stored with RECORD_SEQUENCE_ORDERED set.
  * @param out Exactly HISTORY_FLASH_BACKEND_RECORD_SIZE bytes, fully overwritten.
  */
 static void encode_record(const history_flash_backend_record_t *record, uint32_t sequence,
                           uint32_t channel_id_hash, uint8_t out[HISTORY_FLASH_BACKEND_RECORD_SIZE])
 {
     memset(out, 0xFF, HISTORY_FLASH_BACKEND_RECORD_SIZE);
-    write_u32(&out[RECORD_OFFSET_SEQUENCE], sequence);
+    write_u32(&out[RECORD_OFFSET_SEQUENCE], sequence | RECORD_SEQUENCE_ORDERED);
     write_u64(&out[RECORD_OFFSET_TIMESTAMP], record->source_timestamp_unix_us);
     write_u64(&out[RECORD_OFFSET_RAW_VALUE], pack_raw_value(&record->value, record->value_type));
     out[RECORD_OFFSET_VALUE_TYPE] = (uint8_t)record->value_type;
@@ -270,7 +271,8 @@ static void encode_record(const history_flash_backend_record_t *record, uint32_t
  * @p out_record -- the caller must never expose a corrupt/foreign record.
  *
  * @param expected_hash channel_id_hash the physical slot is currently bound to.
- * @param out_sequence Optional; set only when the record is RECORD_STATE_VALID.
+ * @param out_sequence Optional; the stored field including RECORD_SEQUENCE_ORDERED,
+ *        set only when the record is RECORD_STATE_VALID.
  * @param out_record Optional; set only when the record is RECORD_STATE_VALID.
  * @return RECORD_STATE_BLANK if fully erased (0xFF); RECORD_STATE_CORRUPT if
  *         any validation fails; RECORD_STATE_VALID otherwise.
@@ -379,7 +381,7 @@ history_flash_backend_result_t history_flash_backend_bind_channel(history_flash_
     }
 
     state->bound = true;
-    state->channel_id_hash = hash_channel_id(channel_id);
+    state->channel_id_hash = history_flash_backend_id_hash(channel_id);
     state->active_sector = 0u;
     state->next_page_in_sector = 0u;
     state->staging_count = 0u;
@@ -394,16 +396,210 @@ static bool read_page(history_flash_backend_t *backend, uint32_t offset,
     return backend->storage.read(backend->storage.context, offset, out, HISTORY_FLASH_BACKEND_PAGE_SIZE);
 }
 
-/*
- * Implementation notes (see header for the full public contract):
- * scans both sectors page-by-page to find each sector's fill level and
- * highest valid sequence number; if both sectors are completely full, it
- * infers an interrupted sector-swap and marks the lower-sequence sector for
- * erase (sector_to_drop) instead of trusting an already-full "active"
- * sector. Every recognized-valid record across both sectors is bounded
- * insertion-sorted by sequence before replay, so callback() always sees
- * strictly increasing sequence order regardless of physical layout.
- */
+/* Outermost intact records by physical position. Sequences here keep
+ * RECORD_SEQUENCE_ORDERED. The first record serves only older media. */
+typedef struct
+{
+    history_flash_owner_t last;
+    uint32_t first_hash;
+    uint32_t first_sequence;
+    uint8_t first_position;
+    uint8_t last_position;
+    uint8_t pages;
+    bool valid;
+} sector_scan_t;
+
+typedef struct
+{
+    sector_scan_t sectors[HISTORY_FLASH_BACKEND_SECTORS_PER_CHANNEL];
+    uint32_t last_sequence;
+    bool has_sequence;
+    uint8_t newest;
+} slot_scan_t;
+
+typedef struct
+{
+    history_flash_backend_scan_entry_t *entries;
+    size_t count;
+    uint32_t hash;
+} replay_t;
+
+/* Every ordered record is newer than every unordered one. A slot retains
+ * at most 256 records, well below half of the 31-bit serial range. */
+static bool sequence_after(uint32_t a, uint32_t b)
+{
+    if (((a ^ b) & RECORD_SEQUENCE_ORDERED) != 0u)
+        return (a & RECORD_SEQUENCE_ORDERED) != 0u;
+    return a != b && ((a - b) & ~RECORD_SEQUENCE_ORDERED) < (UINT32_C(1) << 30);
+}
+
+/* The last physical record determines ownership. Only replay is filtered
+ * by the requested identity. Validate the CRC once for both decisions. */
+static void scan_record(slot_scan_t *scan, uint8_t sector, unsigned position, replay_t *replay)
+{
+    const unsigned index = position % HISTORY_FLASH_BACKEND_RECORDS_PER_PAGE;
+    const uint8_t *record = g_restore_page + index * HISTORY_FLASH_BACKEND_RECORD_SIZE;
+    const uint32_t hash = read_u32(record + RECORD_OFFSET_HASH);
+    uint32_t sequence;
+    const bool collect = replay && replay->entries && replay->hash == hash;
+    history_flash_backend_record_t *sample = collect ? &replay->entries[replay->count].record : NULL;
+    if (decode_record(record, hash, &sequence, sample) != RECORD_STATE_VALID)
+        return;
+
+    sector_scan_t *part = &scan->sectors[sector];
+    if (!part->valid || position < part->first_position)
+    {
+        part->first_position = (uint8_t)position;
+        part->first_hash = hash;
+        part->first_sequence = sequence;
+    }
+    if (!part->valid || position > part->last_position)
+    {
+        part->last_position = (uint8_t)position;
+        part->last.hash = hash;
+        part->last.sequence = sequence;
+        part->last.timestamp_us = read_u64(record + RECORD_OFFSET_TIMESTAMP);
+    }
+    part->valid = true;
+    if (!scan->has_sequence || sequence_after(sequence, scan->last_sequence))
+    {
+        scan->has_sequence = true;
+        scan->last_sequence = sequence;
+    }
+    if (collect)
+    {
+        replay->entries[replay->count].sector = sector;
+        replay->entries[replay->count++].sequence = sequence;
+    }
+}
+
+static bool scan_sector(history_flash_backend_t *backend, uint32_t base, uint8_t sector,
+                        slot_scan_t *scan, replay_t *replay)
+{
+    /* Discovery needs only the last intact record, so start at the end.
+     * A sector without ordered records also needs its first one.
+     * Restore scans every page. An erased prefix can hide occupied pages
+     * after an interrupted erase and must never become the write cursor. */
+    sector_scan_t *part = &scan->sectors[sector];
+    for (unsigned n = 0; n < HISTORY_FLASH_BACKEND_PAGES_PER_SECTOR; ++n)
+    {
+        const unsigned page = replay ? n : HISTORY_FLASH_BACKEND_PAGES_PER_SECTOR - 1u - n;
+        if (!read_page(backend, base + page * HISTORY_FLASH_BACKEND_PAGE_SIZE, g_restore_page))
+            return false;
+        if (page_is_blank(g_restore_page))
+            continue;
+        if (part->pages <= page)
+            part->pages = (uint8_t)(page + 1u);
+        for (unsigned i = 0; i < HISTORY_FLASH_BACKEND_RECORDS_PER_PAGE; ++i)
+        {
+            const unsigned index = replay ? i : HISTORY_FLASH_BACKEND_RECORDS_PER_PAGE - 1u - i;
+            scan_record(scan, sector, page * HISTORY_FLASH_BACKEND_RECORDS_PER_PAGE + index, replay);
+            if (!replay && part->valid && (part->last.sequence & RECORD_SEQUENCE_ORDERED) != 0u)
+                return true;
+        }
+    }
+    return true;
+}
+
+/* Older builds kept sequences increasing only per owner, so numbers of
+ * different owners are not comparable. */
+static bool legacy_follows(const sector_scan_t *older, const sector_scan_t *newer)
+{
+    return newer->first_hash == older->last.hash &&
+           sequence_after(newer->first_sequence, older->last.sequence);
+}
+
+/* Neither sector has an ordered record at its end: no write since the
+ * upgrade. An owner that continues across the sector boundary orders them.
+ * Otherwise the owner changed there, and a partial sector is the one being
+ * filled. Two full sectors with a change at the boundary stay ambiguous. */
+static uint8_t newest_legacy_sector(const sector_scan_t *a, const sector_scan_t *b)
+{
+    const bool b_newer = legacy_follows(a, b);
+    if (b_newer != legacy_follows(b, a))
+        return b_newer ? 1u : 0u;
+    const bool full_a = a->pages == HISTORY_FLASH_BACKEND_PAGES_PER_SECTOR;
+    const bool full_b = b->pages == HISTORY_FLASH_BACKEND_PAGES_PER_SECTOR;
+    if (full_a != full_b)
+        return full_a ? 1u : 0u;
+    return sequence_after(a->last.sequence, b->last.sequence) ? 0u : 1u;
+}
+
+/* Discovery, restore and relocation must retain exactly the same
+ * generation regardless of who requested the slot. The writer's invariant
+ * decides: each ordered record exceeds every intact record already in the
+ * slot. Physical positions carry no order, since torn pages consume space
+ * without consuming sequences and an interrupted erase can leave any part
+ * of the old generation. */
+static uint8_t newest_sector(const sector_scan_t *a, const sector_scan_t *b)
+{
+    if (a->valid != b->valid)
+        return a->valid ? 0u : 1u;
+    if (!a->valid)
+        return a->pages >= b->pages ? 0u : 1u;
+    if (((a->last.sequence | b->last.sequence) & RECORD_SEQUENCE_ORDERED) == 0u)
+        return newest_legacy_sector(a, b);
+    return sequence_after(a->last.sequence, b->last.sequence) ? 0u : 1u;
+}
+
+static bool scan_slot(history_flash_backend_t *backend, uint8_t slot, slot_scan_t *scan, replay_t *replay)
+{
+    const uint32_t base = slot * HISTORY_FLASH_BACKEND_CHANNEL_REGION_SIZE_BYTES;
+    for (uint8_t i = 0; i < HISTORY_FLASH_BACKEND_SECTORS_PER_CHANNEL; ++i)
+        if (!scan_sector(backend, base + i * HISTORY_FLASH_BACKEND_SECTOR_SIZE, i, scan, replay))
+            return false;
+    scan->newest = newest_sector(&scan->sectors[0], &scan->sectors[1]);
+    return true;
+}
+
+history_flash_backend_result_t history_flash_backend_slot_info(
+    history_flash_backend_t *backend, uint8_t slot, history_flash_owner_t *owner)
+{
+    if (!backend || !backend->ready || !owner || slot >= HISTORY_FLASH_BACKEND_CHANNEL_COUNT)
+        return HISTORY_FLASH_BACKEND_INVALID_ARGUMENT;
+    slot_scan_t scan = {0};
+    if (!scan_slot(backend, slot, &scan, NULL))
+        return HISTORY_FLASH_BACKEND_IO;
+    if (!scan.has_sequence)
+        return HISTORY_FLASH_BACKEND_NOT_BOUND;
+    *owner = scan.sectors[scan.newest].last;
+    owner->sequence &= ~RECORD_SEQUENCE_ORDERED;
+    return HISTORY_FLASH_BACKEND_OK;
+}
+
+history_flash_backend_result_t history_flash_backend_slot_owner(
+    history_flash_backend_t *backend, uint8_t slot, uint32_t *hash)
+{
+    if (!hash)
+        return HISTORY_FLASH_BACKEND_INVALID_ARGUMENT;
+    history_flash_owner_t owner;
+    const history_flash_backend_result_t result = history_flash_backend_slot_info(backend, slot, &owner);
+    if (result == HISTORY_FLASH_BACKEND_OK)
+        *hash = owner.hash;
+    return result;
+}
+
+static void replay_entries(replay_t *replay, int dropped, history_flash_backend_restore_cb callback,
+                           void *context)
+{
+    /* Bounded insertion sort, including across serial rollover. */
+    history_flash_backend_scan_entry_t *entries = replay->entries;
+    for (size_t i = 1u; i < replay->count; ++i)
+    {
+        const history_flash_backend_scan_entry_t item = entries[i];
+        size_t j = i;
+        while (j > 0u && sequence_after(entries[j - 1u].sequence, item.sequence))
+        {
+            entries[j] = entries[j - 1u];
+            --j;
+        }
+        entries[j] = item;
+    }
+    for (size_t i = 0; i < replay->count; ++i)
+        if (entries[i].sector != dropped)
+            callback(context, &entries[i].record);
+}
+
 history_flash_backend_result_t history_flash_backend_restore(history_flash_backend_t *backend,
                                                               uint8_t slot,
                                                               history_flash_backend_scan_entry_t *scratch,
@@ -411,162 +607,73 @@ history_flash_backend_result_t history_flash_backend_restore(history_flash_backe
                                                               history_flash_backend_restore_cb callback,
                                                               void *user_context)
 {
-    history_flash_backend_channel_state_t *state;
-    uint32_t channel_base;
-    uint8_t pages_used[HISTORY_FLASH_BACKEND_SECTORS_PER_CHANNEL] = {0};
-    uint32_t sector_max_sequence[HISTORY_FLASH_BACKEND_SECTORS_PER_CHANNEL] = {0};
-    bool sector_has_sequence[HISTORY_FLASH_BACKEND_SECTORS_PER_CHANNEL] = {false, false};
-    size_t entry_count = 0u;
-    int sector_to_drop = -1;
-    uint32_t max_replayed_sequence = 0u;
-    bool has_replayed_sequence = false;
-
-    if (backend == NULL || !backend->ready || slot >= HISTORY_FLASH_BACKEND_CHANNEL_COUNT ||
-        scratch == NULL || scratch_capacity < HISTORY_FLASH_BACKEND_SAMPLES_PER_CHANNEL)
-    {
+    if (!backend || !backend->ready || slot >= HISTORY_FLASH_BACKEND_CHANNEL_COUNT ||
+        !scratch || scratch_capacity < HISTORY_FLASH_BACKEND_SAMPLES_PER_CHANNEL)
         return HISTORY_FLASH_BACKEND_INVALID_ARGUMENT;
-    }
-    state = &backend->channels[slot];
+    history_flash_backend_channel_state_t *state = &backend->channels[slot];
     if (!state->bound)
-    {
         return HISTORY_FLASH_BACKEND_NOT_BOUND;
-    }
-    channel_base = (uint32_t)slot * HISTORY_FLASH_BACKEND_CHANNEL_REGION_SIZE_BYTES;
 
-    for (uint8_t sector = 0u; sector < HISTORY_FLASH_BACKEND_SECTORS_PER_CHANNEL; ++sector)
+    slot_scan_t scan = {0};
+    replay_t replay = {.entries = callback ? scratch : NULL, .hash = state->channel_id_hash};
+    if (!scan_slot(backend, slot, &scan, &replay))
+        return HISTORY_FLASH_BACKEND_IO;
+
+    uint8_t active = scan.newest;
+    if (scan.sectors[active].pages == HISTORY_FLASH_BACKEND_PAGES_PER_SECTOR)
+        active ^= 1u;
+    int dropped = -1;
+    if (active != scan.newest && scan.sectors[active].pages != 0u)
     {
-        const uint32_t sector_base = channel_base + (uint32_t)sector * HISTORY_FLASH_BACKEND_SECTOR_SIZE;
-        bool stop_counting = false;
-
-        for (uint8_t page = 0u; page < HISTORY_FLASH_BACKEND_PAGES_PER_SECTOR; ++page)
-        {
-            const uint32_t page_offset = sector_base + (uint32_t)page * HISTORY_FLASH_BACKEND_PAGE_SIZE;
-
-            if (!read_page(backend, page_offset, g_restore_page))
-            {
-                return HISTORY_FLASH_BACKEND_IO;
-            }
-            if (page_is_blank(g_restore_page))
-            {
-                stop_counting = true;
-                break;
-            }
-            if (!stop_counting)
-            {
-                pages_used[sector] = (uint8_t)(page + 1u);
-            }
-            for (uint8_t record_index = 0u; record_index < HISTORY_FLASH_BACKEND_RECORDS_PER_PAGE; ++record_index)
-            {
-                const uint8_t *record_bytes = &g_restore_page[(size_t)record_index * HISTORY_FLASH_BACKEND_RECORD_SIZE];
-                uint32_t sequence = 0u;
-                history_flash_backend_record_t decoded = {0};
-                const record_state_t decoded_state =
-                    decode_record(record_bytes, state->channel_id_hash, &sequence, &decoded);
-
-                if (decoded_state != RECORD_STATE_VALID)
-                {
-                    continue;
-                }
-                if (!sector_has_sequence[sector] || sequence > sector_max_sequence[sector])
-                {
-                    sector_max_sequence[sector] = sequence;
-                    sector_has_sequence[sector] = true;
-                }
-                if (entry_count < scratch_capacity)
-                {
-                    scratch[entry_count].sequence = sequence;
-                    scratch[entry_count].sector = sector;
-                    scratch[entry_count].record = decoded;
-                    ++entry_count;
-                }
-            }
-        }
+        /* Do not publish a cursor or any samples until erase succeeds. */
+        const uint32_t offset = slot * HISTORY_FLASH_BACKEND_CHANNEL_REGION_SIZE_BYTES +
+                                active * HISTORY_FLASH_BACKEND_SECTOR_SIZE;
+        if (!backend->storage.erase_sector(backend->storage.context, offset))
+            return HISTORY_FLASH_BACKEND_IO;
+        dropped = active;
+        scan.sectors[active].pages = 0;
     }
-
-    {
-        const bool full0 = pages_used[0] >= HISTORY_FLASH_BACKEND_PAGES_PER_SECTOR;
-        const bool full1 = pages_used[1] >= HISTORY_FLASH_BACKEND_PAGES_PER_SECTOR;
-
-        if (full0 && full1)
-        {
-            /* Interrupted swap: the lower-sequence sector is the stale
-             * generation that should already have been erased. */
-            const uint8_t stale_sector = (sector_max_sequence[0] <= sector_max_sequence[1]) ? 0u : 1u;
-
-            sector_to_drop = (int)stale_sector;
-            state->active_sector = stale_sector;
-            state->next_page_in_sector = 0u;
-        }
-        else if (full0 != full1)
-        {
-            const uint8_t other = full0 ? 1u : 0u;
-
-            state->active_sector = other;
-            state->next_page_in_sector = pages_used[other];
-        }
-        else if (pages_used[0] == 0u && pages_used[1] == 0u)
-        {
-            state->active_sector = 0u;
-            state->next_page_in_sector = 0u;
-        }
-        else
-        {
-            uint8_t active = (pages_used[0] >= pages_used[1]) ? 0u : 1u;
-
-            if (pages_used[0] == pages_used[1])
-            {
-                active = (sector_max_sequence[0] >= sector_max_sequence[1]) ? 0u : 1u;
-            }
-            state->active_sector = active;
-            state->next_page_in_sector = pages_used[active];
-        }
-    }
-
-    /* Bounded insertion sort (<=256 entries, run once at startup). */
-    for (size_t i = 1u; i < entry_count; ++i)
-    {
-        history_flash_backend_scan_entry_t item = scratch[i];
-        size_t j = i;
-
-        while (j > 0u && scratch[j - 1u].sequence > item.sequence)
-        {
-            scratch[j] = scratch[j - 1u];
-            --j;
-        }
-        scratch[j] = item;
-    }
-
-    for (size_t i = 0u; i < entry_count; ++i)
-    {
-        if ((int)scratch[i].sector == sector_to_drop)
-        {
-            continue;
-        }
-        if (callback != NULL)
-        {
-            callback(user_context, &scratch[i].record);
-        }
-        max_replayed_sequence = scratch[i].sequence;
-        has_replayed_sequence = true;
-    }
-
-    state->next_sequence = has_replayed_sequence ? max_replayed_sequence + 1u : 0u;
+    state->active_sector = active;
+    state->next_page_in_sector = scan.sectors[active].pages;
+    state->next_sequence = scan.has_sequence ? (scan.last_sequence + 1u) & ~RECORD_SEQUENCE_ORDERED : 0u;
     state->staging_count = 0u;
     memset(state->staging_page, 0xFF, sizeof(state->staging_page));
-
-    if (sector_to_drop >= 0)
-    {
-        const uint32_t drop_sector_base =
-            channel_base + (uint32_t)sector_to_drop * HISTORY_FLASH_BACKEND_SECTOR_SIZE;
-
-        if (backend->storage.erase_sector == NULL ||
-            !backend->storage.erase_sector(backend->storage.context, drop_sector_base))
-        {
-            return HISTORY_FLASH_BACKEND_IO;
-        }
-    }
-
+    if (callback)
+        replay_entries(&replay, dropped, callback, user_context);
     return HISTORY_FLASH_BACKEND_OK;
+}
+
+history_flash_backend_result_t history_flash_backend_move_pending(
+    history_flash_backend_t *backend, uint8_t from, uint8_t to,
+    history_flash_backend_scan_entry_t *scratch, size_t capacity)
+{
+    if (!backend || from >= HISTORY_FLASH_BACKEND_CHANNEL_COUNT ||
+        to >= HISTORY_FLASH_BACKEND_CHANNEL_COUNT || !backend->channels[from].bound ||
+        backend->channels[to].bound)
+        return HISTORY_FLASH_BACKEND_INVALID_ARGUMENT;
+
+    const history_flash_backend_channel_state_t *src = &backend->channels[from];
+    history_flash_backend_channel_state_t *dst = &backend->channels[to];
+    dst->bound = true;
+    dst->channel_id_hash = src->channel_id_hash;
+    history_flash_backend_result_t result =
+        history_flash_backend_restore(backend, to, scratch, capacity, NULL, NULL);
+    /* Even a full page awaiting program retry must stay in RAM. Rebase
+     * sequences on the destination cursor without triggering a flush. */
+    for (unsigned i = 0; result == HISTORY_FLASH_BACKEND_OK && i < src->staging_count; ++i)
+    {
+        const unsigned offset = i * HISTORY_FLASH_BACKEND_RECORD_SIZE;
+        history_flash_backend_record_t record = {0};
+        if (decode_record(src->staging_page + offset, src->channel_id_hash, NULL, &record) != RECORD_STATE_VALID)
+        {
+            result = HISTORY_FLASH_BACKEND_IO;
+            break;
+        }
+        encode_record(&record, dst->next_sequence++, dst->channel_id_hash, dst->staging_page + offset);
+        ++dst->staging_count;
+    }
+    (void)history_flash_backend_bind_channel(backend, result == HISTORY_FLASH_BACKEND_OK ? from : to, NULL);
+    return result;
 }
 
 /**
@@ -636,10 +743,18 @@ static history_flash_backend_result_t flush_staging_if_full(history_flash_backen
     sector_base = channel_base + (uint32_t)state->active_sector * HISTORY_FLASH_BACKEND_SECTOR_SIZE;
     page_offset = sector_base + (uint32_t)state->next_page_in_sector * HISTORY_FLASH_BACKEND_PAGE_SIZE;
 
-    if (!backend->storage.program_page(backend->storage.context, page_offset, state->staging_page))
-    {
+    /* A failed program may have changed NOR before reporting failure.
+     * Recognize an already completed page and never program torn data
+     * a second time. Recovery skips the damaged page on the next scan. */
+    if (!read_page(backend, page_offset, g_restore_page))
         return HISTORY_FLASH_BACKEND_IO;
+    if (page_is_blank(g_restore_page))
+    {
+        if (!backend->storage.program_page(backend->storage.context, page_offset, state->staging_page))
+            return HISTORY_FLASH_BACKEND_IO;
     }
+    else if (memcmp(g_restore_page, state->staging_page, HISTORY_FLASH_BACKEND_PAGE_SIZE) != 0)
+        return HISTORY_FLASH_BACKEND_IO;
 
     memset(state->staging_page, 0xFF, sizeof(state->staging_page));
     state->staging_count = 0u;

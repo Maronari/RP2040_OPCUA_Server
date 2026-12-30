@@ -89,6 +89,11 @@ typedef struct
  */
 bool config_store_get_active_info(config_store_record_info_t *out_info);
 
+#if FIRMWARE_ENABLE_MODBUS_RTU
+/* Non-mutating read for preflight of an explicit rollback. */
+bool config_store_load_last_known_good(void *buffer, size_t capacity, size_t *size, config_store_record_info_t *info);
+#endif
+
 /**
  * @brief Reads the active record's payload into @p buffer.
  * @param buffer Destination buffer; overwritten with the payload bytes on

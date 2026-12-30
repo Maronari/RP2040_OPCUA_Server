@@ -2,6 +2,47 @@
 
 Annotated tag SHAs are reported as the target commit.
 
+## v0.7.0 — Unreleased
+
+- Added an industrial read-only Modbus RTU master over the board's isolated
+  UART transport. Up to eight points share one bus. FC03 and FC04 support
+  grouped reads, per-slave backoff, 16/32-bit signed and unsigned integers,
+  binary32, byte and word ordering, scaling and offset.
+- Added driver 11 and the optional `Device.Compatibility.SupportedDrivers.modbus_rtu`
+  descriptor. Existing channel status, history and alarm paths handle these
+  points. Failed or stale points contribute Device Health reason bit 26.
+- Added [signed schema 2 profiles](docs/channel_model.md#modbus-rtu-configuration-v070).
+  Existing profiles retain schema 1. Before downgrading or disabling RTU,
+  confirm both RUNNING and LAST_KNOWN_GOOD use schema 1.
+- Fixed stale reply publication, Flash history after remapping, latched
+  transmitter recovery and the scheduling race during explicit rollback.
+  Full profiles must agree on the enabled bit. Timezone and AssetId setters
+  preserve RTU counters and backoff.
+- Fixed stale HistoryRead continuations after rebinding and descending
+  appends. History rechecks the committed source after a missed clear.
+  Failed Flash promotion preserves RTU samples and backoff on successful
+  rollback. Mixed profiles accept new GPIO inputs. `GetChannelConfig`
+  escapes text and preserves small scale factors.
+- Remapped channels recover their Flash history after a restart even when
+  their first replies arrive in reverse order. A failed candidate registration
+  or verification restores the previous RTU samples with their original
+  quality, timestamps and counters.
+- Enabling or disabling history on one channel preserves the other
+  channels' Flash history across reboot, including on devices with the
+  previous compact slot layout.
+- Moving a channel between registry positions reuses its Flash slot.
+  If older firmware left duplicate slots, recovery selects the one with
+  the newest intact final sample, breaking ties by lowest slot number.
+- At capacity, a returning source keeps its Flash slot until a replacement
+  commits a page. Pending samples follow the replacement to another slot,
+  even after a failed page program or a backward UTC adjustment.
+- Fixed history loss after interrupted sector swaps. Recovery selects the
+  surviving generation independently of the requested channel, handles
+  sequence rollover and avoids programming a torn NOR page again.
+- The reference pack excludes RTU. Industrial builds are **compile/mock
+  validated, not hardware qualified**. See the
+  [verification report](docs/releases/v0.7.0-verification.md) for open checks.
+
 ## v0.6.2 — Unreleased
 
 - Set firmware version 0.6.2 and pinned Release to `-Os` so Bank A fits.

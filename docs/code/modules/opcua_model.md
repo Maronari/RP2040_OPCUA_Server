@@ -196,8 +196,15 @@ flowchart TD
 | --- | --- | --- |
 | `Device.Compatibility.FirmwareProfile` | `String` | Компилируемая идентичность драйвер-пака (`ROADMAP.md` 5.1), отдельно от рантайм-пресета конфигурации |
 | `Device.Compatibility.HardwareRevision` | `String` | `device_profile_config_t::hw_revision` |
-| `Device.Compatibility.ConfigurationSchemaVersion` | `UInt32` | `CONFIG_STORE_SCHEMA_VERSION_CURRENT` (v0.5.0 T2) |
+| `Device.Compatibility.ConfigurationSchemaVersion` | `UInt32` | Максимальная поддерживаемая схема. С RTU это 2, в остальных сборках 1. Версию активного профиля показывает `ExportConfig`. |
 | `Device.Compatibility.SupportedDrivers.<name>` | `String` (JSON) | По одному статическому узлу на запись `driver_catalog` — цикл по `driver_catalog_count()`/`_get_by_index()`, так что поддерево всегда отражает фактически скомпилированный каталог драйверов, а не жёстко заданное число |
+
+В промышленной сборке с `FIRMWARE_ENABLE_MODBUS_RTU=ON` с этапа v0.7.0 T3
+метод `ListDrivers` включает `modbus_rtu` (ID 11). Узел
+`ns=1;s=Device.Compatibility.SupportedDrivers.modbus_rtu` с BrowseName
+`modbus_rtu` описывает чтение аналоговых значений Double и ресурсы общей
+шины (`uart_peripheral` 1 и GPIO 36, 37, 38). Узел показывает наличие
+драйвера в сборке. Активация требует отдельной конфигурации каналов.
 
 Рантайм-пресеты конфигурации (`services/config_presets.c`, отдельно от
 пресета `FirmwareProfile` выше) экспонируются двумя методами

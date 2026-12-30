@@ -120,7 +120,7 @@ def main() -> int:
         [sys.executable, "static/tools/verify_opcua_public_contract.py",
          "--baseline", "2881230c2ccbb98b8701730c4de930dc95da30fc",
          "--allow-v052-additions", "--allow-v060-ota",
-         "--allow-v061-authorization"], cwd=ROOT, check=False)
+         "--allow-v061-authorization", "--allow-v070-rtu"], cwd=ROOT, check=False)
     require(contract.returncode == 0, "v0.5.1 additive public-contract comparison failed")
     print("v0.5.2-opcua-source: PASS")
     return 0

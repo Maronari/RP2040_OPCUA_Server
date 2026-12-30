@@ -41,11 +41,12 @@ def main() -> int:
         if decode_usage is None:
             raise SystemExit("config_compat_decode_binary is absent from stack-usage report")
 
-        for limit in (1, 4, 16):
+        for limit, rtu in ((n, flag) for n in (1, 4, 16) for flag in (0, 1)):
             executable = temporary / f"config_compat_test_{limit}.exe"
             subprocess.run([
                 args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                f"-DPLATFORM_CHANNEL_LIMIT={limit}",
+                f"-DPLATFORM_CHANNEL_LIMIT={limit}", f"-DFIRMWARE_ENABLE_MODBUS_RTU={rtu}",
+                f"-I{root / 'drivers' / 'include'}",
                 f"-I{root / 'services' / 'include'}",
                 str(root / "services" / "src" / "config_compat.c"),
                 str(root / "static" / "tests" / "config_compat" / "config_compat_test.c"),

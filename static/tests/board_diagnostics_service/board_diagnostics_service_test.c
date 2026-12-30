@@ -23,7 +23,8 @@
 #include "services/firmware_update_service.h"
 #include "ua_port_alloc.h"
 
-static bool locked, updating, runtime_fault;
+static bool locked, updating, runtime_fault, rtu_fault;
+bool sensor_manager_rtu_degraded(void) { return rtu_fault; }
 static TickType_t now = UINT32_MAX - 1000u;
 void diag_test_enter_critical(void) { assert(!locked); locked = true; }
 void diag_test_exit_critical(void) { assert(locked); locked = false; }
@@ -228,13 +229,19 @@ static void test_health(void)
     char text[256];
     device_health_service_format_summary(&report, text, sizeof(text));
     assert(strstr(text, "DO1 unavailable") && strstr(text, "ANA_5V fault"));
+    rtu_fault = true;
+    device_health_service_get_report(&report);
+    assert(report.off_spec_reasons == ((287u << DEVICE_HEALTH_BOARD_FAULT_SHIFT) | (1u << 26)));
+    device_health_service_format_summary(&report, text, sizeof(text));
+    assert(strstr(text, "Modbus RTU degraded") && strstr(text, "ANA_5V fault"));
     updating = true;
     device_health_service_get_report(&report);
     assert(report.state == DEVICE_HEALTH_CHECK_FUNCTION);
     runtime_fault = true;
     device_health_service_get_report(&report);
     assert(report.state == DEVICE_HEALTH_FAILURE);
-    updating = runtime_fault = false;
+    assert(report.off_spec_reasons & DEVICE_HEALTH_REASON_RTU_DEGRADED);
+    updating = runtime_fault = rtu_fault = false;
     now += 2999;
     assert(board_diagnostics_health().faults == 287);
     ++now;
@@ -247,6 +254,12 @@ static void test_health(void)
     assert(report.state == DEVICE_HEALTH_MAINTENANCE_REQUIRED);
     g_adc_read_ok[5] = true;
     board_diagnostics_sample();
+    device_health_service_get_report(&report);
+    assert(report.state == DEVICE_HEALTH_NORMAL && !report.reasons);
+    rtu_fault = true;
+    device_health_service_get_report(&report);
+    assert(report.state == DEVICE_HEALTH_OFF_SPEC && report.reasons == (1u << 26));
+    rtu_fault = false;
     device_health_service_get_report(&report);
     assert(report.state == DEVICE_HEALTH_NORMAL && !report.reasons);
 }

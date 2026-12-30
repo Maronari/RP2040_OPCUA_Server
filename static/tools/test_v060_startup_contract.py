@@ -48,11 +48,12 @@ class StartupContractTests(unittest.TestCase):
             root,
             contract.public_inventory(contract.aggregate_v061_authorization_baseline_source(root)),
         )
-        contract.assert_v061_authorization_inventory(root, current)
+        contract.assert_v070_rtu_inventory(root, current)
 
     def test_v061_authorization_rejects_registration_drift(self):
         root = pathlib.Path(__file__).resolve().parents[2]
-        current = contract.public_inventory(contract.aggregate_current_source(root))
+        current = contract.public_inventory(contract.restore_pre_rtu_inventory(contract.aggregate_current_source(root)))
+        contract.assert_v061_authorization_inventory(root, current)
         changed = deepcopy(current)
         changed['node_and_browse_calls'].append('UA_NODEID_STRING(1, "Unexpected")')
         with self.assertRaises(SystemExit):

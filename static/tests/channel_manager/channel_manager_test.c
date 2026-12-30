@@ -223,11 +223,47 @@ static void test_write_dispatch(void)
            CHANNEL_MANAGER_WRITE_RESULT_READ_ONLY);
 }
 
+static unsigned pending_calls, observations;
+
+static telemetry_driver_result_t read_pending(telemetry_channel_t *channel, uint32_t now)
+{
+    ++pending_calls;
+    channel->runtime.value.f32 = 77;
+    channel->runtime.last_update_ms = now;
+    return TELEMETRY_DRIVER_RESULT_PENDING;
+}
+
+static void observe(size_t index, const telemetry_channel_t *channel)
+{
+    (void)index;
+    (void)channel;
+    ++observations;
+}
+
+static void test_pending_releases_without_publishing(void)
+{
+    static const telemetry_driver_vtbl_t driver = {.read = read_pending};
+    telemetry_channel_t channel = make_channel("wait", "Wait", &driver);
+    telemetry_channel_snapshot_t snapshot;
+    assert(channel_manager_reset());
+    assert(channel_manager_register(&channel, NULL));
+    assert(channel_manager_poll_all_observed(1, observe));
+    assert(channel_manager_poll_all_observed(2, observe));
+    assert(pending_calls == 2 && !observations);
+    assert(channel_manager_copy_snapshot_by_index(0, &snapshot));
+    const telemetry_channel_runtime_t *r = &snapshot.channel.runtime;
+    assert(!r->sample_count && !r->error_count && !r->last_update_ms && !r->value.f32);
+    assert(r->source_timestamp_unix_us == TELEMETRY_CHANNEL_SOURCE_TIMESTAMP_INVALID);
+    assert(r->quality == SERVICE_QUALITY_UNCERTAIN);
+    assert(channel_manager_reset());
+}
+
 int main(void)
 {
     test_owned_metadata_and_snapshot_copy();
     test_capacity_and_stale_operation();
     test_config_registration_and_poll_publication();
     test_write_dispatch();
+    test_pending_releases_without_publishing();
     return 0;
 }

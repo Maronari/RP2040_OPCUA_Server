@@ -13,22 +13,13 @@
 
 #include <stdint.h>
 
-/**
- * @brief `schema_version` value every currently-written config record and
- * JSON export/import document is stamped with.
- *
- * Unlike `CONFIG_STORE_SLOT_HEADER_VERSION` (the header's own struct-layout
- * version), this identifies the *payload's* shape and is the key
- * `config_compat_decode_versioned()`'s migration-function table
- * (`services/config_compat.h`) dispatches on. Bump this whenever the
- * `device_profile_config_t`/JSON schema changes in a way that table needs to
- * recognize and either migrate or reject; add the new value as a table entry
- * rather than repurposing this one, so a firmware image can still tell an
- * old record apart from the new shape. `config_export_service.c`'s JSON
- * `schemaVersion` field and `config_validate_service.c`'s import-time schema
- * check both source from this same constant rather than a separate literal.
- */
+/* Base profiles and frozen legacy layouts retain schema 1. The RTU
+ * extension is present only for profiles with a mapping table. The
+ * compatibility node advertises the highest installed decoder. */
 #define CONFIG_STORE_SCHEMA_VERSION_CURRENT 1u
+#define CONFIG_STORE_SCHEMA_VERSION_RTU 2u
+#define CONFIG_PROFILE_EXPORT_CAPACITY 24576u
+
 /** @deprecated Prior name for `CONFIG_STORE_SCHEMA_VERSION_CURRENT`; kept as
  * an alias so call sites outside this release's schema-versioning work keep
  * compiling unchanged. New code should reference

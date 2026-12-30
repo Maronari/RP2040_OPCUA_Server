@@ -13,12 +13,20 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from verify_channel_model import (  # noqa: E402
     channel_value_type_expectations,
     distinct_scalar_value,
+    parse_channel_status,
     parse_channel_value_type,
     validate_requested_evidence,
 )
 
 
 class VerifyChannelModelTests(unittest.TestCase):
+    def test_exact_status(self) -> None:
+        for status in ("Good", "Uncertain", "BadNotConnected"):
+            self.assertEqual(parse_channel_status("point=" + status), ("point", status))
+        for bad in ("=Good", "x", "point=Bad", "point=0"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                parse_channel_status(bad)
+
     def test_exact_type_parser_accepts_supported_type(self) -> None:
         self.assertEqual(
             parse_channel_value_type("channel.counter=UInt64"),

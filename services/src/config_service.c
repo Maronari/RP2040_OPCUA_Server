@@ -69,6 +69,11 @@ typedef union
 {
     uint8_t payload[sizeof(device_profile_config_t)];
     device_profile_config_t config;
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    /* Decoding is complete before runtime apply. No further decode can run
+     * until this transaction commits or restores the previous bank. */
+    telemetry_channel_runtime_t rollback_samples[MODBUS_RTU_POINTS];
+#endif
 } config_service_persisted_scratch_t;
 
 /**
@@ -104,6 +109,69 @@ static uint32_t g_staged_revision = 0u;
 static config_service_runtime_apply_fn g_runtime_apply_callback;
 static config_service_restart_fn g_restart_callback;
 static bool g_transaction_active;
+
+#if FIRMWARE_ENABLE_MODBUS_RTU
+static uint32_t g_acquisition_revision;
+
+uint32_t config_service_get_acquisition_revision(void)
+{
+    taskENTER_CRITICAL();
+    const uint32_t revision = g_acquisition_revision;
+    taskEXIT_CRITICAL();
+    return revision;
+}
+
+static uint32_t mix_source(uint32_t hash, const void *data, size_t length)
+{
+    const uint8_t *bytes = data;
+    for (size_t i = 0; i < length; ++i)
+        hash = (hash ^ bytes[i]) * 16777619u;
+    return hash;
+}
+
+/* Reconstruct from the committed profile, including on the first boot
+ * after promotion. Hash only source fields, never padding or periods. */
+static uint32_t history_source_locked(const char *id)
+{
+    const device_profile_config_t *cfg = &g_running_config;
+    for (size_t i = 0; i < PLATFORM_CHANNEL_LIMIT; ++i)
+    {
+        const config_channel_definition_t *c = &cfg->channels[i];
+        if (!c->in_use || c->driver_id != CONFIG_CHANNEL_DRIVER_MODBUS_RTU ||
+            c->source_index >= MODBUS_RTU_POINTS || strncmp(id, c->id, sizeof(c->id)))
+            continue;
+        const modbus_rtu_config_t *bus = &cfg->modbus_rtu;
+        uint32_t hash = mix_source(2166136261u, bus, offsetof(modbus_rtu_config_t, points));
+        hash = mix_source(hash, &c->source_index, sizeof(c->source_index));
+        hash = mix_source(hash, &bus->points[c->source_index], sizeof(bus->points[0]));
+        hash = mix_source(hash, &c->settings.scale, sizeof(c->settings.scale));
+        hash = mix_source(hash, &c->settings.offset, sizeof(c->settings.offset));
+        return hash ? hash : 1u;
+    }
+    return 0;
+}
+
+uint32_t config_service_history_source(const char *id)
+{
+    taskENTER_CRITICAL();
+    const uint32_t source = id && g_config_state ? history_source_locked(id) : 0;
+    taskEXIT_CRITICAL();
+    return source;
+}
+
+telemetry_channel_runtime_t *config_service_rollback_samples(void)
+{
+    return g_config_state->persisted.rollback_samples;
+}
+
+bool config_service_transaction_active(void)
+{
+    taskENTER_CRITICAL();
+    const bool active = g_transaction_active;
+    taskEXIT_CRITICAL();
+    return active;
+}
+#endif
 
 /**
  * @brief Attempts to acquire the single-flight apply-transaction lock.
@@ -176,7 +244,19 @@ static void config_service_clear_stale_channel_state(const device_profile_config
         }
 
         if (matched == NULL || matched->driver_id != prev_channel->driver_id ||
-            matched->value_type != prev_channel->value_type)
+            matched->value_type != prev_channel->value_type
+#if FIRMWARE_ENABLE_MODBUS_RTU
+            || (matched->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU &&
+                (matched->source_index != prev_channel->source_index ||
+                 matched->settings.scale != prev_channel->settings.scale ||
+                 matched->settings.offset != prev_channel->settings.offset ||
+                 memcmp(&new_config->modbus_rtu, &previous_config->modbus_rtu,
+                        offsetof(modbus_rtu_config_t, points)) ||
+                 memcmp(&new_config->modbus_rtu.points[matched->source_index],
+                        &previous_config->modbus_rtu.points[prev_channel->source_index],
+                        sizeof(modbus_rtu_mapping_t))))
+#endif
+        )
         {
             (void)history_service_clear_channel(prev_channel->id);
             (void)alarm_service_clear_channel(prev_channel->id);
@@ -698,22 +778,8 @@ static void config_service_normalize(device_profile_config_t *config)
     config_service_apply_runtime_identity(config);
 }
 
-/* Loads the current-schema config-store slot pair (RUNNING, transparently
- * falling back to LAST_KNOWN_GOOD); @p defaults seeds running/staged/default
- * state for a device with no committed record yet (first boot) and remains
- * in place if the persisted record is missing or fails validation. There is
- * no on-Flash record older than the current config-store schema this
- * firmware still reads: no device this project ships was ever, or will ever
- * be, field-upgraded from a pre-transactional-config firmware image -- see
- * docs/known_limits.md. */
-bool config_service_init(const device_profile_config_t *defaults)
+static bool config_service_reset_state(const device_profile_config_t *defaults)
 {
-#if !RP2_BENCHMARK_PROFILE_ENABLED
-    bool persisted_requires_migration = false;
-    bool loaded_persisted_record = false;
-    config_transaction_recovery_state_t recovery_state;
-#endif
-
 #if defined(RP2_BOARD_PSRAM_CS_PIN)
     if (g_config_state == NULL)
     {
@@ -749,6 +815,63 @@ bool config_service_init(const device_profile_config_t *defaults)
         g_default_config_valid = true;
     }
 
+    return true;
+}
+
+#if !RP2_BENCHMARK_PROFILE_ENABLED
+static bool load_validated_profile(config_store_record_info_t *info, bool *requires_migration)
+{
+    size_t size = 0u;
+    memset(g_persisted_payload, 0, sizeof(g_persisted_payload));
+    return config_store_load_active(g_persisted_payload, sizeof(g_persisted_payload), &size, info) &&
+           info->payload_format == CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY &&
+           config_compat_decode_versioned(info->schema_version, g_persisted_payload, size,
+                                          &g_running_config, requires_migration) &&
+           config_validate_service_validate_candidate(&g_running_config, NULL, 0u) ==
+               CONFIG_VALIDATE_RESULT_OK;
+}
+
+/* Only EMPTY permits seeding compiled defaults. Never overwrite evidence
+ * of an interrupted recovery, corrupt record or incompatible schema. */
+static bool recover_boot_profile(bool *save_after_normalization)
+{
+    const config_transaction_recovery_state_t state = config_store_get_recovery_state();
+    if (state == CONFIG_TXN_RECOVERY_FATAL || state == CONFIG_TXN_RECOVERY_INDETERMINATE)
+        return false;
+
+    /* STAGED was never committed. An unconfirmed OTA boot must leave all
+     * persistent state untouched, including STAGED and LAST_KNOWN_GOOD. */
+    if (!ota_boot_window_is_unconfirmed())
+        (void)config_store_discard_staged();
+
+    config_store_record_info_t info = {0};
+    bool requires_migration = false;
+    if (!load_validated_profile(&info, &requires_migration))
+    {
+        if (state != CONFIG_TXN_RECOVERY_EMPTY ||
+            (ota_boot_window_is_unconfirmed() && !g_default_config_valid))
+            return false;
+        *save_after_normalization = g_default_config_valid;
+        return true;
+    }
+
+    /* Promote the selected fallback only after decoding and validating it. */
+    if (!ota_boot_window_is_unconfirmed() && state == CONFIG_TXN_RECOVERY_FALLBACK_REQUIRED &&
+        !config_store_recover_fallback_to_last_known_good(NULL))
+        return false;
+    g_staged_config = g_running_config;
+    g_running_revision = info.generation > 0u ? info.generation : 1u;
+    g_staged_revision = g_running_revision;
+    *save_after_normalization = requires_migration;
+    return true;
+}
+#endif
+
+bool config_service_init(const device_profile_config_t *defaults)
+{
+    if (!config_service_reset_state(defaults))
+        return false;
+
 #if RP2_BENCHMARK_PROFILE_ENABLED
     /* A benchmark image is intentionally independent of Flash configuration:
      * construct its declared workload in the service-owned allocations before
@@ -764,125 +887,34 @@ bool config_service_init(const device_profile_config_t *defaults)
         return false;
     }
 #else
-    /*
-     * v0.5.0 T4 reboot recovery: consult config_transaction_backend's (T3)
-     * boot-time classification before reading anything, and react per this
-     * frozen recovery-state-to-boot-decision mapping (T9's power-loss test
-     * harness tests against this exact mapping):
-     *
-     *   CONFIG_TXN_RECOVERY_EMPTY / _OK / _DEGRADED:
-     *       RUNNING (if any) is safe to use as-is; boot proceeds through the
-     *       normal config_store_load_active() path below, unchanged. A
-     *       leftover STAGED record -- a transaction that persisted its
-     *       staged copy but was never committed, e.g. a power loss between
-     *       config_store_stage_payload() and the driver-activation/verify
-     *       work in config_service_apply() -- is explicitly discarded here
-     *       as hygiene: boot on the existing RUNNING config exactly as if
-     *       that transaction had never started.
-     *   CONFIG_TXN_RECOVERY_FALLBACK_REQUIRED:
-     *       RUNNING is not usable but LAST_KNOWN_GOOD is -- self-heal by
-     *       promoting LAST_KNOWN_GOOD into RUNNING
-     *       (config_store_recover_fallback_to_last_known_good()) so this and
-     *       every later boot use the normal load_active() path below
-     *       without relying on its transparent per-read LAST_KNOWN_GOOD
-     *       fallback every single boot.
-     *   CONFIG_TXN_RECOVERY_INDETERMINATE / _FATAL:
-     *       Nothing usable and/or mutations are blocked backend-side; no
-     *       Flash write is attempted here. Boot falls through
-     *       config_store_load_active() (which will fail closed) to
-     *       @p defaults, exactly as when no persisted record exists at all.
-     *
-     * A transaction that reached commit (STAGED promoted to RUNNING) but
-     * whose driver activation/verify was interrupted by a power loss before
-     * config_service_apply() returned cannot be observed here at all: that
-     * in-flight state lives only in RAM for the duration of one live
-     * transaction. Such a reboot always collapses to the CONFIG_TXN_RECOVERY_OK
-     * case above (RUNNING already reflects the committed candidate) -- there
-     * is no partial activation state on Flash to recover, and none is
-     * needed.
-     */
-    recovery_state = config_store_get_recovery_state();
-    if (!ota_boot_window_is_unconfirmed())
-    {
-        (void)config_store_discard_staged();
-        if (recovery_state == CONFIG_TXN_RECOVERY_FALLBACK_REQUIRED)
-        {
-            (void)config_store_recover_fallback_to_last_known_good(NULL);
-        }
-    }
-
-    size_t persisted_payload_size = 0u;
-    config_store_record_info_t persisted_info = {0};
-    memset(g_persisted_payload, 0, sizeof(g_persisted_payload));
-    if (config_store_load_active(g_persisted_payload,
-                                 sizeof(g_persisted_payload),
-                                 &persisted_payload_size,
-                                 &persisted_info) &&
-        persisted_info.payload_format == CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY &&
-        config_compat_decode_versioned(persisted_info.schema_version,
-                                       g_persisted_payload,
-                                       persisted_payload_size,
-                                       &g_running_config,
-                                       &persisted_requires_migration) &&
-        config_validate_service_validate_candidate(&g_running_config, NULL, 0u) ==
-            CONFIG_VALIDATE_RESULT_OK)
-    {
-        g_staged_config = g_running_config;
-        g_running_revision = persisted_info.generation > 0u ? persisted_info.generation : 1u;
-        g_staged_revision = g_running_revision;
-        loaded_persisted_record = true;
-    }
-    if (ota_boot_window_is_unconfirmed() && !loaded_persisted_record &&
-        (recovery_state != CONFIG_TXN_RECOVERY_EMPTY || !g_default_config_valid))
-    {
+    bool save_after_normalization = false;
+    if (!recover_boot_profile(&save_after_normalization))
         return false;
-    }
 #endif
 
     config_service_normalize(&g_running_config);
     config_service_normalize(&g_staged_config);
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    g_acquisition_revision = g_running_revision;
+    if (g_running_config.modbus_rtu.baud &&
+        config_validate_service_validate_candidate(&g_running_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+        return false;
+#endif
     if (g_default_config_valid)
     {
         config_service_normalize(&g_default_config);
     }
 
 #if !RP2_BENCHMARK_PROFILE_ENABLED
-    /*
-     * Migration writes only to the alternate slot through the existing
-     * CRC/commit path.  A failed write leaves the v0.4.0 source slot active
-     * and the decoded known-good configuration remains usable for this boot.
-     */
-    if (persisted_requires_migration && !ota_boot_window_is_unconfirmed())
+    /* Both migration and first-boot seeding are best effort. A failed
+     * migration leaves the source slot intact. Before a real transaction
+     * config_service_ensure_running_persisted() retries a missing seed. */
+    if (save_after_normalization && !ota_boot_window_is_unconfirmed())
     {
         (void)config_store_save_payload(&g_running_config,
-                                        sizeof(g_running_config),
+                                        config_profile_size(&g_running_config),
                                         CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY,
-                                        CONFIG_STORE_SCHEMA_VERSION_OPAQUE_BINARY,
-                                        NULL);
-    }
-    else if (!loaded_persisted_record && g_default_config_valid && !ota_boot_window_is_unconfirmed())
-    {
-        /* No usable persisted record exists (a genuinely fresh device, or
-         * one whose only record failed decode/validate) -- persist the
-         * compiled defaults now running in RAM as RUNNING's first committed
-         * record, so config_transaction_backend_commit()'s promote-RUNNING-
-         * to-LAST_KNOWN_GOOD step (drivers/config_transaction_backend.c) has
-         * something to promote as early as possible, ideally before the
-         * very first real config_service_apply() transaction ever runs.
-         * Necessarily best-effort here: config_service_init() cannot fail
-         * the entire boot over one transient Flash write, so a failed write
-         * leaves this boot running on the in-RAM defaults, exactly as
-         * unpersisted as every prior release, until the guard below closes
-         * the gap for real. This is only ever a head start, never the sole
-         * guarantee -- config_service_ensure_running_persisted() (used by
-         * config_service_apply()/config_service_replace_and_save()) checks
-         * and retries this on every actual transaction attempt, so a
-         * failure here does not silently persist as a gap the way it would
-         * if this init()-time attempt were the only mechanism. */
-        (void)config_store_save_payload(&g_running_config,
-                                        sizeof(g_running_config),
-                                        CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY,
-                                        CONFIG_STORE_SCHEMA_VERSION_OPAQUE_BINARY,
+                                        config_profile_schema(&g_running_config),
                                         NULL);
     }
 #endif
@@ -955,9 +987,9 @@ static bool config_service_ensure_running_persisted(const device_profile_config_
     }
 
     return config_store_save_payload(current_running,
-                                     sizeof(*current_running),
+                                     config_profile_size(current_running),
                                      CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY,
-                                     CONFIG_STORE_SCHEMA_VERSION_OPAQUE_BINARY,
+                                     config_profile_schema(current_running),
                                      NULL);
 }
 
@@ -979,7 +1011,7 @@ bool config_service_apply(void)
     normalized_config = g_staged_config;
     runtime_apply = g_runtime_apply_callback;
     previous_running = g_running_config;
-    previous_revision = g_running_revision;
+    previous_revision = config_service_get_acquisition_revision();
     candidate_revision = g_running_revision + 1u;
     taskEXIT_CRITICAL();
 
@@ -1002,9 +1034,9 @@ bool config_service_apply(void)
      * call into the registered runtime-apply callback) -> commit/rollback.
      * The old activate-before-persist order must not survive this release. */
     if (!config_store_stage_payload(&normalized_config,
-                                    sizeof(normalized_config),
+                                    config_profile_size(&normalized_config),
                                     CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY,
-                                    CONFIG_STORE_SCHEMA_VERSION_OPAQUE_BINARY,
+                                    config_profile_schema(&normalized_config),
                                     NULL))
     {
         config_service_end_transaction();
@@ -1041,6 +1073,9 @@ bool config_service_apply(void)
     taskENTER_CRITICAL();
     g_running_config = normalized_config;
     g_running_revision = candidate_revision;
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    g_acquisition_revision = g_running_revision;
+#endif
     taskEXIT_CRITICAL();
 
     config_service_run_commit_extensions(&normalized_config, &previous_running);
@@ -1049,7 +1084,7 @@ bool config_service_apply(void)
     return true;
 }
 
-config_service_rollback_result_t config_service_rollback_running_to_last_known_good(void)
+static config_service_rollback_result_t rollback_running(void)
 {
     device_profile_config_t recovered_config;
     config_store_record_info_t info = {0};
@@ -1063,6 +1098,16 @@ config_service_rollback_result_t config_service_rollback_running_to_last_known_g
         return CONFIG_SERVICE_ROLLBACK_UNAVAILABLE;
     }
 
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    /* Verify an explicit rollback target before replacing a usable RUNNING. */
+    if (!config_store_load_last_known_good(g_persisted_payload, sizeof(g_persisted_payload),
+                                           &payload_size, &info) ||
+        info.payload_format != CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY ||
+        !config_compat_decode_versioned(info.schema_version, g_persisted_payload, payload_size,
+                                        &recovered_config, NULL) ||
+        config_validate_service_validate_candidate(&recovered_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+        return CONFIG_SERVICE_ROLLBACK_UNAVAILABLE;
+#endif
     if (!config_store_recover_fallback_to_last_known_good(NULL))
     {
         /* Nothing usable in LAST_KNOWN_GOOD -- Flash RUNNING is untouched,
@@ -1119,14 +1164,29 @@ config_service_rollback_result_t config_service_rollback_running_to_last_known_g
         return CONFIG_SERVICE_ROLLBACK_FLASH_CHANGED_INCOMPLETE;
     }
 
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    config_service_clear_stale_channel_state(&recovered_config, &g_running_config);
+#endif
     taskENTER_CRITICAL();
     g_running_config = recovered_config;
     g_staged_config = recovered_config;
     g_running_revision = recovered_revision;
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    g_acquisition_revision = g_running_revision;
+#endif
     g_staged_revision = g_running_revision;
     taskEXIT_CRITICAL();
 
     return CONFIG_SERVICE_ROLLBACK_OK;
+}
+
+config_service_rollback_result_t config_service_rollback_running_to_last_known_good(void)
+{
+    if (!config_service_begin_transaction())
+        return CONFIG_SERVICE_ROLLBACK_UNAVAILABLE;
+    const config_service_rollback_result_t result = rollback_running();
+    config_service_end_transaction();
+    return result;
 }
 
 bool config_service_set_timezone_offset_minutes(int16_t value)
@@ -1168,10 +1228,15 @@ bool config_service_set_asset_id(const char *value)
     memset(persisted_config.asset_id, 0, sizeof(persisted_config.asset_id));
     memcpy(persisted_config.asset_id, value, value_length + 1u);
 
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (persisted_config.modbus_rtu.baud &&
+        config_validate_service_validate_candidate(&persisted_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+        return false;
+#endif
     if (!config_store_save_payload(&persisted_config,
-                                   sizeof(persisted_config),
+                                   config_profile_size(&persisted_config),
                                    CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY,
-                                   CONFIG_STORE_SCHEMA_VERSION_OPAQUE_BINARY,
+                                   config_profile_schema(&persisted_config),
                                    NULL))
     {
         return false;
@@ -1338,6 +1403,49 @@ bool config_service_stage_copy_channel(size_t index, config_channel_definition_t
     return true;
 }
 
+#if FIRMWARE_ENABLE_MODBUS_RTU
+static bool edit_channel_slot(device_profile_config_t *config, size_t index,
+                              const config_channel_definition_t *channel)
+{
+    const config_channel_definition_t *old = &config->channels[index];
+    /* A slot edit cannot create/rebind a mapping. A clear releases it. */
+    if (channel->in_use && channel->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU &&
+        (!old->in_use || old->driver_id != channel->driver_id ||
+         old->source_index != channel->source_index))
+        return false;
+    if (old->in_use && old->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU &&
+        (!channel->in_use || channel->driver_id != old->driver_id))
+    {
+        if (old->source_index >= MODBUS_RTU_POINTS)
+            return false;
+        modbus_rtu_config_t *bus = &config->modbus_rtu;
+        memset(&bus->points[old->source_index], 0, sizeof(bus->points[0]));
+        unsigned i = 0;
+        while (i < MODBUS_RTU_POINTS && !bus->points[i].slave)
+            ++i;
+        if (i == MODBUS_RTU_POINTS)
+            memset(bus, 0, sizeof(*bus));
+    }
+    const uint32_t old_flags = old->flags;
+    config->channels[index] = *channel;
+    if (!channel->in_use || channel->driver_id != CONFIG_CHANNEL_DRIVER_MODBUS_RTU)
+        return true;
+    config_channel_definition_t *edit = &config->channels[index];
+    /* The legacy slot editor omits the type and flags when disabled. */
+    if (!edit->flags)
+    {
+        edit->value_type = TELEMETRY_CHANNEL_VALUE_DOUBLE;
+        edit->kind = TELEMETRY_CHANNEL_KIND_ANALOG;
+        edit->flags = old_flags;
+    }
+    if (edit->settings.enabled)
+        edit->flags |= TELEMETRY_CHANNEL_FLAG_ENABLED;
+    else
+        edit->flags &= ~TELEMETRY_CHANNEL_FLAG_ENABLED;
+    return true;
+}
+#endif
+
 bool config_service_stage_set_channel(size_t index, const config_channel_definition_t *channel)
 {
     device_profile_config_t updated_config;
@@ -1352,8 +1460,23 @@ bool config_service_stage_set_channel(size_t index, const config_channel_definit
     updated_config = g_staged_config;
     taskEXIT_CRITICAL();
 
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (!edit_channel_slot(&updated_config, index, channel))
+        return false;
+    /* SetChannelConfig cannot supply the catalog type for a new local
+     * slot. Resolve those defaults before validating the mixed profile. */
+    const bool resolve_defaults = channel->in_use && channel->driver_id != CONFIG_CHANNEL_DRIVER_MODBUS_RTU && !channel->flags;
+    if (resolve_defaults)
+        config_service_normalize_channel(&updated_config.channels[index], index);
+    if (updated_config.modbus_rtu.baud &&
+        config_validate_service_validate_candidate(&updated_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+        return false;
+    if (!resolve_defaults)
+        config_service_normalize_channel(&updated_config.channels[index], index);
+#else
     updated_config.channels[index] = *channel;
     config_service_normalize_channel(&updated_config.channels[index], index);
+#endif
 
     taskENTER_CRITICAL();
     g_staged_config = updated_config;
@@ -1386,6 +1509,14 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
         return false;
     }
 
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (config->modbus_rtu.baud &&
+        config_validate_service_validate_candidate(config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+    {
+        config_service_end_transaction();
+        return false;
+    }
+#endif
     normalized_config = *config;
     config_service_normalize(&normalized_config);
 
@@ -1398,7 +1529,7 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
 
     taskENTER_CRITICAL();
     previous_running = g_running_config;
-    previous_revision = g_running_revision;
+    previous_revision = config_service_get_acquisition_revision();
     runtime_apply = g_runtime_apply_callback;
     candidate_revision = g_running_revision + 1u;
     taskEXIT_CRITICAL();
@@ -1413,9 +1544,9 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
      * commit/rollback. This function's old activate-before-persist order
      * must not survive this release. */
     if (!config_store_stage_payload(&normalized_config,
-                                    sizeof(normalized_config),
+                                    config_profile_size(&normalized_config),
                                     CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY,
-                                    CONFIG_STORE_SCHEMA_VERSION_OPAQUE_BINARY,
+                                    config_profile_schema(&normalized_config),
                                     NULL))
     {
         config_service_end_transaction();
@@ -1456,6 +1587,9 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
         taskENTER_CRITICAL();
         g_running_config = normalized_config;
         g_running_revision = candidate_revision;
+#if FIRMWARE_ENABLE_MODBUS_RTU
+        g_acquisition_revision = g_running_revision;
+#endif
         taskEXIT_CRITICAL();
 
         config_service_run_commit_extensions(&normalized_config, &previous_running);
@@ -1498,6 +1632,10 @@ bool config_service_save(void)
     taskEXIT_CRITICAL();
 
     config_service_normalize(&normalized_config);
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (config_validate_service_validate_candidate(&normalized_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+        return false;
+#endif
 
     taskENTER_CRITICAL();
     g_staged_config = normalized_config;
@@ -1505,8 +1643,8 @@ bool config_service_save(void)
     taskEXIT_CRITICAL();
 
     return config_store_save_payload(&normalized_config,
-                                     sizeof(normalized_config),
+                                     config_profile_size(&normalized_config),
                                      CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY,
-                                     CONFIG_STORE_SCHEMA_VERSION_OPAQUE_BINARY,
+                                     config_profile_schema(&normalized_config),
                                      NULL);
 }

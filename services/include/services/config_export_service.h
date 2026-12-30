@@ -24,6 +24,12 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include "services/config_service.h"
+bool config_export_service_write_slot_json(size_t index, const config_channel_definition_t *channel,
+                                           const char *driver, char *buffer, size_t capacity);
+#if FIRMWARE_ENABLE_MODBUS_RTU
+bool config_export_service_profile_fits(const device_profile_config_t *config);
+#endif
 
 /**
  * @brief Serializes the current running configuration

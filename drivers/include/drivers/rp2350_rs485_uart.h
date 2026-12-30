@@ -44,6 +44,16 @@
 
 #include "drivers/uart_transport.h"
 
+#define RP2350_RS485_CAPACITY 64u
+#define RP2350_RS485_TX_LIMIT_US 15000u
+
+typedef enum
+{
+    RS485_NONE = 0,
+    RS485_EVEN = 1,
+    RS485_ODD = 2
+} rp2350_rs485_parity_t;
+
 /** @brief Pin/peripheral/baud-rate binding for one RP2350 hardware UART used as a half-duplex RS-485 transport. */
 typedef struct
 {
@@ -52,22 +62,38 @@ typedef struct
     uint8_t rx_gpio;
     uint8_t de_re_gpio;
     uint32_t baudrate_hz;
+    rp2350_rs485_parity_t parity;
+    uint8_t stop_bits; /* Zero with NONE preserves the legacy raw 8N1 initializer. */
 } rp2350_rs485_uart_config_t;
 
-/** @brief Per-instance storage for one bound RP2350 RS-485 UART bus. Zero-initialize before use. */
+/** Caller-owned internal SRAM until deinit. One serialized task owner and
+ * two IRQs on the same core. Never copy or relocate a live instance. */
 typedef struct
 {
     rp2350_rs485_uart_config_t config;
+    unsigned alarm;
+    uint64_t deadline_us;
+    uint64_t next_irq_us;
+    uint64_t rx_origin_us;
+    volatile uint64_t finished_us;
+    volatile uart_bus_tx_t tx;
+    uint8_t sending[RP2350_RS485_CAPACITY];
+    uint8_t length, sent;
+    volatile uint8_t head, tail;
+    volatile bool lost;
+    uint8_t bytes[RP2350_RS485_CAPACITY];
+    uint32_t offsets_us[RP2350_RS485_CAPACITY];
 } rp2350_rs485_uart_state_t;
 
 /**
  * @brief Bind @p state to @p config: initializes the hardware_uart
- *        peripheral (8N1), configures TX/RX pins for UART function, and
+ *        peripheral, configures TX/RX pins for UART function, and
  *        drives the DE/RE GPIO to its safe receive level (0).
- * @return true on success; false for @p uart_instance > 1 or NULL
- *         arguments.
+ * @return false on invalid format, occupied resources or setup failure.
+ * A failed or aborted TX requires deinit/init before reuse.
  */
 bool rp2350_rs485_uart_init(rp2350_rs485_uart_state_t *state, const rp2350_rs485_uart_config_t *config);
+void rp2350_rs485_uart_deinit(rp2350_rs485_uart_state_t *state);
 
 /**
  * @brief uart_bus_vtbl_t populated with this file's write/read

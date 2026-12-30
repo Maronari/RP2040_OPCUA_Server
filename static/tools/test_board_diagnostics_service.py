@@ -20,7 +20,7 @@ def main() -> int:
         executable = pathlib.Path(directory) / "board_diagnostics_service_test.exe"
         command = [
             args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
-            "-DFIRMWARE_INDUSTRIAL_SUPERVISION=1",
+            "-DFIRMWARE_INDUSTRIAL_SUPERVISION=1", "-DFIRMWARE_ENABLE_MODBUS_RTU=1",
             f"-I{test_dir}",
             f"-I{test_dir.parent / 'diag_service'}",
             f"-I{root / 'ota/include'}",

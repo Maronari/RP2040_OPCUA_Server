@@ -77,6 +77,9 @@ target_include_directories(FIRMWARE_SERVICES PRIVATE
 
 ota_layout_apply_to_target(FIRMWARE_SERVICES)
 
+if(FIRMWARE_ENABLE_MODBUS_RTU)
+    target_compile_definitions(FIRMWARE_SERVICES PRIVATE CONFIG_RTU_HW_REVISION="${PICO_BOARD}/${WIZNET_CHIP}")
+endif()
 target_compile_definitions(FIRMWARE_SERVICES PUBLIC
         MBEDTLS_USER_CONFIG_FILE="ssl_config.h"
         )

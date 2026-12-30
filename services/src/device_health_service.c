@@ -29,6 +29,9 @@
 #include "services/firmware_update_service.h"
 #include "pico.h"
 #include "ua_port_alloc.h"
+#if FIRMWARE_ENABLE_MODBUS_RTU
+#include "services/sensor_manager.h"
+#endif
 #ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
 #include "services/board_diagnostics_service.h"
 _Static_assert(BOARD_SIGNAL_COUNT == 9, "DeviceHealth reason mask layout");
@@ -145,6 +148,10 @@ void device_health_service_get_report(device_health_report_t *out_report)
     out_report->last_fault_code = system.last_fault_code;
     out_report->failure_reasons = failure_reasons;
     out_report->check_function_reasons = check_function_reasons;
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (sensor_manager_rtu_degraded())
+        off_spec_reasons |= DEVICE_HEALTH_REASON_RTU_DEGRADED;
+#endif
     out_report->off_spec_reasons = off_spec_reasons;
     out_report->maintenance_required_reasons = maintenance_required_reasons;
     out_report->reasons = failure_reasons | check_function_reasons |
@@ -281,5 +288,9 @@ void device_health_service_format_summary(const device_health_report_t *report,
             device_health_append_reason(buffer, buffer_size, reason);
         }
     }
+#endif
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (report->reasons & DEVICE_HEALTH_REASON_RTU_DEGRADED)
+        device_health_append_reason(buffer, buffer_size, "Modbus RTU degraded");
 #endif
 }

@@ -1098,7 +1098,7 @@ UA_StatusCode model_set_network_config(UA_Server *server,
     return UA_STATUSCODE_GOOD;
 }
 
-void model_format_channel_config_json(size_t slot_index,
+bool model_format_channel_config_json(size_t slot_index,
                                              const config_channel_definition_t *channel,
                                              char *buffer,
                                              size_t buffer_size)
@@ -1107,47 +1107,30 @@ void model_format_channel_config_json(size_t slot_index,
 
     if (buffer == NULL || buffer_size == 0u)
     {
-        return;
+        return false;
     }
 
     if (channel == NULL || channel->in_use == 0u)
     {
-        (void)snprintf(buffer,
+        const int length = snprintf(buffer,
                        buffer_size,
                        "{\"slot\":%u,\"inUse\":false}",
                        (unsigned)slot_index);
-        return;
+        return length >= 0 && (size_t)length < buffer_size;
     }
 
     driver = driver_catalog_get_by_id(channel->driver_id);
-    (void)snprintf(buffer,
-                   buffer_size,
-                   "{\"slot\":%u,\"inUse\":true,\"enabled\":%s,\"driverId\":%u,\"driver\":\"%s\",\"sourceIndex\":%u,\"sourceFlags\":%u,\"id\":\"%s\",\"name\":\"%s\",\"unit\":\"%s\",\"samplePeriodMs\":%u,\"publishPeriodMs\":%u,\"historyIntervalMs\":%u,\"scale\":%.6f,\"offset\":%.6f,\"warningThreshold\":%.6f,\"criticalThreshold\":%.6f}",
-                   (unsigned)slot_index,
-                   channel->settings.enabled ? "true" : "false",
-                   (unsigned)channel->driver_id,
-                   driver != NULL && driver->name != NULL ? driver->name : "unknown",
-                   (unsigned)channel->source_index,
-                   (unsigned)channel->source_flags,
-                   channel->id,
-                   channel->name,
-                   channel->unit,
-                   (unsigned)channel->settings.sample_period_ms,
-                   (unsigned)channel->settings.publish_period_ms,
-                   (unsigned)channel->settings.history_interval_ms,
-                   channel->settings.scale,
-                   channel->settings.offset,
-                   channel->settings.warning_threshold,
-                   channel->settings.critical_threshold);
+    return config_export_service_write_slot_json(slot_index, channel,
+        driver && driver->name ? driver->name : "unknown", buffer, buffer_size);
 }
 
-void model_format_driver_catalog_json(char *buffer, size_t buffer_size)
+bool model_format_driver_catalog_json(char *buffer, size_t buffer_size)
 {
     size_t offset = 0u;
 
     if (buffer == NULL || buffer_size == 0u)
     {
-        return;
+        return false;
     }
 
     offset += (size_t)snprintf(buffer + offset, buffer_size - offset, "[");
@@ -1165,20 +1148,14 @@ void model_format_driver_catalog_json(char *buffer, size_t buffer_size)
 
         if (written < 0)
         {
-            break;
+            return false;
         }
 
         offset += (size_t)written;
     }
 
-    if (offset < buffer_size)
-    {
-        (void)snprintf(buffer + offset, buffer_size - offset, "]");
-    }
-    else
-    {
-        buffer[buffer_size - 1u] = '\0';
-    }
+    return offset < buffer_size && buffer_size - offset >= 2u &&
+           snprintf(buffer + offset, buffer_size - offset, "]") == 1;
 }
 
 UA_StatusCode model_get_channel_config(UA_Server *server,
@@ -1224,7 +1201,8 @@ UA_StatusCode model_get_channel_config(UA_Server *server,
         return UA_STATUSCODE_BADOUTOFRANGE;
     }
 
-    model_format_channel_config_json((size_t)slot_index, &channel, payload, sizeof(payload));
+    if (!model_format_channel_config_json((size_t)slot_index, &channel, payload, sizeof(payload)))
+        return UA_STATUSCODE_BADENCODINGLIMITSEXCEEDED;
     if (output_size == 0u || output == NULL)
     {
         return UA_STATUSCODE_BADINTERNALERROR;
@@ -1373,6 +1351,9 @@ static const char *model_driver_resource_type_to_string(driver_catalog_resource_
     case DRIVER_CATALOG_RESOURCE_MAX22190_CHANNEL: return "max22190_channel";
     case DRIVER_CATALOG_RESOURCE_IPS2050_CHANNEL: return "ips2050_channel";
     case DRIVER_CATALOG_RESOURCE_UIC_CHANNEL: return "uic_channel";
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    case DRIVER_CATALOG_RESOURCE_UART_PERIPHERAL: return "uart_peripheral";
+#endif
     case DRIVER_CATALOG_RESOURCE_NONE:
     default: return "none";
     }
@@ -1474,7 +1455,8 @@ UA_StatusCode model_list_drivers(UA_Server *server,
         return status;
     }
 
-    model_format_driver_catalog_json(payload, sizeof(payload));
+    if (!model_format_driver_catalog_json(payload, sizeof(payload)))
+        return UA_STATUSCODE_BADENCODINGLIMITSEXCEEDED;
     model_set_string_method_output(output_size, output, payload);
     return UA_STATUSCODE_GOOD;
 }

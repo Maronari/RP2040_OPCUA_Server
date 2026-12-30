@@ -110,13 +110,12 @@ bool config_store_get_active_info(config_store_record_info_t *out_info)
     return true;
 }
 
-bool config_store_load_active(void *buffer, size_t buffer_size, size_t *out_payload_size, config_store_record_info_t *out_info)
+static bool read_role(config_transaction_backend_t *backend, config_txn_role_t role, void *buffer,
+                      size_t buffer_size, size_t *out_payload_size, config_store_record_info_t *out_info)
 {
-    config_transaction_backend_t *backend = config_store_backend();
-    config_txn_role_t role;
     config_transaction_record_info_t txn_info;
 
-    if (buffer == NULL || buffer_size == 0u || !config_store_select_read_role(backend, &role))
+    if (buffer == NULL || buffer_size == 0u)
     {
         return false;
     }
@@ -130,6 +129,21 @@ bool config_store_load_active(void *buffer, size_t buffer_size, size_t *out_payl
     }
     return true;
 }
+
+bool config_store_load_active(void *buffer, size_t buffer_size, size_t *out_payload_size, config_store_record_info_t *out_info)
+{
+    config_transaction_backend_t *backend = config_store_backend();
+    config_txn_role_t role;
+    return config_store_select_read_role(backend, &role) &&
+           read_role(backend, role, buffer, buffer_size, out_payload_size, out_info);
+}
+
+#if FIRMWARE_ENABLE_MODBUS_RTU
+bool config_store_load_last_known_good(void *buffer, size_t capacity, size_t *size, config_store_record_info_t *info)
+{
+    return read_role(config_store_backend(), CONFIG_TXN_ROLE_LAST_KNOWN_GOOD, buffer, capacity, size, info);
+}
+#endif
 
 /* Stage-then-immediately-commit: preserves the pre-v0.5.0 "write always
  * becomes the new active record" contract every existing caller depends on.

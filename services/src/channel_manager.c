@@ -373,6 +373,10 @@ bool channel_manager_register(const telemetry_channel_t *channel,
     g_slots[free_index].channel.metadata.unit = g_slots[free_index].unit;
     g_slots[free_index].channel.runtime.source_timestamp_unix_us = TELEMETRY_CHANNEL_SOURCE_TIMESTAMP_INVALID;
     g_slots[free_index].channel.runtime.quality = SERVICE_QUALITY_UNCERTAIN;
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (channel->driver && channel->driver->asynchronous)
+        g_slots[free_index].channel.runtime.quality = SERVICE_QUALITY_BAD;
+#endif
     g_slots[free_index].generation++;
     if (g_slots[free_index].generation == 0u)
     {
@@ -437,6 +441,11 @@ bool channel_manager_update_settings(const char *id, const telemetry_channel_set
     }
     taskENTER_CRITICAL();
     found = find_slot_by_id_locked(id, &index);
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    /* A changed schedule must go through bank preparation and handover. */
+    if (found && g_slots[index].channel.driver && g_slots[index].channel.driver->asynchronous)
+        found = false;
+#endif
     if (found)
     {
         g_slots[index].channel.settings = *settings;
@@ -640,7 +649,38 @@ void channel_manager_release_driver_operation(const channel_manager_driver_opera
     taskEXIT_CRITICAL();
 }
 
-bool channel_manager_poll_all_observed(uint32_t now_ms, channel_manager_sample_observer_t observer)
+static bool matches_poll(const telemetry_channel_t *channel, const void *async_context)
+{
+    if (!channel->settings.enabled || !channel->driver || !channel->driver->read)
+        return false;
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    return channel->driver->asynchronous == (async_context != NULL) &&
+           (!async_context || channel->driver_context == async_context);
+#else
+    (void)async_context;
+    return true;
+#endif
+}
+
+static void stamp_sample(telemetry_channel_runtime_t *runtime, uint32_t now_ms, bool asynchronous)
+{
+    uint64_t utc = TELEMETRY_CHANNEL_SOURCE_TIMESTAMP_INVALID;
+    (void)time_service_get_utc_time_us(&utc);
+    /* Asynchronous drivers provide the acquisition tick. An unavailable
+     * UTC clock must remain unavailable even for a delayed reply. */
+    if (!asynchronous)
+        runtime->last_update_ms = now_ms;
+    else if (utc != TELEMETRY_CHANNEL_SOURCE_TIMESTAMP_INVALID)
+    {
+        const uint64_t delay = (uint64_t)(now_ms - runtime->last_update_ms) * 1000u;
+        utc = utc >= delay ? utc - delay : TELEMETRY_CHANNEL_SOURCE_TIMESTAMP_INVALID;
+    }
+    runtime->source_timestamp_unix_us = utc;
+    ++runtime->sample_count;
+    runtime->quality = SERVICE_QUALITY_GOOD;
+}
+
+static bool poll_matching(uint32_t now_ms, channel_manager_sample_observer_t observer, void *async_context)
 {
     bool all_ok = true;
 
@@ -658,15 +698,25 @@ bool channel_manager_poll_all_observed(uint32_t now_ms, channel_manager_sample_o
         {
             continue;
         }
-        if (!operation.snapshot.channel.settings.enabled || operation.snapshot.channel.driver == NULL ||
-            operation.snapshot.channel.driver->read == NULL)
+        if (!matches_poll(&operation.snapshot.channel, async_context))
         {
             channel_manager_release_driver_operation(&operation);
             continue;
         }
-
         /* The driver executes without the registry critical section held. */
         result = operation.snapshot.channel.driver->read(&operation.snapshot.channel, now_ms);
+        if (result == TELEMETRY_DRIVER_RESULT_PENDING)
+        {
+            channel_manager_release_driver_operation(&operation);
+            continue;
+        }
+#if FIRMWARE_ENABLE_MODBUS_RTU
+        if (result == TELEMETRY_DRIVER_RESULT_STALE)
+        {
+            operation.snapshot.channel.runtime.quality = SERVICE_QUALITY_UNCERTAIN;
+        }
+        else
+#endif
         if (result != TELEMETRY_DRIVER_RESULT_OK)
         {
             ++operation.snapshot.channel.runtime.error_count;
@@ -675,13 +725,7 @@ bool channel_manager_poll_all_observed(uint32_t now_ms, channel_manager_sample_o
         }
         else
         {
-            uint64_t source_timestamp = TELEMETRY_CHANNEL_SOURCE_TIMESTAMP_INVALID;
-
-            (void)time_service_get_utc_time_us(&source_timestamp);
-            operation.snapshot.channel.runtime.source_timestamp_unix_us = source_timestamp;
-            operation.snapshot.channel.runtime.last_update_ms = now_ms;
-            ++operation.snapshot.channel.runtime.sample_count;
-            operation.snapshot.channel.runtime.quality = SERVICE_QUALITY_GOOD;
+            stamp_sample(&operation.snapshot.channel.runtime, now_ms, async_context != NULL);
         }
         if (!channel_manager_publish_driver_operation(&operation))
         {
@@ -697,6 +741,18 @@ bool channel_manager_poll_all_observed(uint32_t now_ms, channel_manager_sample_o
     }
     return all_ok;
 }
+
+bool channel_manager_poll_all_observed(uint32_t now_ms, channel_manager_sample_observer_t observer)
+{
+    return poll_matching(now_ms, observer, NULL);
+}
+
+#if FIRMWARE_ENABLE_MODBUS_RTU
+bool channel_manager_poll_async(void *context, uint32_t now_ms, channel_manager_sample_observer_t observer)
+{
+    return context && poll_matching(now_ms, observer, context);
+}
+#endif
 
 bool channel_manager_poll_all(uint32_t now_ms)
 {

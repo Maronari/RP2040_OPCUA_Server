@@ -209,6 +209,23 @@
         "flags": ["enabled"]
       },
       "capabilities": ["start", "stop", "read", "write"]
+    },
+    {
+      "driverId": 11,
+      "name": "modbus_rtu",
+      "wiring": "Industrial isolated half-duplex RS-485 on UART1, TX GPIO36, RX GPIO37, DE/RE GPIO38. One read-only master on the shared bus.",
+      "connectionConstraints": {
+        "sourceIndex": {"min": 0, "max": 7, "note": "Unique mapping index. Requires an explicit FC03 or FC04 mapping and a shared serial configuration."},
+        "sourceFlags": {"allowed": [0]}
+      },
+      "defaultChannelTemplate": {
+        "kind": "analog",
+        "valueType": "double",
+        "unit": "",
+        "flags": ["enabled"],
+        "samplePeriodMs": 2000
+      },
+      "capabilities": ["start", "stop", "read"]
     }
   ]
 }

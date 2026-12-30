@@ -9,9 +9,8 @@ comparison" gate of docs/releases/v0.5.1-review-fixes.md.
 Expectations come from the build directory, never from the device:
 
 - FirmwareProfile == the build's FIRMWARE_DRIVER_PACK;
-- ConfigurationSchemaVersion == CONFIG_STORE_SCHEMA_VERSION_CURRENT in
-  services/include/services/config_wire.h, which the build's
-  config_export.json "schemaVersion" must also carry;
+- ConfigurationSchemaVersion advertises the highest supported schema.
+  The generated config_export.json has no RTU and keeps the base version;
 - HardwareRevision and Identification.SoftwareRevision == config_export.json;
 - SupportedDrivers == exactly the catalog entries whose
   FIRMWARE_ENABLE_NATIVE_*_DRIVER flag is ON in CMakeCache.txt (parsed from
@@ -76,7 +75,7 @@ def catalog_flags(source: str) -> dict[str, str]:
     names: dict[str, str] = {}
     flag = None
     for line in body.splitlines():
-        guard = re.match(r"\s*#if\s+(FIRMWARE_ENABLE_NATIVE_\w+)", line)
+        guard = re.match(r"\s*#if\s+(FIRMWARE_ENABLE_(?:NATIVE_\w+|MODBUS_RTU))\s*$", line)
         if guard:
             flag = guard.group(1)
             continue
@@ -125,7 +124,7 @@ def expected_from_build(build_dir: Path, catalog_source: str, descriptors: dict,
         "firmwareProfile": cache["FIRMWARE_DRIVER_PACK"],
         "hardwareRevision": export["hwRevision"],
         "softwareRevision": export["fwRevision"],
-        "configurationSchemaVersion": schema,
+        "configurationSchemaVersion": 2 if "modbus_rtu" in drivers else schema,
         "drivers": drivers,
     }
 

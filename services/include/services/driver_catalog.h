@@ -29,7 +29,8 @@ typedef enum
     CONFIG_CHANNEL_DRIVER_MAX22190 = 7,
     CONFIG_CHANNEL_DRIVER_IPS2050 = 8,
     CONFIG_CHANNEL_DRIVER_UIC = 9,
-    CONFIG_CHANNEL_DRIVER_SYNTHETIC = 10
+    CONFIG_CHANNEL_DRIVER_SYNTHETIC = 10,
+    CONFIG_CHANNEL_DRIVER_MODBUS_RTU = 11
 } config_channel_driver_id_t;
 
 /** @brief Bitmask helper: the single bit representing a telemetry_channel_value_type_t in a driver_catalog_entry_t::supported_value_types mask. */
@@ -59,7 +60,8 @@ typedef enum
     /** @brief One protected output. Additional GPIO claims cover its command, fault and shared enable pins. */
     DRIVER_CATALOG_RESOURCE_IPS2050_CHANNEL,
     /** @brief One UIC universal-input channel (v0.5.1 Phase 1, UIC0-UIC3); exclusive per channel index (0-3), regardless of the channel's configured mode (digital input/pulse count/frequency/period all bind the same physical GPIO40..GPIO43 pin) -- see drivers/include/drivers/uic_driver.h. */
-    DRIVER_CATALOG_RESOURCE_UIC_CHANNEL
+    DRIVER_CATALOG_RESOURCE_UIC_CHANNEL,
+    DRIVER_CATALOG_RESOURCE_UART_PERIPHERAL
 } driver_catalog_resource_type_t;
 
 /** @brief Upper bound on driver_catalog_get_resource_claims() output per channel; sizes caller-side claim arrays. */
@@ -80,6 +82,9 @@ typedef struct
     driver_catalog_resource_type_t type;
     uint8_t index;
     bool shared;
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    uint8_t shared_owner; /* restrict sharing to this driver when nonzero */
+#endif
 } driver_catalog_resource_claim_t;
 
 /**

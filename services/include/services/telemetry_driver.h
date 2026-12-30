@@ -48,7 +48,9 @@ typedef enum
      *  (e.g. an analog output command beyond its range). The driver must
      *  reject it without touching hardware or runtime state -- never clamp
      *  and report success. */
-    TELEMETRY_DRIVER_RESULT_OUT_OF_RANGE
+    TELEMETRY_DRIVER_RESULT_OUT_OF_RANGE,
+    TELEMETRY_DRIVER_RESULT_PENDING = 8, /* no publication or error */
+    TELEMETRY_DRIVER_RESULT_STALE = 9 /* quality only, retain last sample */
 } telemetry_driver_result_t;
 
 /** @brief Bitmask a driver can report to declare which vtable operations it actually implements. */
@@ -88,6 +90,9 @@ typedef struct telemetry_driver_vtbl
     telemetry_driver_result_t (*configure)(telemetry_channel_t *channel, const void *config);
     /** @brief Runs a driver-specific self-test on the channel, per this header's three-way result convention. Implemented by `gpio_output`, `ADS8688`, `AD5422`, `MAX22190` and `IPS2050`. */
     telemetry_driver_result_t (*self_test)(telemetry_channel_t *channel);
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    bool asynchronous; /* completions are dispatched separately from local reads */
+#endif
 } telemetry_driver_vtbl_t;
 
 #endif
