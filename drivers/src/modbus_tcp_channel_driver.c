@@ -152,7 +152,15 @@ static void account(mb_schedule_t *s, uint32_t now)
         case MB_NONE: return;
         case MB_READ:
         case MB_EXCEPTION: complete(s,i,now); return;
-        case MB_BUSY: return;
+        case MB_BUSY:
+            /* No request was accepted. Release this reservation so a
+             * subsequent READY grant can select the group again. */
+            if (s->pending[i])
+            {
+                s->groups[s->pending[i] - 1].due = now;
+                s->pending[i] = 0;
+            }
+            return;
         case MB_TIMEOUT: increment(&d->timeouts); break;
         case MB_BAD_FRAME: increment(&d->malformed); break;
         case MB_NO_RESOURCE: increment(&d->admissions); break;
@@ -203,7 +211,10 @@ static void dispatch(mb_schedule_t *s, mb_transport_t *bus, uint32_t bank, uint3
     s->last_post = now;
     s->next = i ^ 1u;
     if (!mb_transport_post(bus,&grant))
+    {
+        increment(&s->status[i].admissions);
         return;
+    }
     if (g)
     {
         increment(&s->status[i].requests);

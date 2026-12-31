@@ -2596,19 +2596,20 @@ UA_StatusCode model_delete_user(UA_Server *server, const UA_NodeId *session_id, 
  * beyond a one-line brief since each is a direct, obvious wrapper.
  * @{
  */
+typedef struct
+{
+    const char *browse;
+    const char *display;
+} model_object_names_t;
+
 /** @brief Adds an Object node with an explicit reference/type-definition
  *         (the general case; most callers use `model_add_folder` instead). */
-UA_StatusCode model_add_object(UA_Server *server, const char *node_id, const char *browse_name, const char *display_name, UA_NodeId parent_node_id, UA_NodeId reference_type_id, UA_NodeId type_definition_id);
+UA_StatusCode model_add_object(UA_Server *server, const char *node_id, model_object_names_t names, UA_NodeId parent_node_id, UA_NodeId reference_type_id, UA_NodeId type_definition_id);
 /** @brief Adds a `FolderType` Object node under @p parent_node_id. */
 UA_StatusCode model_add_folder(UA_Server *server, const char *node_id, const char *display_name, UA_NodeId parent_node_id, UA_NodeId reference_type_id);
 /** @brief Adds an AMB-namespace folder node (browse name/description in the
  *         AMB namespace rather than namespace 1). */
 UA_StatusCode model_add_amb_folder(UA_Server *server, const char *node_id, const char *browse_name, const char *description, UA_NodeId parent_node_id);
-/** @brief Adds a read-only variable node with a fixed initial @p value,
- *         organized (not componentized) under @p parent_node_id — used for
- *         static AMB capability/requirement values that never change at
- *         runtime. */
-UA_StatusCode model_add_static_organized_variable(UA_Server *server, const char *node_id, const char *browse_name, const char *description, UA_NodeId parent_node_id, const void *value, const UA_DataType *data_type);
 /** @} */
 /** @brief Builds the fixed AMB `Capabilities`/`Requirements` static variable
  *         nodes under @p device_id via repeated

@@ -131,6 +131,15 @@ static modbus_rtu_result_t validate_reply(modbus_rtu_t *m)
     return finish(m, RTU_OK);
 }
 
+static modbus_rtu_result_t check_silence(modbus_rtu_t *m, uint64_t now)
+{
+    if (m->used && now - m->last_us >= m->silence_us)
+        return validate_reply(m);
+    if (now - m->phase_us >= RESPONSE_LIMIT_US)
+        return finish(m, RTU_TIMEOUT);
+    return RTU_PENDING;
+}
+
 static modbus_rtu_result_t collect(modbus_rtu_t *m)
 {
     /* A delayed poll can still consume a complete on-time frame. Only
@@ -141,13 +150,7 @@ static modbus_rtu_result_t collect(modbus_rtu_t *m)
         const uart_bus_rx_t rx = uart_bus_receive(&m->bus, &sample);
         const uint64_t now = clock_us(m);
         if (rx == UART_BUS_RX_EMPTY)
-        {
-            if (m->used && now - m->last_us >= m->silence_us)
-                return validate_reply(m);
-            if (now - m->phase_us >= RESPONSE_LIMIT_US)
-                return finish(m, RTU_TIMEOUT);
-            return RTU_PENDING;
-        }
+            return check_silence(m, now);
         if (rx != UART_BUS_RX_BYTE || sample.completed_us > now || sample.completed_us <= m->last_us)
             return finish(m, RTU_TRANSPORT_ERROR);
 

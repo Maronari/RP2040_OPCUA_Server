@@ -1548,8 +1548,7 @@ UA_StatusCode model_add_task_stack_high_water_node(UA_Server *server,
 
     status = model_add_object(server,
                               task_object_id,
-                              task_display_name,
-                              task_display_name,
+                              (model_object_names_t){task_display_name, task_display_name},
                               task_folder_id,
                               UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT),
                               UA_NODEID_NUMERIC(0, UA_NS0ID_BASEOBJECTTYPE));
@@ -1706,7 +1705,7 @@ static UA_StatusCode model_add_t2_task_subtree(UA_Server *server, const char *ta
     {
         return UA_STATUSCODE_BADOUTOFRANGE;
     }
-    status = model_add_object(server, object_id, task_name, task_name, tasks_id,
+    status = model_add_object(server, object_id, (model_object_names_t){task_name, task_name}, tasks_id,
                               UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT),
                               UA_NODEID_NUMERIC(0, UA_NS0ID_BASEOBJECTTYPE));
     if (status != UA_STATUSCODE_GOOD)
@@ -2280,8 +2279,7 @@ UA_StatusCode model_add_legacy_temperature_nodes(UA_Server *server,
 
     status = model_add_object(server,
                               channel_node_id,
-                              channel->metadata.name,
-                              channel->metadata.name,
+                              (model_object_names_t){channel->metadata.name, channel->metadata.name},
                               channels_folder_id,
                               UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT),
                               UA_NODEID_NUMERIC(0, UA_NS0ID_BASEOBJECTTYPE));
@@ -2441,8 +2439,7 @@ UA_StatusCode model_build_address_space(UA_Server *server)
 
     status = model_add_object(server,
                               "Device",
-                              "Device",
-                              device_display_name,
+                              (model_object_names_t){"Device", device_display_name},
                               UA_NODEID_NUMERIC(0, UA_NS0ID_OBJECTSFOLDER),
                               UA_NODEID_NUMERIC(0, UA_NS0ID_ORGANIZES),
                               UA_NODEID_NUMERIC(0, UA_NS0ID_BASEOBJECTTYPE));

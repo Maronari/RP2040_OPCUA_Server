@@ -293,6 +293,14 @@ def main() -> int:
             packet = package(body=body, payload_schema_version=schema)
             run(name, packet, "validate=OK seq=6 commit=0 floor=6 saved=1", apply=1)
             assert json.loads((work / f"{name}.bin.after.json").read_bytes()) == json.loads(body)
+            oversized = json.loads(body)
+            oversized["channels"][1].update(
+                id='"'*31, name='"'*31, unit='"'*15, scale=-1.7976931348623157e308,
+                offset=-1.7976931348623157e308, warningThreshold=-1.7976931348623157e308,
+                criticalThreshold=1.7976931348623157e308, publishPeriodMs=4294967295,
+                historyIntervalMs=4294967295)
+            run(name+" oversized slot", package(body=json.dumps(oversized).encode(), payload_schema_version=3),
+                "validate=INVALID_SIZE floor=5 saved=0", apply=1)
             run(name+" unsigned", body, "validate=UNSIGNED_REJECTED floor=5 saved=0", schema=3, commissioning=1)
             run(name+" replay", packet, "validate=REPLAYED floor=6 saved=0", floor=6)
             run(name+" rollback", packet, "commit=3 floor=6 saved=0", apply=1, fail_config=1)

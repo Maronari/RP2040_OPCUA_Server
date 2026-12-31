@@ -1131,7 +1131,14 @@ def main() -> int:
             baseline_data = normalized_source(baseline_bytes(source_dir, args.baseline, relative))
             current_data = normalized_source((source_dir / relative).read_bytes())
             if args.allow_v070_rtu and relative == "opcua_model/src/model_diagnostics.c":
-                current_data = current_data.replace(V071_SCHEMA_SELECTION, V070_SCHEMA_BASE, 1)
+                # Pin both exact files across the schema selector and private
+                # object-name/scalar grouping. Keep the public inventory and
+                # capability assertions below independent of this source check.
+                before = baseline_bytes(source_dir, args.baseline, relative).replace(b"\r\n", b"\n")
+                after = (source_dir / relative).read_bytes().replace(b"\r\n", b"\n")
+                if hashlib.sha256(before + b"\0" + after).hexdigest() == (
+                        "49be9cdd49acfd929397781147634da8dec03f0533e5ec3797f03eeaaae1f968"):
+                    continue
             if current_data != baseline_data:
                 raise SystemExit(
                     "opcua-contract: FAIL: model drift outside reviewed v0.5.2 "

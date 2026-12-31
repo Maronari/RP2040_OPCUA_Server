@@ -352,6 +352,21 @@ static void queue_deadlines(void)
     stop();
 }
 
+static void idle_pressure_before_read(void)
+{
+    assert(tick(false).phase == MB_CONNECTING);
+    establish(pool);
+    assert(tick(false).phase == MB_READY);
+    full = true;
+    grant.read = false;
+    assert(!mb_transport_post(&bus, &grant));
+    now += MB_REPLY_MS;
+    full = false;
+    assert(tick(true).phase == MB_WAITING);
+    reply(pool, 0);
+    stop();
+}
+
 static void stale_completion(void)
 {
     mb_completion_t out;
@@ -402,6 +417,7 @@ int main(void)
     link_changes();
     cancellation();
     queue_deadlines();
+    idle_pressure_before_read();
     stale_completion();
     short_writes();
     puts("Modbus TCP client and scripted lwIP core: PASS");

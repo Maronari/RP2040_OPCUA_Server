@@ -280,8 +280,11 @@ bool mb_transport_post(mb_transport_t *t, const mb_grant_t *g)
         return false;
     t->grant = *g;
     const unsigned i = g->index;
-    if (!t->retry[i] || t->retry_bank[i] != g->bank)
+    /* An idle poll refused by the core is not an attempt to send a
+     * later read. Retries of the same operation retain their deadline. */
+    if (!t->retry[i] || t->retry_bank[i] != g->bank || t->retry_read[i] != g->read)
     {
+        t->retry_read[i] = g->read;
         t->first_post[i] = sys_now();
         t->retry_bank[i] = g->bank;
     }

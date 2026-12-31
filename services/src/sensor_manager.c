@@ -1249,7 +1249,7 @@ static void wait_with_async_drivers(TickType_t *last, TickType_t period)
         if (xSemaphoreTake(g_activate_mutex, 0) == pdTRUE)
         {
             if (!config_service_transaction_active() &&
-                g_applied_config_revision == config_service_get_acquisition_revision())
+                (!g_initialized || g_applied_config_revision == config_service_get_acquisition_revision()))
             {
                 const uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;
                 fast = false;

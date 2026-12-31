@@ -448,7 +448,8 @@ def tcp_latency(row, clients):
 def check_tcp_run(row, case, clients):
     require(row.get("security") == "Basic256Sha256/SignAndEncrypt", "secure sessions")
     require(row.get("mqtt") is (clients == 4) and row.get("maximumExport") is (clients == 4), "load")
-    require(isinstance(row.get("network"), dict) and row["network"] and row.get("build"), "provenance")
+    require(isinstance(row.get("network"), dict) and row["network"], "network provenance")
+    require(isinstance(row.get("build"), str) and row["build"].strip(), "build provenance")
     metric(row, "warmupS", 60)
     metric(row, "durationS", 600)
     metric(row, "coldSetupMs", 0, 5000)
@@ -494,13 +495,21 @@ def compare_tcp(document):
     rows = document["runs"]
     matrix = list(benchmark_profiles.tcp_matrix())
     require(len(rows) == len(matrix), "incomplete TCP matrix")
+    require(all(type(r["clients"]) is int and type(r["repeat"]) is int for r in rows), "matrix axes")
     indexed = {(r["clients"], r["repeat"], r["case"]): r for r in rows}
+    require(set(indexed) == set(matrix), "duplicate or unexpected TCP case")
+    disabled = indexed[1, 1, "off"]["build"]
+    enabled = indexed[1, 1, "idle"]["build"]
+    require(disabled != enabled, "TCP-off and enabled measurements need distinct images")
     results = []
     for clients, repeat, case in matrix:
         row = indexed[clients, repeat, case]
         latency, peak = check_tcp_run(row, case, clients)
+        require(row["build"] == (disabled if case == "off" else enabled), "inconsistent image")
         if case == "off":
             baseline, memory, network = latency, peak, row["network"]
+            duration = row["durationS"]
+        require(row["durationS"] == duration, "duration mismatch")
         require(network == row["network"], "network mismatch")
         require(latency <= 1.2 * baseline + 5, "relative read p99")
         require(peak <= memory + 8192, "PSRAM growth")

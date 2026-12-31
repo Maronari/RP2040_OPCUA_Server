@@ -183,12 +183,13 @@ UA_StatusCode model_delete_user(UA_Server *server,
 
 UA_StatusCode model_add_object(UA_Server *server,
                                       const char *node_id,
-                                      const char *browse_name,
-                                      const char *display_name,
+                                      model_object_names_t names,
                                       UA_NodeId parent_node_id,
                                       UA_NodeId reference_type_id,
                                       UA_NodeId type_definition_id)
 {
+    const char *browse_name = names.browse;
+    const char *display_name = names.display;
     UA_ObjectAttributes attributes = UA_ObjectAttributes_default;
     attributes.displayName = UA_LOCALIZEDTEXT((char *)"en-US", (char *)display_name);
 
@@ -211,8 +212,7 @@ UA_StatusCode model_add_folder(UA_Server *server,
 {
     return model_add_object(server,
                             node_id,
-                            display_name,
-                            display_name,
+                            (model_object_names_t){display_name, display_name},
                             parent_node_id,
                             reference_type_id,
                             UA_NODEID_NUMERIC(0, UA_NS0ID_FOLDERTYPE));
@@ -246,14 +246,21 @@ UA_StatusCode model_add_amb_folder(UA_Server *server,
 /* attributes.value is a scalar copy of *value (UA_Variant_setScalarCopy);
  * it is always released via UA_Variant_clear before returning, whether or
  * not UA_Server_addVariableNode succeeded, so no variant is ever leaked. */
-UA_StatusCode model_add_static_organized_variable(UA_Server *server,
+typedef struct
+{
+    const void *value;
+    const UA_DataType *type;
+} model_static_scalar_t;
+
+static UA_StatusCode model_add_static_organized_variable(UA_Server *server,
                                                          const char *node_id,
                                                          const char *browse_name,
                                                          const char *description,
                                                          UA_NodeId parent_node_id,
-                                                         const void *value,
-                                                         const UA_DataType *data_type)
+                                                         model_static_scalar_t scalar)
 {
+    const void *value = scalar.value;
+    const UA_DataType *data_type = scalar.type;
     UA_VariableAttributes attributes = UA_VariableAttributes_default;
     UA_StatusCode status;
 
@@ -293,9 +300,6 @@ UA_StatusCode model_add_static_organized_variable(UA_Server *server,
  * Alarms&Conditions, PubSub, MQTT), so the set of advertised
  * Device.Capabilities.* nodes tracks the actual build configuration rather
  * than being a static list. */
-UA_StatusCode model_build_amb_capabilities_and_requirements(UA_Server *server,
-                                                                   UA_NodeId device_id)
-{
     static const struct
     {
         const char *node_id;
@@ -353,6 +357,10 @@ UA_StatusCode model_build_amb_capabilities_and_requirements(UA_Server *server,
          "Required OPC UA MessageSecurityMode for administrative operations",
          "SignAndEncrypt"},
     };
+
+UA_StatusCode model_build_amb_capabilities_and_requirements(UA_Server *server,
+                                                                   UA_NodeId device_id)
+{
     const UA_Boolean supported = true;
     const UA_UInt32 max_telemetry_channels = PLATFORM_CHANNEL_LIMIT;
     UA_NodeId capabilities_id = UA_NODEID_STRING(1, (char *)"Device.Capabilities");
@@ -385,8 +393,7 @@ UA_StatusCode model_build_amb_capabilities_and_requirements(UA_Server *server,
                                                      capabilities[index].browse_name,
                                                      capabilities[index].description,
                                                      capabilities_id,
-                                                     &supported,
-                                                     &UA_TYPES[UA_TYPES_BOOLEAN]);
+                                                     (model_static_scalar_t){&supported, &UA_TYPES[UA_TYPES_BOOLEAN]});
         if (status != UA_STATUSCODE_GOOD)
         {
             return status;
@@ -398,8 +405,7 @@ UA_StatusCode model_build_amb_capabilities_and_requirements(UA_Server *server,
         "MaxTelemetryChannels",
         "Maximum number of persistently configured telemetry channels",
         capabilities_id,
-        &max_telemetry_channels,
-        &UA_TYPES[UA_TYPES_UINT32]);
+        (model_static_scalar_t){&max_telemetry_channels, &UA_TYPES[UA_TYPES_UINT32]});
     if (status != UA_STATUSCODE_GOOD)
     {
         return status;
@@ -413,8 +419,7 @@ UA_StatusCode model_build_amb_capabilities_and_requirements(UA_Server *server,
                                                      requirements[index].browse_name,
                                                      requirements[index].description,
                                                      requirements_id,
-                                                     &requirement_value,
-                                                     &UA_TYPES[UA_TYPES_STRING]);
+                                                     (model_static_scalar_t){&requirement_value, &UA_TYPES[UA_TYPES_STRING]});
         if (status != UA_STATUSCODE_GOOD)
         {
             return status;
@@ -469,8 +474,7 @@ UA_StatusCode model_build_compatibility_info(UA_Server *server, UA_NodeId device
         "FirmwareProfile",
         "Compile-time driver-pack identity (ROADMAP.md 5.1), distinct from a runtime configuration preset",
         compatibility_id,
-        &firmware_profile,
-        &UA_TYPES[UA_TYPES_STRING]);
+        (model_static_scalar_t){&firmware_profile, &UA_TYPES[UA_TYPES_STRING]});
     if (status != UA_STATUSCODE_GOOD)
     {
         return status;
@@ -482,8 +486,7 @@ UA_StatusCode model_build_compatibility_info(UA_Server *server, UA_NodeId device
         "HardwareRevision",
         "Hardware revision of this device",
         compatibility_id,
-        &hardware_revision,
-        &UA_TYPES[UA_TYPES_STRING]);
+        (model_static_scalar_t){&hardware_revision, &UA_TYPES[UA_TYPES_STRING]});
     if (status != UA_STATUSCODE_GOOD)
     {
         return status;
@@ -495,8 +498,7 @@ UA_StatusCode model_build_compatibility_info(UA_Server *server, UA_NodeId device
         "ConfigurationSchemaVersion",
         "Configuration schema version this firmware image writes and accepts (services/config_wire.h)",
         compatibility_id,
-        &schema_version,
-        &UA_TYPES[UA_TYPES_UINT32]);
+        (model_static_scalar_t){&schema_version, &UA_TYPES[UA_TYPES_UINT32]});
     if (status != UA_STATUSCODE_GOOD)
     {
         return status;
@@ -532,8 +534,7 @@ UA_StatusCode model_build_compatibility_info(UA_Server *server, UA_NodeId device
                                                       driver->name,
                                                       "Compiled driver capability/resource descriptor (JSON)",
                                                       supported_drivers_id,
-                                                      &descriptor_value,
-                                                      &UA_TYPES[UA_TYPES_STRING]);
+                                                      (model_static_scalar_t){&descriptor_value, &UA_TYPES[UA_TYPES_STRING]});
         if (status != UA_STATUSCODE_GOOD)
         {
             return status;

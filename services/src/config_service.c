@@ -471,6 +471,59 @@ static void config_service_normalize_text_fields(device_profile_config_t *config
                                     sizeof(config->operational_location_path));
 }
 
+static void normalize_sample_settings(config_channel_definition_t *channel, bool analog_source)
+{
+    if (channel->settings.sample_period_ms == 0u)
+    {
+        channel->settings.sample_period_ms = 1000u;
+    }
+
+    if (channel->settings.publish_period_ms == 0u)
+    {
+        channel->settings.publish_period_ms = channel->settings.sample_period_ms;
+    }
+
+    if (channel->settings.history_interval_ms == 0u)
+    {
+        channel->settings.history_interval_ms = channel->settings.sample_period_ms;
+    }
+
+    if (channel->settings.scale == 0.0 && analog_source)
+    {
+        channel->settings.scale = 1.0;
+    }
+
+    if (!analog_source)
+    {
+        channel->settings.scale = 1.0;
+        channel->settings.offset = 0.0;
+        channel->has_minimum = 0u;
+        channel->has_maximum = 0u;
+    }
+
+    if (channel->settings.critical_threshold < channel->settings.warning_threshold)
+    {
+        channel->settings.critical_threshold = channel->settings.warning_threshold;
+    }
+
+    /* Symmetric low-side clamp: low-low must be at or below low, mirroring
+     * the existing critical/warning clamp above. */
+    if (channel->settings.low_low_threshold > channel->settings.low_threshold)
+    {
+        channel->settings.low_low_threshold = channel->settings.low_threshold;
+    }
+
+    if (channel->settings.alarm_hysteresis < 0.0)
+    {
+        channel->settings.alarm_hysteresis = 0.0;
+    }
+
+    if (!channel->settings.enabled)
+    {
+        channel->flags &= ~TELEMETRY_CHANNEL_FLAG_ENABLED;
+    }
+}
+
 /**
  * @brief Normalizes and defaults a single channel slot in place.
  *
@@ -566,55 +619,8 @@ static void config_service_normalize_channel(config_channel_definition_t *channe
         channel->unit[sizeof(channel->unit) - 1u] = '\0';
     }
 
-    if (channel->settings.sample_period_ms == 0u)
-    {
-        channel->settings.sample_period_ms = 1000u;
-    }
+    normalize_sample_settings(channel, analog_source);
 
-    if (channel->settings.publish_period_ms == 0u)
-    {
-        channel->settings.publish_period_ms = channel->settings.sample_period_ms;
-    }
-
-    if (channel->settings.history_interval_ms == 0u)
-    {
-        channel->settings.history_interval_ms = channel->settings.sample_period_ms;
-    }
-
-    if (channel->settings.scale == 0.0 && analog_source)
-    {
-        channel->settings.scale = 1.0;
-    }
-
-    if (!analog_source)
-    {
-        channel->settings.scale = 1.0;
-        channel->settings.offset = 0.0;
-        channel->has_minimum = 0u;
-        channel->has_maximum = 0u;
-    }
-
-    if (channel->settings.critical_threshold < channel->settings.warning_threshold)
-    {
-        channel->settings.critical_threshold = channel->settings.warning_threshold;
-    }
-
-    /* Symmetric low-side clamp: low-low must be at or below low, mirroring
-     * the existing critical/warning clamp above. */
-    if (channel->settings.low_low_threshold > channel->settings.low_threshold)
-    {
-        channel->settings.low_low_threshold = channel->settings.low_threshold;
-    }
-
-    if (channel->settings.alarm_hysteresis < 0.0)
-    {
-        channel->settings.alarm_hysteresis = 0.0;
-    }
-
-    if (!channel->settings.enabled)
-    {
-        channel->flags &= ~TELEMETRY_CHANNEL_FLAG_ENABLED;
-    }
 }
 
 /**
@@ -672,39 +678,8 @@ static void config_service_populate_product_instance_uri(device_profile_config_t
     config->product_instance_uri[sizeof(config->product_instance_uri) - 1u] = '\0';
 }
 
-/**
- * @brief Full normalization pass applied to every configuration candidate
- * before it can be validated/activated/persisted.
- *
- * Order: NUL-terminate text fields -> clamp timezone/port/network-mode to
- * valid defaults -> default static netmask/DNS if zero -> mirror
- * device_name/opcua_hostname when only one is set -> default NTP/MQTT
- * broker/topic -> normalize every channel slot
- * (`config_service_normalize_channel()`) -> populate serial number and
- * product instance URI -> validate/mirror the two location-path fields
- * against the legacy `location` field -> reapply runtime firmware identity
- * (`config_service_apply_runtime_identity()`, always last so nothing above
- * can override it).
- *
- * @param config Configuration to normalize in place; no-op if NULL.
- * @note Pure in-memory transform — never touches Flash or hardware other
- * than reading the unique board ID via
- * `config_service_populate_serial_number()`.
- */
-static void config_service_normalize(device_profile_config_t *config)
+static void normalize_network_settings(device_profile_config_t *config)
 {
-    if (config == NULL)
-    {
-        return;
-    }
-
-    config_service_normalize_text_fields(config);
-
-    if (!config_service_is_valid_timezone_offset_minutes(config->timezone_offset_minutes))
-    {
-        config->timezone_offset_minutes = 0;
-    }
-
     if (config->opcua_port == 0u)
     {
         config->opcua_port = 4840u;
@@ -763,6 +738,42 @@ static void config_service_normalize(device_profile_config_t *config)
                        config->opcua_hostname[0] != '\0' ? config->opcua_hostname : "device");
         config->mqtt_topic_root[sizeof(config->mqtt_topic_root) - 1] = '\0';
     }
+}
+
+/**
+ * @brief Full normalization pass applied to every configuration candidate
+ * before it can be validated/activated/persisted.
+ *
+ * Order: NUL-terminate text fields -> clamp timezone/port/network-mode to
+ * valid defaults -> default static netmask/DNS if zero -> mirror
+ * device_name/opcua_hostname when only one is set -> default NTP/MQTT
+ * broker/topic -> normalize every channel slot
+ * (`config_service_normalize_channel()`) -> populate serial number and
+ * product instance URI -> validate/mirror the two location-path fields
+ * against the legacy `location` field -> reapply runtime firmware identity
+ * (`config_service_apply_runtime_identity()`, always last so nothing above
+ * can override it).
+ *
+ * @param config Configuration to normalize in place; no-op if NULL.
+ * @note Pure in-memory transform — never touches Flash or hardware other
+ * than reading the unique board ID via
+ * `config_service_populate_serial_number()`.
+ */
+static void config_service_normalize(device_profile_config_t *config)
+{
+    if (config == NULL)
+    {
+        return;
+    }
+
+    config_service_normalize_text_fields(config);
+
+    if (!config_service_is_valid_timezone_offset_minutes(config->timezone_offset_minutes))
+    {
+        config->timezone_offset_minutes = 0;
+    }
+
+    normalize_network_settings(config);
 
     for (size_t index = 0u; index < PLATFORM_CHANNEL_LIMIT; ++index)
     {
@@ -1104,6 +1115,18 @@ bool config_service_apply(void)
     return true;
 }
 
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+static bool validate_rollback_target(device_profile_config_t *target)
+{
+    size_t size = 0;
+    config_store_record_info_t info = {0};
+    return config_store_load_last_known_good(g_persisted_payload, sizeof(g_persisted_payload), &size, &info) &&
+           info.payload_format == CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY &&
+           config_compat_decode_versioned(info.schema_version, g_persisted_payload, size, target, NULL) &&
+           config_validate_service_validate_candidate(target, NULL, 0) == CONFIG_VALIDATE_RESULT_OK;
+}
+#endif
+
 static config_service_rollback_result_t rollback_running(void)
 {
     device_profile_config_t recovered_config;
@@ -1119,13 +1142,7 @@ static config_service_rollback_result_t rollback_running(void)
     }
 
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
-    /* Verify an explicit rollback target before replacing a usable RUNNING. */
-    if (!config_store_load_last_known_good(g_persisted_payload, sizeof(g_persisted_payload),
-                                           &payload_size, &info) ||
-        info.payload_format != CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY ||
-        !config_compat_decode_versioned(info.schema_version, g_persisted_payload, payload_size,
-                                        &recovered_config, NULL) ||
-        config_validate_service_validate_candidate(&recovered_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+    if (!validate_rollback_target(&recovered_config))
         return CONFIG_SERVICE_ROLLBACK_UNAVAILABLE;
 #endif
     if (!config_store_recover_fallback_to_last_known_good(NULL))
@@ -1530,6 +1547,19 @@ bool config_service_stage_clear_channel(size_t index)
     return config_service_stage_set_channel(index, &cleared_channel);
 }
 
+static bool prepare_replacement(const device_profile_config_t *input, device_profile_config_t *normalized)
+{
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+    /* Do not repair invalid acquisition settings with legacy defaults. */
+    if (config_profile_schema(input) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
+        config_validate_service_validate_candidate(input, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+        return false;
+#endif
+    *normalized = *input;
+    config_service_normalize(normalized);
+    return config_validate_service_validate_candidate(normalized, NULL, 0u) == CONFIG_VALIDATE_RESULT_OK;
+}
+
 bool config_service_replace_and_save(const device_profile_config_t *config, bool apply_running)
 {
     device_profile_config_t normalized_config;
@@ -1548,19 +1578,7 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
         return false;
     }
 
-#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
-    if (config_profile_schema(config) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
-        config_validate_service_validate_candidate(config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
-    {
-        config_service_end_transaction();
-        return false;
-    }
-#endif
-    normalized_config = *config;
-    config_service_normalize(&normalized_config);
-
-    if (config_validate_service_validate_candidate(&normalized_config, NULL, 0u) !=
-        CONFIG_VALIDATE_RESULT_OK)
+    if (!prepare_replacement(config, &normalized_config))
     {
         config_service_end_transaction();
         return false;
@@ -1592,8 +1610,8 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
         return false;
     }
 
-    if (apply_running && runtime_apply != NULL &&
-        !runtime_apply(&normalized_config, candidate_revision))
+    const bool activate = apply_running && runtime_apply != NULL;
+    if (activate && !runtime_apply(&normalized_config, candidate_revision))
     {
         (void)config_store_discard_staged();
         /* Keep a valid but non-running candidate staged for correction/retry. */
@@ -1608,7 +1626,7 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
     if (!config_store_commit_staged(NULL))
     {
         (void)config_store_discard_staged();
-        if (apply_running && runtime_apply != NULL)
+        if (activate)
         {
             (void)runtime_apply(&previous_running, previous_revision);
         }

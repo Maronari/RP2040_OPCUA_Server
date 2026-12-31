@@ -46,7 +46,7 @@ typedef struct
     /* Task-only timestamps survive mailbox pressure independently per peer. */
     uint32_t first_post[MB_PEERS], retry_bank[MB_PEERS];
     uint32_t post_failures[MB_PEERS]; /* Task-owned saturating mailbox contention. */
-    bool retry[MB_PEERS];
+    bool retry[MB_PEERS], retry_read[MB_PEERS];
     bool active, online;
 } mb_transport_t;
 

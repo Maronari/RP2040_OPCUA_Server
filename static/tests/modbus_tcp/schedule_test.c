@@ -34,6 +34,27 @@ static void saturated_status(void)
     assert(mb_transport_stop(&bus) == MB_STOPPED);
 }
 
+static void busy_recovery(void)
+{
+    mb_schedule_t s = {.count=1, .enabled=1, .members={1}, .groups={{.period=2000,.members=1}}};
+    mb_transport_t bus = {0};
+    offline = 1;
+    fault = MB_BUSY;
+    reject_post = true;
+    assert(!mb_pump(&s, &bus, 1, 0));
+    assert(s.status[0].admissions == 1 && !s.pending[0]);
+    reject_post = false;
+    assert(!mb_pump(&s, &bus, 1, 5));
+    assert(!mb_pump(&s, &bus, 1, 10));
+    assert(s.pending[0] && s.status[0].requests == 1);
+    assert(!mb_pump(&s, &bus, 1, 15));
+    assert(s.pending[0] && s.status[0].requests == 2);
+    fault = MB_TIMEOUT;
+    assert(mb_pump(&s, &bus, 1, 20));
+    assert(mb_finish(&s) && !s.pending[0]);
+    assert(mb_transport_stop(&bus) == MB_STOPPED);
+}
+
 static void mixed(void)
 {
     configure(0);
@@ -85,6 +106,7 @@ int main(void)
 {
     mixed();
     saturated_status();
+    busy_recovery();
     puts("Mixed Modbus TCP, RTU, local polling and Device Health: PASS");
     return 0;
 }

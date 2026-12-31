@@ -1,10 +1,11 @@
 void vTaskDelayUntil(TickType_t *t, TickType_t p){(void)t;(void)p;assert(false);}
-static bool pending, freeze;
+static bool pending, freeze, reject_post;
 static unsigned offline=2, polls, reads;
 static mb_event_t fault=MB_TIMEOUT;
 bool mb_transport_post(mb_transport_t *t,const mb_grant_t *g)
 {
     assert(!pending);
+    if (reject_post) return false;
     t->grant=*g;
     pending=true;
     ++polls;
