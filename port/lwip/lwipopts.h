@@ -62,7 +62,12 @@ extern unsigned char *g_lwip_ram_heap;
  * arena from PSRAM before lwIP is initialized.
  */
 #define LWIP_OPCUA_SECURE_SEND_MIN   16384u
+#if FIRMWARE_ENABLE_MODBUS_TCP
+#define MEM_SIZE                    (LWIP_OPCUA_SECURE_SEND_MIN + 4096u)
+#define LWIP_NETIF_EXT_STATUS_CALLBACK 1
+#else
 #define MEM_SIZE                    LWIP_OPCUA_SECURE_SEND_MIN
+#endif
 #define LWIP_RAM_HEAP_POINTER       g_lwip_ram_heap
 
 #define LWIP_TCP_KEEPALIVE          0
@@ -151,8 +156,14 @@ extern unsigned char *g_lwip_ram_heap;
  * spare (a departing client lingering in TIME_WAIT/CLOSE_WAIT must not
  * block a new one). If maxSecureChannels in model_core_lifecycle.c ever
  * changes, this must be revisited together with it. */
+#if FIRMWARE_ENABLE_MODBUS_TCP
+/* Keep both turnover slots with MQTT and two outbound field clients. */
+#define MEMP_NUM_TCP_PCB            11
+#define MEMP_NUM_TCP_SEG            52
+#else
 #define MEMP_NUM_TCP_PCB            8
 #define MEMP_NUM_TCP_SEG            48
+#endif
 #define MEMP_NUM_TCP_WND            6
 #define DEFAULT_UDP_RECVMBOX_SIZE   6
 #define DEFAULT_TCP_RECVMBOX_SIZE   128

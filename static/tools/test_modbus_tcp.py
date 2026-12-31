@@ -22,6 +22,15 @@ def main() -> None:
             "static/tests/modbus_tcp/modbus_tcp_test.c", "-o", str(exe),
         ], cwd=root, check=True)
         subprocess.run([str(exe)], check=True, timeout=15)
+        subprocess.run([
+            args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", *flags,
+            "-DFIRMWARE_ENABLE_MODBUS_TCP=1", "-Istatic/tests/modbus_tcp",
+            "-Idrivers/include", "-Iport/lwip", "-Ilibraries/pico-sdk/lib/lwip/src/include",
+            "drivers/src/modbus_registers.c", "drivers/src/modbus_tcp.c",
+            "drivers/src/modbus_tcp_client.c", "port/lwip/modbus_tcp_transport.c",
+            "static/tests/modbus_tcp/transport_test.c", "-o", str(exe),
+        ], cwd=root, check=True)
+        subprocess.run([str(exe)], check=True, timeout=15)
 
 
 if __name__ == "__main__":

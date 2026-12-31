@@ -12,7 +12,8 @@
  * grows while the externally visible arena bound stays unchanged. */
 #define LWIP_PSRAM_HEAP_PADDING_BYTES 64u
 #define LWIP_PSRAM_HEAP_ALLOCATION_BYTES \
-    (LWIP_OPCUA_SECURE_SEND_MIN + LWIP_PSRAM_HEAP_PADDING_BYTES)
+    (MEM_SIZE + LWIP_PSRAM_HEAP_PADDING_BYTES)
+_Static_assert(LWIP_PSRAM_HEAP_ALLOCATION_BYTES >= MEM_SIZE + 64u, "lwIP heap padding");
 
 unsigned char *g_lwip_ram_heap = NULL;
 
