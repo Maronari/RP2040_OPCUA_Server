@@ -14,44 +14,25 @@ void diag_service_get_system_stats(diag_service_system_stats_t *o){o->last_fault
 void firmware_update_service_get_status(firmware_update_service_status_t *o){o->session_active=false;}
 void config_import_service_get_status(config_import_service_status_t *o){o->session_active=false;}
 void ua_port_alloc_get_stats(ua_port_alloc_stats_t *o){o->psram_ready=false;}
-void vTaskDelayUntil(TickType_t *t, TickType_t p){(void)t;(void)p;assert(false);}
-static bool pending, freeze;
-static unsigned offline=2, polls, reads;
-static mb_event_t fault=MB_TIMEOUT;
-bool mb_transport_post(mb_transport_t *t,const mb_grant_t *g)
+#include "schedule_transport.h"
+
+static void saturated_status(void)
 {
-    assert(!pending);
-    t->grant=*g;
-    pending=true;
-    ++polls;
-    return true;
+    mb_schedule_t s = {.count=1, .enabled=1, .members={1}, .groups={{.period=2000,.members=1}}};
+    mb_transport_t bus = {0};
+    mb_status_t *d = &s.status[0];
+    d->valid = true;
+    d->age_ms = UINT32_MAX-1;
+    d->requests = d->timeouts = UINT32_MAX;
+    offline = 1;
+    fault = MB_TIMEOUT;
+    assert(!mb_pump(&s,&bus,1,100));
+    assert(!mb_pump(&s,&bus,1,105));
+    assert(mb_pump(&s,&bus,1,110));
+    assert(d->age_ms == UINT32_MAX && d->requests == UINT32_MAX && d->timeouts == UINT32_MAX);
+    assert(d->last_cause == MB_TIMEOUT && mb_finish(&s));
+    assert(mb_transport_stop(&bus) == MB_STOPPED);
 }
-bool mb_transport_take(mb_transport_t *t,uint32_t bank,mb_completion_t *r)
-{
-    if (!pending) return false;
-    pending=false;
-    const mb_grant_t *g=&t->grant;
-    if (g->bank!=bank) return false;
-    *r=(mb_completion_t){.index=g->index,.phase=MB_READY,.bank=bank};
-    if (!g->read) return true;
-    if (offline & (1u<<g->index))
-    {
-        r->event=fault;
-        return true;
-    }
-    if (freeze) return true;
-    modbus_tcp_request_t q=g->request;
-    q.unit=255;
-    assert(q.count==2);
-    ++reads;
-    assert(modbus_tcp_begin(&r->codec,&q)==MODBUS_TCP_PENDING);
-    uint8_t bytes[]={0,0,0,0,0,7,255,3,4,0,7,0,8};
-    assert(modbus_tcp_feed(&r->codec,bytes,sizeof(bytes))==MODBUS_TCP_OK);
-    r->event=MB_READ;
-    r->received=(uint32_t)ms-4;
-    return true;
-}
-mb_stop_t mb_transport_stop(mb_transport_t *t){(void)t;pending=false;return MB_STOPPED;}
 
 static void mixed(void)
 {
@@ -103,6 +84,7 @@ static void mixed(void)
 int main(void)
 {
     mixed();
+    saturated_status();
     puts("Mixed Modbus TCP, RTU, local polling and Device Health: PASS");
     return 0;
 }

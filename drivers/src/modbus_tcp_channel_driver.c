@@ -62,7 +62,8 @@ bool mb_prepare(mb_schedule_t *s, const mb_config_t *config, channel_config_t *c
 {
     if (!s || !config || !channels || count > PLATFORM_CHANNEL_LIMIT)
         return false;
-    *s = (mb_schedule_t){.config = *config};
+    memset(s, 0, sizeof(*s));
+    s->config = *config;
     uint8_t seen = 0, order[MB_POINTS], n = 0;
     for (size_t i = 0; i < count; ++i)
     {

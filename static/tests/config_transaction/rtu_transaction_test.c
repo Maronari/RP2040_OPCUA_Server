@@ -319,8 +319,48 @@ static void failed_restore(void)
 }
 
 #if FIRMWARE_ENABLE_MODBUS_TCP
-void vTaskDelayUntil(TickType_t *t, TickType_t p) { (void)t; (void)p; assert(false); }
-mb_stop_t mb_transport_stop(mb_transport_t *t) { (void)t; return MB_STOPPED; }
+#include "../modbus_tcp/schedule_transport.h"
+
+static void full_rollback(void)
+{
+    configure(8);
+    profile.opcua_port = 4840;
+    profile.network_mode = NETWORK_MODE_DHCP;
+    strcpy(profile.hw_revision, CONFIG_RTU_HW_REVISION);
+    profile.modbus_rtu = map;
+    profile.modbus_tcp.devices[0] = (mb_device_t){{192,168,10,20},502,255,0};
+    profile.modbus_tcp.devices[1] = (mb_device_t){{192,168,10,21},502,255,0};
+    for (unsigned i = 0; i < 8; ++i)
+    {
+        config_channel_definition_t *slot = &profile.channels[8+i];
+        *slot = profile.channels[i];
+        slot->driver_id = 12;
+        snprintf(slot->id, sizeof(slot->id), "tcp%u", i);
+        profile.modbus_tcp.points[i] = (mb_mapping_t){i%2,i/4,3,0,1,0,0};
+    }
+    offline = silent = 0;
+    assert(config_service_replace_and_save(&profile, true));
+    run(1000);
+    telemetry_channel_runtime_t before[16];
+    for (unsigned i = 0; i < 16; ++i)
+    {
+        before[i] = snapshot(i);
+        assert(before[i].sample_count && before[i].quality == SERVICE_QUALITY_GOOD);
+    }
+    candidate = profile;
+    candidate.modbus_tcp.devices[1].unit = 7;
+    medium.fail_program_number = medium.program_count + pages + 1;
+    assert(!config_service_replace_and_save(&candidate, true));
+    medium.fail_program_number = 0;
+    assert(config_service_get()->modbus_tcp.devices[1].unit == 255);
+    for (unsigned i = 0; i < 16; ++i)
+    {
+        telemetry_channel_runtime_t after = snapshot(i);
+        assert(after.last_update_ms == before[i].last_update_ms);
+        assert(after.sample_count == before[i].sample_count && after.value.f64 == before[i].value.f64);
+    }
+    puts("16-slot mixed Flash rollback retained samples and timestamps: PASS");
+}
 
 static void tcp_transaction(void)
 {
@@ -371,6 +411,7 @@ int main(void)
     printf("RTU activation, rollback and %u power cuts: PASS\n", captured);
 #if FIRMWARE_ENABLE_MODBUS_TCP
     tcp_transaction();
+    full_rollback();
 #endif
     return 0;
 }

@@ -69,7 +69,7 @@ int xSemaphoreGive(SemaphoreHandle_t s) { assert(s->locked); s->locked = 0; retu
 static unsigned revision = 1;
 telemetry_channel_runtime_t *config_service_rollback_samples(void)
 {
-    static telemetry_channel_runtime_t saved[MODBUS_RTU_POINTS];
+    static telemetry_channel_runtime_t saved[PLATFORM_CHANNEL_LIMIT];
     return saved;
 }
 bool config_service_transaction_active(void) { return transaction; }
@@ -117,6 +117,19 @@ telemetry_driver_result_t native_internal_temperature_read(telemetry_channel_t *
 static uint64_t clock_us(void *ctx) { (void)ctx; return ms * 1000; }
 static bool latched;
 static uint64_t extra_byte_us;
+static void append_mock_crc(void)
+{
+    unsigned crc = 65535;
+    for (unsigned i = 0; i < length-2; ++i)
+    {
+        crc ^= frame[i];
+        for (unsigned b = 0; b < 8; ++b) crc = (crc >> 1) ^ ((crc & 1) ? 0xa001 : 0);
+    }
+    if (corrupt_once) { crc ^= 1; corrupt_once = false; }
+    frame[length-2] = (uint8_t)crc;
+    frame[length-1] = (uint8_t)(crc >> 8);
+}
+
 static bool send(void *ctx, const uint8_t *p, size_t n)
 {
     assert(busy && n == 8 && p[0] <= 8 && p[0] && !transaction);
@@ -151,15 +164,7 @@ static bool send(void *ctx, const uint8_t *p, size_t n)
         frame[2] = 2;
         length = 5;
     }
-    unsigned crc = 65535;
-    for (unsigned i = 0; i < length-2; ++i)
-    {
-        crc ^= frame[i];
-        for (unsigned b = 0; b < 8; ++b) crc = (crc >> 1) ^ ((crc & 1) ? 0xa001 : 0);
-    }
-    if (corrupt_once) { crc ^= 1; corrupt_once = false; }
-    frame[length-2] = (uint8_t)crc;
-    frame[length-1] = (uint8_t)(crc >> 8);
+    append_mock_crc();
     return true;
 }
 static uart_bus_tx_t status(void *ctx, uint64_t *done)

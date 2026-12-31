@@ -87,15 +87,21 @@ int main(void)
     size_t n = strlen(slot);
     assert(model_format_channel_config_json(15, &c, slot, n + 1));
     assert(!model_format_channel_config_json(15, &c, slot, n));
+    c.driver_id = 12;
+    assert(model_format_channel_config_json(15, &c, slot, sizeof(slot)));
+    assert(!model_format_channel_config_json(15, &c, slot, strlen(slot)));
+    assert(model_format_channel_config_json(15, &c, slot, sizeof(slot)));
+    puts(slot);
     return 0;
 }
 ''', encoding="utf-8")
         exe = path / "format.exe"
         subprocess.run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                         "-I" + str(ROOT / "services/include"), str(harness), "-o", str(exe)], check=True)
-        catalog, slot = subprocess.check_output([str(exe)], text=True).splitlines()
+        catalog, slot, tcp = subprocess.check_output([str(exe)], text=True).splitlines()
         require([entry["id"] for entry in json.loads(catalog)] == [entry["driverId"] for entry in descriptors],
                 "catalog truncated")
+        require(json.loads(tcp)["driver"] == "modbus_tcp", "bad TCP slot descriptor")
         fields = json.loads(slot)
         require(set(fields) == {"slot", "inUse", "enabled", "driverId", "driver", "sourceIndex",
                                 "sourceFlags", "id", "name", "unit", "samplePeriodMs", "publishPeriodMs",

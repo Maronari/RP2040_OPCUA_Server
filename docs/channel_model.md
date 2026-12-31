@@ -345,7 +345,7 @@ Only installed adapters are available. Driver 11 stays RTU. A TCP slot
 uses an analog Double, sourceFlags 0 and sourceIndex 0–7. A disabled
 in-use slot still owns its mapping. The signed full profile contains
 `modbusRtu` only if RTU is present, followed by `modbusTcp` as shown in
-[the schema 3 example](releases/v0.7.1-t0-design.md#4-configuration-and-history).
+[the schema 3 example](releases/v0.7.1-t0-design.md#4-configuration-and-public-contract).
 Use explicit IPv4, port and unit. Only FC03/04 reads are allowed.
 
 For example, migrate a schema 2 profile by keeping its RTU section,

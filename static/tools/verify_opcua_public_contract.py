@@ -345,7 +345,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--allow-v061-authorization", action="store_true",
                         help="Require only the reviewed v0.6.1 authorization-policy inventory delta")
     parser.add_argument("--allow-v070-rtu", action="store_true",
-                        help="Require the industrial UART resource mapping on top of v0.6.1")
+                        help="Require the reviewed RTU resource and TCP schema selectors")
     parser.add_argument("--baseline", default="v0.4.0", help="Immutable Git baseline")
     parser.add_argument(
         "--allow-v042-channel-additions",
@@ -628,6 +628,9 @@ V070_SCHEMA_BASE = b'    const UA_UInt32 schema_version = CONFIG_STORE_SCHEMA_VE
 V070_SCHEMA_SELECTION = (b'#if FIRMWARE_ENABLE_MODBUS_RTU\n'
                          b'    const UA_UInt32 schema_version = CONFIG_STORE_SCHEMA_VERSION_RTU;\n'
                          b'#else\n' + V070_SCHEMA_BASE + b'\n#endif')
+V071_SCHEMA_SELECTION = (b'#if FIRMWARE_ENABLE_MODBUS_TCP\n'
+                         b'    const UA_UInt32 schema_version = CONFIG_STORE_SCHEMA_VERSION_TCP;\n'
+                         + V070_SCHEMA_SELECTION.replace(b'#if ', b'#elif ', 1))
 V070_UART_CASE = (b'#if FIRMWARE_ENABLE_MODBUS_RTU\n'
                   b'    case DRIVER_CATALOG_RESOURCE_UART_PERIPHERAL: return "uart_peripheral";\n'
                   b'#endif\n')
@@ -995,10 +998,27 @@ def assert_v061_authorization_inventory(source_dir: pathlib.Path, inventory: dic
         raise SystemExit("opcua-contract: FAIL: unreviewed v0.6.1 authorization inventory")
 
 
+def assert_tcp_capabilities(source_dir: pathlib.Path) -> None:
+    header = (source_dir / "services/include/services/driver_catalog.h").read_text(encoding="utf-8")
+    wire = (source_dir / "services/include/services/config_wire.h").read_text(encoding="utf-8")
+    catalog = (source_dir / "services/src/driver_catalog.c").read_text(encoding="utf-8")
+    for adapter, number, schema in (("RTU", 11, 2), ("TCP", 12, 3)):
+        identifier = "CONFIG_CHANNEL_DRIVER_MODBUS_" + adapter
+        if not re.search(rf"^\s*{identifier}\s*=\s*{number}\s*,?\s*$", header, re.M):
+            raise SystemExit(f"opcua-contract: FAIL: changed {adapter} driver ID")
+        if not re.search(rf"^#define CONFIG_STORE_SCHEMA_VERSION_{adapter}\s+{schema}u$", wire, re.M):
+            raise SystemExit(f"opcua-contract: FAIL: changed {adapter} schema")
+        prefix = f"#if FIRMWARE_ENABLE_MODBUS_{adapter}"
+        entry = rf'\s*\{{\s*\.driver_id\s*=\s*{identifier},\s*\.name\s*=\s*"modbus_{adapter.lower()}",'
+        if len(re.findall(prefix + entry, catalog)) != 1:
+            raise SystemExit(f"opcua-contract: FAIL: changed {adapter} catalog entry")
+
+
 def assert_v070_rtu_inventory(source_dir: pathlib.Path, inventory: dict) -> None:
     source = aggregate_current_source(source_dir)
-    if source.count(V070_SCHEMA_SELECTION) != 1:
-        raise SystemExit("opcua-contract: FAIL: unexpected RTU schema selection")
+    assert_tcp_capabilities(source_dir)
+    if source.count(V071_SCHEMA_SELECTION) != 1:
+        raise SystemExit("opcua-contract: FAIL: unexpected TCP/RTU schema selection")
     if source.count(V070_UART_CASE) != 1 or inventory != public_inventory(source):
         raise SystemExit("opcua-contract: FAIL: unexpected UART mapping or inventory")
     if inventory["sha256"] != EXPECTED_V070_RTU_INVENTORY_SHA256:
@@ -1111,7 +1131,7 @@ def main() -> int:
             baseline_data = normalized_source(baseline_bytes(source_dir, args.baseline, relative))
             current_data = normalized_source((source_dir / relative).read_bytes())
             if args.allow_v070_rtu and relative == "opcua_model/src/model_diagnostics.c":
-                current_data = current_data.replace(V070_SCHEMA_SELECTION, V070_SCHEMA_BASE, 1)
+                current_data = current_data.replace(V071_SCHEMA_SELECTION, V070_SCHEMA_BASE, 1)
             if current_data != baseline_data:
                 raise SystemExit(
                     "opcua-contract: FAIL: model drift outside reviewed v0.5.2 "
@@ -1162,6 +1182,10 @@ def main() -> int:
     )
     comparable = (public_inventory(restore_pre_rtu_inventory(aggregate_current_source(source_dir)))
                   if args.allow_v070_rtu else current_inventory)
+    if baseline_commit == "77a3aa4c83868fb87737739b2f4f2d12528db357":
+        if baseline_inventory != current_inventory:
+            raise SystemExit("opcua-contract: FAIL: unexpected inventory change since v0.7.0")
+        comparable = current_inventory
     missing_baseline = missing_baseline_contract(baseline_inventory, comparable)
     if args.allow_v060_ota:
         missing_baseline["string_literals"] = [
@@ -1269,6 +1293,8 @@ def main() -> int:
             EXPECTED_V061_AUTHORIZATION_INVENTORY_SHA256
             if args.allow_v061_authorization else None
         ),
+        "reviewed_v071_capabilities": {"driver": "modbus_tcp", "id": 12, "maximumSchema": 3}
+        if args.allow_v070_rtu else None,
         "reviewed_v070_rtu_public_inventory_sha256": (
             EXPECTED_V070_RTU_INVENTORY_SHA256 if args.allow_v070_rtu else None
         ),

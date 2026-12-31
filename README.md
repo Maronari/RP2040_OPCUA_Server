@@ -7,7 +7,15 @@ industrial OPC UA device with PSRAM and W5500 Ethernet. The reference target is
 
 ## Release Status
 
-The [v0.7.0 development build](docs/releases/v0.7.0-verification.md)
+The [v0.7.1 development build](docs/releases/v0.7.1-verification.md)
+adds a read-only Modbus TCP client for up to two IPv4 endpoints and
+eight mappings. The industrial pack enables TCP and RTU independently.
+Set `FIRMWARE_ENABLE_MODBUS_TCP=OFF` to omit TCP. The production base
+pack excludes both. Use a [signed schema 3 profile](docs/channel_model.md#modbus-tcp-client-v071)
+with a trusted configuration key. Validate the installed drivers before
+import or downgrade. Hardware load and recovery checks remain open.
+
+The [v0.7.0 release](docs/releases/v0.7.0-verification.md)
 supports a read-only Modbus RTU master (FC03/04) on the industrial pack.
 Use a [signed schema 2 profile](docs/channel_model.md#modbus-rtu-configuration-v070)
 to configure up to eight channels on one bus. The build needs a trusted
@@ -18,7 +26,7 @@ See [RTU quality and diagnostics](docs/channel_model.md#rtu-quality-and-diagnost
 for recovery behavior and per-slave counters. The [review follow-up](docs/releases/v0.7.0-fixes-verification.md)
 covers regression tests and updated build sizes. RS-485 electrical qualification remains open.
 
-The current builds carry version 0.7.0. No release tag or hardware
+The current builds carry version 0.7.1. No release tag or hardware
 qualification is implied. The industrial adapter is **compile/mock validated,
 not hardware qualified**. See the [changelog](CHANGELOG.md) for compatibility
 and downgrade requirements.
@@ -275,7 +283,7 @@ for C, C++ and assembly. The GNU loader verifier retains its target-specific
 ```sh
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DFIRMWARE_DRIVER_PACK=base -DOTA_BUILD_BOOTLOADER=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build-release --target all ota_artifacts
-python static/tools/verify_version_integrity.py --build-dir build-release --expected-build-type Release --expected-tag v0.7.0 --require-ota-payload
+python static/tools/verify_version_integrity.py --build-dir build-release --expected-build-type Release --expected-tag v0.7.1 --require-ota-payload
 ```
 
 These commands check an unsigned build. The reference Release job alone

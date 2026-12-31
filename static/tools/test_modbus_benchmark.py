@@ -14,6 +14,7 @@ def fixture(clients, repeat, case):
                 opcuaStack=4096, devices=2 if active else 0, groups=8 if active else 0, periodMs=2000,
                 grantGapMs=20, sensorPassUs=250, retries=10, initialSweepMs=2200, healthyGapMs=3400,
                 cycles=[dict(freshSampleMs=2200, freshSessions=clients, phyMs=10, dhcpMs=20)]*10,
+                coreCallbackUs=250, closeMs=40, deadlineMissesHealthy=0, healthyReplyMs=100,
                 psramPeak=100000)
 
 
@@ -22,7 +23,9 @@ def main():
     assert len(compare_tcp({"runs": rows})) == 42
     for field, value in (("readsMs", [18]*1000), ("sensorStack", None), ("retries", 0),
                          ("lostSessions", 1), ("healthyGapMs", 3401), ("psramPeak", 108193),
-                         ("lwipFailures", 1), ("grantGapMs", 21), ("watchdogProgress", 0)):
+                         ("lwipFailures", 1), ("grantGapMs", 21), ("watchdogProgress", 0),
+                         ("coreCallbackUs", 251), ("closeMs", 41), ("deadlineMissesHealthy", 1),
+                         ("healthyReplyMs", 101)):
         original = rows[3][field]
         rows[3][field] = value
         try:

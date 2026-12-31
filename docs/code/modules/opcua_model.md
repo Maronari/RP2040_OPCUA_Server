@@ -196,8 +196,14 @@ flowchart TD
 | --- | --- | --- |
 | `Device.Compatibility.FirmwareProfile` | `String` | Компилируемая идентичность драйвер-пака (`ROADMAP.md` 5.1), отдельно от рантайм-пресета конфигурации |
 | `Device.Compatibility.HardwareRevision` | `String` | `device_profile_config_t::hw_revision` |
-| `Device.Compatibility.ConfigurationSchemaVersion` | `UInt32` | Максимальная поддерживаемая схема. С RTU это 2, в остальных сборках 1. Версию активного профиля показывает `ExportConfig`. |
+| `Device.Compatibility.ConfigurationSchemaVersion` | `UInt32` | Максимальная поддерживаемая схема. С TCP это 3, только с RTU — 2, без обоих драйверов — 1. Версию активного профиля показывает `ExportConfig`. |
 | `Device.Compatibility.SupportedDrivers.<name>` | `String` (JSON) | По одному статическому узлу на запись `driver_catalog` — цикл по `driver_catalog_count()`/`_get_by_index()`, так что поддерево всегда отражает фактически скомпилированный каталог драйверов, а не жёстко заданное число |
+
+При включённом `FIRMWARE_ENABLE_MODBUS_TCP` доступен
+`ns=1;s=Device.Compatibility.SupportedDrivers.modbus_tcp` с BrowseName
+`modbus_tcp` и driverId 12. Схема 3 допускает совместную работу с RTU,
+если установлен драйвер 11. Идентификаторы каналов и сигнатуры методов
+сохраняются. Подробнее в [описании профиля](../../channel_model.md#modbus-tcp-client-v071).
 
 В промышленной сборке с `FIRMWARE_ENABLE_MODBUS_RTU=ON` с этапа v0.7.0 T3
 метод `ListDrivers` включает `modbus_rtu` (ID 11). Узел

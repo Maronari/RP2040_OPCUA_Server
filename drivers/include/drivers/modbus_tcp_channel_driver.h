@@ -30,7 +30,7 @@ typedef struct
     uint16_t periods[MB_POINTS];
     uint8_t enabled, members[MB_PEERS], cursor[MB_PEERS], pending[MB_PEERS];
     uint8_t count, next, ready, good, stale, failed, notify, notified_stale;
-    bool started, initial_expired, posted;
+    bool started, initial_expired;
     mb_completion_t reply;
 } mb_schedule_t;
 

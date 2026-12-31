@@ -58,7 +58,7 @@ def main() -> int:
     # Every compiled catalog entry is guarded by a flag, and matches its descriptor.
     flags = module.catalog_flags(catalog_source)
     assert set(flags) == {"internal_temp", "adc_voltage", "gpio_input", "gpio_output", "ads8688", "ad5422",
-                          "max22190", "ips2050", "uic", "synthetic", "modbus_rtu"}, flags
+                          "max22190", "ips2050", "uic", "synthetic", "modbus_rtu", "modbus_tcp"}, flags
     assert flags["modbus_rtu"] == "FIRMWARE_ENABLE_MODBUS_RTU"
     catalog_caps = catalog_capabilities(catalog_source)
     assert set(catalog_caps) == set(flags), catalog_caps
@@ -86,6 +86,12 @@ def main() -> int:
         industrial = module.expected_from_build(build, catalog_source, descriptors, config_wire)
         assert industrial["configurationSchemaVersion"] == 2
         assert industrial["drivers"]["modbus_rtu"]["id"] == 11
+
+        for rtu in ("OFF", "ON"):
+            cache_tcp = rtu_cache.replace("MODBUS_TCP:BOOL=OFF", "MODBUS_TCP:BOOL=ON")
+            (build / "CMakeCache.txt").write_text(cache_tcp.replace("MODBUS_RTU:BOOL=OFF", f"MODBUS_RTU:BOOL={rtu}"))
+            tcp = module.expected_from_build(build, catalog_source, descriptors, config_wire)
+            assert tcp["configurationSchemaVersion"] == 3 and tcp["drivers"]["modbus_tcp"]["id"] == 12
 
         # A build artifact that drifted from the firmware constant is refused.
         export["schemaVersion"] = schema + 1

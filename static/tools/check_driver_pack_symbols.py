@@ -79,6 +79,17 @@ def parse_nm(text: str) -> set[str]:
     return symbols
 
 
+TCP_SYMBOLS = {"modbus_tcp_channel_driver", "mb_pump", "mb_transport_post", "mb_transport_take",
+               "mb_transport_stop", "mb_client_step", "modbus_tcp_feed", "sensor_manager_tcp_degraded"}
+
+
+def check_tcp(enabled: bool, symbols: set[str]) -> None:
+    if enabled and TCP_SYMBOLS - symbols:
+        fail(f"missing TCP symbols: {sorted(TCP_SYMBOLS - symbols)}")
+    if not enabled and any(s.startswith(("modbus_tcp_", "mb_", "sensor_manager_tcp_", "g_tcp")) for s in symbols):
+        fail("disabled TCP linked into ELF")
+
+
 def check_rtu(enabled: bool, symbols: set[str]) -> None:
     if enabled:
         missing = {
@@ -111,6 +122,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--driver-pack", required=True)
     parser.add_argument("--cmake-cache", type=pathlib.Path)
+    parser.add_argument("--expect-tcp", choices=("ON", "OFF"))
     parser.add_argument("--expect-rtu", choices=("ON", "OFF"),
                         help="Require a matching CMake option and linked image")
     source = parser.add_mutually_exclusive_group(required=True)
@@ -128,6 +140,8 @@ def main() -> int:
     symbols = parse_nm(text)
     if not symbols:
         fail("no symbols read")
+    if args.expect_tcp and not args.cmake_cache:
+        fail("--expect-tcp requires --cmake-cache")
     if args.expect_rtu and not args.cmake_cache:
         fail("--expect-rtu requires --cmake-cache")
     if args.cmake_cache:
@@ -138,6 +152,12 @@ def main() -> int:
         if args.expect_rtu and option[1] != args.expect_rtu:
             fail(f"expected RTU {args.expect_rtu}, configured {option[1]}")
         check_rtu(option[1] == "ON", symbols)
+        tcp = re.search(r"^FIRMWARE_ENABLE_MODBUS_TCP:BOOL=(ON|OFF)$", cache, re.M)
+        if not tcp or (args.expect_tcp and tcp[1] != args.expect_tcp):
+            fail("unexpected TCP setting")
+        check_tcp(tcp[1] == "ON", symbols)
+    elif args.driver_pack == "base":
+        check_tcp(False, symbols)
     print(check(args.driver_pack, symbols))
     return 0
 

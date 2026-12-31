@@ -44,11 +44,10 @@ def main():
             "services/src/alarm_service.c", "services/src/device_health_service.c",
             "static/tests/modbus_rtu/schedule_test.c",
         ]
-        tcp = [*schedule[:-1], "-DFIRMWARE_ENABLE_MODBUS_TCP=1", "-Iport/lwip",
-               "drivers/src/modbus_tcp.c", "drivers/src/modbus_tcp_channel_driver.c",
-               "static/tests/modbus_tcp/schedule_test.c"]
-        combined = [*transaction, *tcp[len(schedule)-1:-1], "static/tests/modbus_tcp/no_io.c"]
-        for sources in (schedule, tcp, transaction, combined):
+        tcp_sources = ["-DFIRMWARE_ENABLE_MODBUS_TCP=1", "-Iport/lwip",
+                       "drivers/src/modbus_tcp.c", "drivers/src/modbus_tcp_channel_driver.c"]
+        tcp = [*schedule[:-1], *tcp_sources, "static/tests/modbus_tcp/schedule_test.c"]
+        for sources in (schedule, tcp, transaction, [*transaction, *tcp_sources]):
             subprocess.run([*common, *sources, "-o", str(exe)], cwd=root, check=True)
             subprocess.run([str(exe)], check=True, timeout=15)
 

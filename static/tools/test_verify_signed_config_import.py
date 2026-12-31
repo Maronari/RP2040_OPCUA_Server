@@ -156,6 +156,16 @@ def check_signed_rtu(base, document, keys, failures):
     code, out = run_tool(base, rtu, keys)
     if code or FakeDevice.state['config'] != rtu or FakeDevice.state['floor'] != 8:
         failures.append('schema 2 signed round trip failed')
+    tcp = json.loads(json.dumps(rtu))
+    tcp["schemaVersion"] = 3
+    tcp["channels"][0]["driverId"] = 12
+    point = tcp.pop("modbusRtu")["mappings"][0]
+    del point["slave"]
+    point["endpoint"] = 0
+    tcp["modbusTcp"] = dict(endpoints=[dict(index=0, ipv4="192.168.10.20", port=502, unit=255)], mappings=[point])
+    code, out = run_tool(base, tcp, keys)
+    if code or FakeDevice.state["config"] != tcp or FakeDevice.state["floor"] != 8:
+        failures.append("schema 3 signed round trip failed")
     for limit in (1, 4, 16):
         reduced = dict(rtu, channels=rtu['channels'][:limit])
         if len(json.loads(tool.canonical(reduced))['channels']) != limit:

@@ -470,8 +470,12 @@ def check_tcp_run(row, case, clients):
         metric(row, "periodMs", 2000, 2000)
         metric(row, "grantGapMs", 0, 20)
         metric(row, "sensorPassUs", 0, 250)
+        metric(row, "coreCallbackUs", 0, 250)
+        metric(row, "closeMs", 0, 40)
+        metric(row, "deadlineMissesHealthy", 0, 0)
         metric(row, "retries", int(case in ("one-silent", "all-silent", "restart")))
         if case != "all-silent":
+            metric(row, "healthyReplyMs", 0, 100)
             metric(row, "initialSweepMs", 1, 2200)
             metric(row, "healthyGapMs", 1, 3400 if case == "one-silent" else 3600)
     if case in ("restart", "link-loss"):

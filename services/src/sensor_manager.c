@@ -140,7 +140,11 @@ static TaskHandle_t g_sensor_task;
 #if FIRMWARE_ENABLE_MODBUS_TCP
 typedef struct
 {
-    mb_schedule_t banks[2];
+    union {
+        mb_schedule_t banks[2];
+        /* Admission only, before either bank is constructed. */
+        psram_allocator_stats_t admission;
+    };
     mb_transport_t bus;
     uint32_t generation;
     bool draining;
@@ -174,13 +178,20 @@ static bool allocate_tcp(void)
 {
     if (tcp)
         return !tcp->draining;
-    psram_allocator_stats_t stats;
-    if (!psram_allocator_get_stats(&stats) || !stats.total_bytes ||
-        stats.free_bytes < sizeof(*tcp)+stats.total_bytes/16 ||
-        stats.largest_free_block_bytes < sizeof(*tcp)+stats.total_bytes/32)
+    tcp_storage_t *candidate = psram_calloc(1, sizeof(*candidate));
+    if (!candidate)
         return false;
-    tcp = psram_calloc(1,sizeof(*tcp));
-    return tcp != NULL;
+    psram_allocator_stats_t *stats = &candidate->admission;
+    if (!psram_allocator_get_stats(stats) || !stats->total_bytes ||
+        stats->free_bytes < stats->total_bytes / 16 ||
+        stats->largest_free_block_bytes < stats->total_bytes / 32)
+    {
+        psram_free(candidate);
+        return false;
+    }
+    memset(candidate->banks, 0, sizeof(candidate->banks));
+    tcp = candidate;
+    return true;
 }
 
 static bool prepare_tcp(uint8_t bank, size_t count, const device_profile_config_t *cfg, bool restore)
@@ -343,6 +354,30 @@ static bool sensor_manager_text_is_bounded(const char *text, size_t capacity, bo
     return text != NULL && memchr(text, '\0', capacity) != NULL && (!required || text[0] != '\0');
 }
 
+static const driver_catalog_entry_t *candidate_driver(const config_channel_definition_t *stored)
+{
+    const driver_catalog_entry_t *entry;
+    if (!sensor_manager_text_is_bounded(stored->id, CONFIG_SERVICE_CHANNEL_ID_MAX_LEN, true) ||
+        !sensor_manager_text_is_bounded(stored->name, CONFIG_SERVICE_CHANNEL_NAME_MAX_LEN, true) ||
+        !sensor_manager_text_is_bounded(stored->description, CONFIG_SERVICE_CHANNEL_DESCRIPTION_MAX_LEN, false) ||
+        !sensor_manager_text_is_bounded(stored->unit, CONFIG_SERVICE_CHANNEL_UNIT_MAX_LEN, false) ||
+        (entry = driver_catalog_get_by_id(stored->driver_id)) == NULL ||
+        entry->validate_source == NULL || !entry->validate_source(stored->source_index, stored->source_flags) ||
+        !driver_catalog_supports_value_type(entry, (telemetry_channel_value_type_t)stored->value_type) ||
+        /* v0.4.1 persisted reserved flag bits without rejecting them.
+         * Check an explicit v0.4.2 writable declaration here while
+         * retaining that opaque-bit compatibility. */
+        (((stored->flags & TELEMETRY_CHANNEL_FLAG_WRITABLE) != 0u) &&
+         ((stored->flags & ~(TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_HISTORIZED |
+                             TELEMETRY_CHANNEL_FLAG_ALARM_ENABLED | TELEMETRY_CHANNEL_FLAG_WRITABLE)) == 0u) &&
+         ((entry->capabilities & TELEMETRY_DRIVER_CAPABILITY_WRITE) == 0u || entry->driver == NULL ||
+          entry->driver->write == NULL)))
+    {
+        return NULL;
+    }
+    return entry;
+}
+
 /**
  * @brief Validates and builds a candidate channel bank from @p config
  *        without touching any driver/hardware.
@@ -389,25 +424,9 @@ static bool sensor_manager_prepare_candidate(const device_profile_config_t *conf
         {
             continue;
         }
-        if (prepared >= PLATFORM_CHANNEL_LIMIT ||
-            !sensor_manager_text_is_bounded(stored->id, CONFIG_SERVICE_CHANNEL_ID_MAX_LEN, true) ||
-            !sensor_manager_text_is_bounded(stored->name, CONFIG_SERVICE_CHANNEL_NAME_MAX_LEN, true) ||
-            !sensor_manager_text_is_bounded(stored->description, CONFIG_SERVICE_CHANNEL_DESCRIPTION_MAX_LEN, false) ||
-            !sensor_manager_text_is_bounded(stored->unit, CONFIG_SERVICE_CHANNEL_UNIT_MAX_LEN, false) ||
-            (entry = driver_catalog_get_by_id(stored->driver_id)) == NULL ||
-            entry->validate_source == NULL || !entry->validate_source(stored->source_index, stored->source_flags) ||
-            !driver_catalog_supports_value_type(entry, (telemetry_channel_value_type_t)stored->value_type) ||
-            /* v0.4.1 persisted reserved flag bits without rejecting them.
-             * Check an explicit v0.4.2 writable declaration here while
-             * retaining that opaque-bit compatibility. */
-            (((stored->flags & TELEMETRY_CHANNEL_FLAG_WRITABLE) != 0u) &&
-             ((stored->flags & ~(TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_HISTORIZED |
-                                 TELEMETRY_CHANNEL_FLAG_ALARM_ENABLED | TELEMETRY_CHANNEL_FLAG_WRITABLE)) == 0u) &&
-             ((entry->capabilities & TELEMETRY_DRIVER_CAPABILITY_WRITE) == 0u || entry->driver == NULL ||
-              entry->driver->write == NULL)))
-        {
+        entry = candidate_driver(stored);
+        if (!entry || prepared >= PLATFORM_CHANNEL_LIMIT)
             return false;
-        }
         for (size_t other = 0u; other < prepared; ++other)
         {
             if (strcmp(stored->id, g_runtime_channel_configs[candidate_bank][other].metadata.id) == 0)
@@ -1289,6 +1308,21 @@ bool sensor_manager_init(void)
     return sensor_manager_activate_running_config();
 }
 
+#ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
+static void poll_board_if_due(TickType_t *last_board)
+{
+    /* No waiting behind channel activation. Missed samples age out. */
+    const TickType_t now = xTaskGetTickCount();
+    if ((TickType_t)(now - *last_board) >= configTICK_RATE_HZ &&
+        g_activate_mutex && xSemaphoreTake(g_activate_mutex, 0) == pdTRUE)
+    {
+        board_diagnostics_sample();
+        *last_board = now;
+        sensor_manager_unlock();
+    }
+}
+#endif
+
 void sensor_manager_task(void *argument)
 {
     TickType_t last_wake_time = xTaskGetTickCount();
@@ -1304,15 +1338,7 @@ void sensor_manager_task(void *argument)
     while (true)
     {
 #ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
-        /* No waiting behind channel activation. Missed samples age out. */
-        const TickType_t now = xTaskGetTickCount();
-        if ((TickType_t)(now - last_board) >= configTICK_RATE_HZ &&
-            g_activate_mutex && xSemaphoreTake(g_activate_mutex, 0) == pdTRUE)
-        {
-            board_diagnostics_sample();
-            last_board = now;
-            sensor_manager_unlock();
-        }
+        poll_board_if_due(&last_board);
 #endif
         if (config_service_get_acquisition_revision() != g_applied_config_revision
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
