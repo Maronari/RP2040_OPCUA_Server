@@ -12,6 +12,7 @@
 #include "services/config_package_format.h"
 #include "services/config_signing_policy.h"
 #include "services/security_service.h"
+#include "services/ota_boot_window.h"
 
 #ifndef CONFIG_IMPORT_ALLOW_UNSIGNED_DEVELOPMENT
 #define CONFIG_IMPORT_ALLOW_UNSIGNED_DEVELOPMENT 0
@@ -221,7 +222,9 @@ config_validate_service_result_t config_package_service_validate_imported(config
                                               out_sequence);
     }
 
-    if (!config_package_service_unsigned_import_allowed())
+    /* Only the legacy schema may use a commissioning exception. Reject
+     * an unspecified schema too, before JSON auto-detection can select 2. */
+    if (schema_version != CONFIG_STORE_SCHEMA_VERSION_CURRENT || !config_package_service_unsigned_import_allowed())
     {
         return config_package_reject(out_report, CONFIG_VALIDATE_RESULT_UNSIGNED_REJECTED, schema_version,
                                      payload_size, payload_crc32,
@@ -234,10 +237,12 @@ config_validate_service_result_t config_package_service_validate_imported(config
 config_package_commit_result_t config_package_service_commit(const device_profile_config_t *candidate,
                                                              uint32_t sequence)
 {
-    if (candidate == NULL)
+    if (candidate == NULL || (sequence == 0u && config_profile_schema(candidate) == CONFIG_STORE_SCHEMA_VERSION_RTU))
     {
         return CONFIG_PACKAGE_COMMIT_INVALID_ARGUMENT;
     }
+    if (ota_boot_window_is_unconfirmed())
+        return CONFIG_PACKAGE_COMMIT_CONFIG_FAILED;
     /* Floor first: an interruption burns the sequence but never re-enables
      * an accepted package (D5). */
     if (sequence != 0u && !security_service_advance_config_sequence_floor(sequence))

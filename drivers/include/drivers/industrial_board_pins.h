@@ -8,6 +8,10 @@
 #define INDUSTRIAL_WD_ENABLE_GPIO 3u
 #define INDUSTRIAL_RAIL_BASE_GPIO 44u
 #define INDUSTRIAL_UIC_BASE_GPIO 40u
+#define INDUSTRIAL_RS485_UART 1u
+#define INDUSTRIAL_RS485_TX_GPIO 36u
+#define INDUSTRIAL_RS485_RX_GPIO 37u
+#define INDUSTRIAL_RS485_DE_RE_GPIO 38u
 /* MAX22190 /READY (DI_READY_N), active low. Direct MCU input as of the
  * 2026-09-10 HARDWARE_MVP.md revision -- it previously reached the MCU
  * through TCAL9539 P14, which no longer exists. The board provides an

@@ -58,7 +58,7 @@ static const char *config_export_network_mode_to_string(network_mode_t mode)
 
 /**
  * @brief Initializes @p writer to write into @p buffer, or into an
- * already-overflowed state if @p buffer/@p capacity are invalid.
+ * overflow state on zero capacity. A NULL buffer counts encoded bytes.
  * @note No-op if @p writer is NULL.
  */
 static void config_json_writer_init(config_json_writer_t *writer, char *buffer, size_t capacity)
@@ -71,9 +71,9 @@ static void config_json_writer_init(config_json_writer_t *writer, char *buffer, 
     writer->buffer = buffer;
     writer->capacity = capacity;
     writer->length = 0u;
-    writer->overflow = (buffer == NULL || capacity == 0u);
+    writer->overflow = capacity == 0u;
 
-    if (!writer->overflow)
+    if (buffer && !writer->overflow)
     {
         writer->buffer[0] = '\0';
     }
@@ -99,9 +99,12 @@ static void config_json_writer_append_bytes(config_json_writer_t *writer, const 
         return;
     }
 
-    memcpy(writer->buffer + writer->length, text, text_length);
+    if (writer->buffer)
+    {
+        memcpy(writer->buffer + writer->length, text, text_length);
+        writer->buffer[writer->length + text_length] = '\0';
+    }
     writer->length += text_length;
-    writer->buffer[writer->length] = '\0';
 }
 
 /** @brief Appends a NUL-terminated literal string (JSON punctuation/keys). No-op if @p text is NULL. */
@@ -181,8 +184,8 @@ static void config_json_writer_append_format(config_json_writer_t *writer, const
     }
 
     va_start(args, format);
-    written = vsnprintf(writer->buffer + writer->length,
-                        writer->capacity - writer->length,
+    written = vsnprintf(writer->buffer ? writer->buffer + writer->length : NULL,
+                        writer->buffer ? writer->capacity - writer->length : 0u,
                         format,
                         args);
     va_end(args);
@@ -235,6 +238,12 @@ static void config_json_writer_append_quoted(config_json_writer_t *writer,
         case '\"':
             config_json_writer_append_raw(writer, "\\\"");
             break;
+        case '\b':
+            config_json_writer_append_raw(writer, "\\b");
+            break;
+        case '\f':
+            config_json_writer_append_raw(writer, "\\f");
+            break;
         case '\n':
             config_json_writer_append_raw(writer, "\\n");
             break;
@@ -245,7 +254,10 @@ static void config_json_writer_append_quoted(config_json_writer_t *writer,
             config_json_writer_append_raw(writer, "\\t");
             break;
         default:
-            config_json_writer_append_char(writer, cursor[index]);
+            if ((unsigned char)cursor[index] < 0x20)
+                writer->overflow = true;
+            else
+                config_json_writer_append_char(writer, cursor[index]);
             break;
         }
 
@@ -365,6 +377,147 @@ static void config_json_writer_append_mac(config_json_writer_t *writer, const ui
                                      (unsigned)mac[5]);
 }
 
+bool config_export_service_write_slot_json(size_t index, const config_channel_definition_t *channel,
+                                           const char *driver, char *buffer, size_t capacity)
+{
+    if (!channel || !driver || !buffer || !capacity)
+        return false;
+    config_json_writer_t writer;
+    config_json_writer_init(&writer, buffer, capacity);
+    config_json_writer_append_format(&writer,
+        "{\"slot\":%u,\"inUse\":true,\"enabled\":%s,\"driverId\":%u,\"driver\":\"%s\","
+        "\"sourceIndex\":%u,\"sourceFlags\":%u,\"id\":",
+        (unsigned)index, channel->settings.enabled ? "true" : "false", (unsigned)channel->driver_id,
+        driver, (unsigned)channel->source_index, (unsigned)channel->source_flags);
+    config_json_writer_append_quoted(&writer, channel->id, sizeof(channel->id));
+    config_json_writer_append_raw(&writer, ",\"name\":");
+    config_json_writer_append_quoted(&writer, channel->name, sizeof(channel->name));
+    config_json_writer_append_raw(&writer, ",\"unit\":");
+    config_json_writer_append_quoted(&writer, channel->unit, sizeof(channel->unit));
+    config_json_writer_append_format(&writer,
+        ",\"samplePeriodMs\":%lu,\"publishPeriodMs\":%lu,\"historyIntervalMs\":%lu,\"scale\":",
+        (unsigned long)channel->settings.sample_period_ms, (unsigned long)channel->settings.publish_period_ms,
+        (unsigned long)channel->settings.history_interval_ms);
+    config_json_writer_append_double(&writer, channel->settings.scale);
+    config_json_writer_append_raw(&writer, ",\"offset\":");
+    config_json_writer_append_double(&writer, channel->settings.offset);
+    config_json_writer_append_raw(&writer, ",\"warningThreshold\":");
+    config_json_writer_append_double(&writer, channel->settings.warning_threshold);
+    config_json_writer_append_raw(&writer, ",\"criticalThreshold\":");
+    config_json_writer_append_double(&writer, channel->settings.critical_threshold);
+    config_json_writer_append_char(&writer, '}');
+    return !writer.overflow;
+}
+
+static void append_profile_network(config_json_writer_t *writer, const device_profile_config_t *config)
+{
+    config_json_writer_append_raw(writer, "\"network\":{");
+    config_json_writer_append_raw(writer, "\"mode\":");
+    config_json_writer_append_quoted(writer, config_export_network_mode_to_string(config->network_mode),
+                                     sizeof("static"));
+    config_json_writer_append_raw(writer, ",\"mac\":");
+    config_json_writer_append_mac(writer, config->mac);
+    config_json_writer_append_raw(writer, ",\"staticIp\":");
+    config_json_writer_append_ipv4(writer, config->static_ip);
+    config_json_writer_append_raw(writer, ",\"staticNetmask\":");
+    config_json_writer_append_ipv4(writer, config->static_netmask);
+    config_json_writer_append_raw(writer, ",\"staticGateway\":");
+    config_json_writer_append_ipv4(writer, config->static_gateway);
+    config_json_writer_append_raw(writer, ",\"staticDns\":");
+    config_json_writer_append_ipv4(writer, config->static_dns);
+    config_json_writer_append_raw(writer, "},");
+}
+
+static void append_profile_channels(config_json_writer_t *writer, const device_profile_config_t *config)
+{
+    config_json_writer_append_raw(writer, "\"channels\":[");
+    for (size_t index = 0u; index < PLATFORM_CHANNEL_LIMIT; ++index)
+    {
+        const config_channel_definition_t *channel = &config->channels[index];
+
+        if (index > 0u)
+        {
+            config_json_writer_append_raw(writer, ",");
+        }
+
+        config_json_writer_append_raw(writer, "{");
+        config_json_writer_append_format(writer,
+                                         "\"slot\":%u,\"inUse\":%s,\"kind\":%u,\"valueType\":%u,\"driverId\":%u,\"sourceIndex\":%u,\"sourceFlags\":%u,",
+                                         (unsigned)index,
+                                         channel->in_use != 0u ? "true" : "false",
+                                         (unsigned)channel->kind,
+                                         (unsigned)channel->value_type,
+                                         (unsigned)channel->driver_id,
+                                         (unsigned)channel->source_index,
+                                         (unsigned)channel->source_flags);
+        config_json_writer_append_raw(writer, "\"id\":");
+        config_json_writer_append_quoted(writer, channel->id, sizeof(channel->id));
+        config_json_writer_append_raw(writer, ",\"name\":");
+        config_json_writer_append_quoted(writer, channel->name, sizeof(channel->name));
+        config_json_writer_append_raw(writer, ",\"description\":");
+        config_json_writer_append_quoted(writer, channel->description, sizeof(channel->description));
+        config_json_writer_append_raw(writer, ",\"unit\":");
+        config_json_writer_append_quoted(writer, channel->unit, sizeof(channel->unit));
+        config_json_writer_append_format(writer, ",\"flags\":%lu,\"minimum\":", (unsigned long)channel->flags);
+        config_json_writer_append_double(writer, channel->minimum);
+        config_json_writer_append_raw(writer, ",\"maximum\":");
+        config_json_writer_append_double(writer, channel->maximum);
+        config_json_writer_append_format(writer,
+                                         ",\"hasMinimum\":%s,\"hasMaximum\":%s,\"enabled\":%s,"
+                                         "\"samplePeriodMs\":%lu,\"publishPeriodMs\":%lu,\"historyIntervalMs\":%lu,"
+                                         "\"scale\":",
+                                         channel->has_minimum != 0u ? "true" : "false",
+                                         channel->has_maximum != 0u ? "true" : "false",
+                                         channel->settings.enabled ? "true" : "false",
+                                         (unsigned long)channel->settings.sample_period_ms,
+                                         (unsigned long)channel->settings.publish_period_ms,
+                                         (unsigned long)channel->settings.history_interval_ms);
+        config_json_writer_append_double(writer, channel->settings.scale);
+        config_json_writer_append_raw(writer, ",\"offset\":");
+        config_json_writer_append_double(writer, channel->settings.offset);
+        config_json_writer_append_raw(writer, ",\"warningThreshold\":");
+        config_json_writer_append_double(writer, channel->settings.warning_threshold);
+        config_json_writer_append_raw(writer, ",\"criticalThreshold\":");
+        config_json_writer_append_double(writer, channel->settings.critical_threshold);
+        config_json_writer_append_raw(writer, ",\"lowThreshold\":");
+        config_json_writer_append_double(writer, channel->settings.low_threshold);
+        config_json_writer_append_raw(writer, ",\"lowLowThreshold\":");
+        config_json_writer_append_double(writer, channel->settings.low_low_threshold);
+        config_json_writer_append_raw(writer, ",\"alarmHysteresis\":");
+        config_json_writer_append_double(writer, channel->settings.alarm_hysteresis);
+        config_json_writer_append_format(writer, ",\"alarmDebounceMs\":%lu}",
+                                         (unsigned long)channel->settings.alarm_debounce_ms);
+    }
+    config_json_writer_append_char(writer, ']');
+}
+
+#if FIRMWARE_ENABLE_MODBUS_RTU
+static void append_profile_rtu(config_json_writer_t *writer, const device_profile_config_t *config)
+{
+    if (config_profile_schema(config) == CONFIG_STORE_SCHEMA_VERSION_RTU)
+    {
+        const modbus_rtu_config_t *bus = &config->modbus_rtu;
+        config_json_writer_append_format(writer,
+            ",\"modbusRtu\":{\"baud\":%lu,\"parity\":%u,\"stopBits\":%u,\"mappings\":[",
+            (unsigned long)bus->baud, bus->parity, bus->stops);
+        bool first = true;
+        for (unsigned i = 0; i < MODBUS_RTU_POINTS; ++i)
+        {
+            const modbus_rtu_mapping_t *point = &bus->points[i];
+            if (!point->slave)
+                continue;
+            config_json_writer_append_format(writer,
+                "%s{\"index\":%u,\"slave\":%u,\"function\":%u,\"address\":%u,\"type\":%u,"
+                "\"width\":%u,\"byteOrder\":%u,\"wordOrder\":%u}",
+                first ? "" : ",", i, point->slave, point->function, point->address,
+                point->type, point->width, point->byte_order, point->word_order);
+            first = false;
+        }
+        config_json_writer_append_raw(writer, "]}");
+    }
+}
+#endif
+
 /**
  * @brief Serializes @p config as the public configuration JSON schema:
  * `schemaVersion`, `device`, `network`, `time`, `mqtt`, `diagnostics`,
@@ -380,22 +533,23 @@ static bool config_export_service_write_profile_json(const device_profile_config
 {
     config_json_writer_t writer;
 
-    if (config == NULL || buffer == NULL || buffer_size == 0u)
+    if (config == NULL || buffer_size == 0u)
     {
         return false;
     }
     /* v0.6.1 D6: a stored broker URL with credentials (accepted before
      * v0.6.1) is never exported verbatim; the export fails closed. */
-    if (config_validate_service_url_has_credentials(config->mqtt_broker_url))
+    if (!memchr(config->mqtt_broker_url, '\0', sizeof(config->mqtt_broker_url)) ||
+        config_validate_service_url_has_credentials(config->mqtt_broker_url))
     {
-        buffer[0] = '\0';
+        if (buffer) buffer[0] = '\0';
         return false;
     }
 
     config_json_writer_init(&writer, buffer, buffer_size);
     config_json_writer_append_raw(&writer, "{");
 
-    config_json_writer_append_format(&writer, "\"schemaVersion\":%u,", (unsigned)CONFIG_STORE_SCHEMA_VERSION_CURRENT);
+    config_json_writer_append_format(&writer, "\"schemaVersion\":%u,", (unsigned)config_profile_schema(config));
     config_json_writer_append_raw(&writer, "\"device\":{");
     config_json_writer_append_raw(&writer, "\"manufacturer\":");
     config_json_writer_append_quoted(&writer, config->manufacturer, sizeof(config->manufacturer));
@@ -435,21 +589,7 @@ static bool config_export_service_write_profile_json(const device_profile_config
                                      sizeof(config->operational_location_path));
     config_json_writer_append_raw(&writer, "},");
 
-    config_json_writer_append_raw(&writer, "\"network\":{");
-    config_json_writer_append_raw(&writer, "\"mode\":");
-    config_json_writer_append_quoted(&writer, config_export_network_mode_to_string(config->network_mode),
-                                     sizeof("static"));
-    config_json_writer_append_raw(&writer, ",\"mac\":");
-    config_json_writer_append_mac(&writer, config->mac);
-    config_json_writer_append_raw(&writer, ",\"staticIp\":");
-    config_json_writer_append_ipv4(&writer, config->static_ip);
-    config_json_writer_append_raw(&writer, ",\"staticNetmask\":");
-    config_json_writer_append_ipv4(&writer, config->static_netmask);
-    config_json_writer_append_raw(&writer, ",\"staticGateway\":");
-    config_json_writer_append_ipv4(&writer, config->static_gateway);
-    config_json_writer_append_raw(&writer, ",\"staticDns\":");
-    config_json_writer_append_ipv4(&writer, config->static_dns);
-    config_json_writer_append_raw(&writer, "},");
+    append_profile_network(&writer, config);
 
     config_json_writer_append_raw(&writer, "\"time\":{");
     config_json_writer_append_raw(&writer, "\"ntpServer\":");
@@ -482,77 +622,31 @@ static bool config_export_service_write_profile_json(const device_profile_config
                                      (unsigned)config->opcua_port,
                                      config->enable_alarm_ack_method ? "true" : "false");
 
-    config_json_writer_append_raw(&writer, "\"channels\":[");
-    for (size_t index = 0u; index < PLATFORM_CHANNEL_LIMIT; ++index)
-    {
-        const config_channel_definition_t *channel = &config->channels[index];
-
-        if (index > 0u)
-        {
-            config_json_writer_append_raw(&writer, ",");
-        }
-
-        config_json_writer_append_raw(&writer, "{");
-        config_json_writer_append_format(&writer,
-                                         "\"slot\":%u,\"inUse\":%s,\"kind\":%u,\"valueType\":%u,\"driverId\":%u,\"sourceIndex\":%u,\"sourceFlags\":%u,",
-                                         (unsigned)index,
-                                         channel->in_use != 0u ? "true" : "false",
-                                         (unsigned)channel->kind,
-                                         (unsigned)channel->value_type,
-                                         (unsigned)channel->driver_id,
-                                         (unsigned)channel->source_index,
-                                         (unsigned)channel->source_flags);
-        config_json_writer_append_raw(&writer, "\"id\":");
-        config_json_writer_append_quoted(&writer, channel->id, sizeof(channel->id));
-        config_json_writer_append_raw(&writer, ",\"name\":");
-        config_json_writer_append_quoted(&writer, channel->name, sizeof(channel->name));
-        config_json_writer_append_raw(&writer, ",\"description\":");
-        config_json_writer_append_quoted(&writer, channel->description, sizeof(channel->description));
-        config_json_writer_append_raw(&writer, ",\"unit\":");
-        config_json_writer_append_quoted(&writer, channel->unit, sizeof(channel->unit));
-        config_json_writer_append_format(&writer, ",\"flags\":%lu,\"minimum\":", (unsigned long)channel->flags);
-        config_json_writer_append_double(&writer, channel->minimum);
-        config_json_writer_append_raw(&writer, ",\"maximum\":");
-        config_json_writer_append_double(&writer, channel->maximum);
-        config_json_writer_append_format(&writer,
-                                         ",\"hasMinimum\":%s,\"hasMaximum\":%s,\"enabled\":%s,"
-                                         "\"samplePeriodMs\":%lu,\"publishPeriodMs\":%lu,\"historyIntervalMs\":%lu,"
-                                         "\"scale\":",
-                                         channel->has_minimum != 0u ? "true" : "false",
-                                         channel->has_maximum != 0u ? "true" : "false",
-                                         channel->settings.enabled ? "true" : "false",
-                                         (unsigned long)channel->settings.sample_period_ms,
-                                         (unsigned long)channel->settings.publish_period_ms,
-                                         (unsigned long)channel->settings.history_interval_ms);
-        config_json_writer_append_double(&writer, channel->settings.scale);
-        config_json_writer_append_raw(&writer, ",\"offset\":");
-        config_json_writer_append_double(&writer, channel->settings.offset);
-        config_json_writer_append_raw(&writer, ",\"warningThreshold\":");
-        config_json_writer_append_double(&writer, channel->settings.warning_threshold);
-        config_json_writer_append_raw(&writer, ",\"criticalThreshold\":");
-        config_json_writer_append_double(&writer, channel->settings.critical_threshold);
-        config_json_writer_append_raw(&writer, ",\"lowThreshold\":");
-        config_json_writer_append_double(&writer, channel->settings.low_threshold);
-        config_json_writer_append_raw(&writer, ",\"lowLowThreshold\":");
-        config_json_writer_append_double(&writer, channel->settings.low_low_threshold);
-        config_json_writer_append_raw(&writer, ",\"alarmHysteresis\":");
-        config_json_writer_append_double(&writer, channel->settings.alarm_hysteresis);
-        config_json_writer_append_format(&writer, ",\"alarmDebounceMs\":%lu}",
-                                         (unsigned long)channel->settings.alarm_debounce_ms);
-    }
-    config_json_writer_append_raw(&writer, "]}");
+    append_profile_channels(&writer, config);
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    append_profile_rtu(&writer, config);
+#endif
+    config_json_writer_append_char(&writer, '}');
 
     return !writer.overflow;
 }
 
+#if FIRMWARE_ENABLE_MODBUS_RTU
+bool config_export_service_profile_fits(const device_profile_config_t *config)
+{
+    /* Same escaped output and NUL bound as the OPC UA export buffer. */
+    return config_export_service_write_profile_json(config, NULL, CONFIG_PROFILE_EXPORT_CAPACITY);
+}
+#endif
+
 bool config_export_service_write_running_json(char *buffer, size_t buffer_size)
 {
-    return config_export_service_write_profile_json(config_service_get(), buffer, buffer_size);
+    return buffer && config_export_service_write_profile_json(config_service_get(), buffer, buffer_size);
 }
 
 bool config_export_service_write_staged_json(char *buffer, size_t buffer_size)
 {
-    return config_export_service_write_profile_json(config_service_get_staged(), buffer, buffer_size);
+    return buffer && config_export_service_write_profile_json(config_service_get_staged(), buffer, buffer_size);
 }
 
 bool config_export_service_write_state_json(char *buffer, size_t buffer_size, bool reboot_required)

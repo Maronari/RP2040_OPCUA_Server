@@ -344,6 +344,8 @@ def parse_args() -> argparse.Namespace:
                         help="Require the reviewed v0.6.0 signed OTA inventory")
     parser.add_argument("--allow-v061-authorization", action="store_true",
                         help="Require only the reviewed v0.6.1 authorization-policy inventory delta")
+    parser.add_argument("--allow-v070-rtu", action="store_true",
+                        help="Require the industrial UART resource mapping on top of v0.6.1")
     parser.add_argument("--baseline", default="v0.4.0", help="Immutable Git baseline")
     parser.add_argument(
         "--allow-v042-channel-additions",
@@ -622,10 +624,33 @@ def canonicalize_v061_identity_uri_fields(data: bytes) -> bytes:
     return data
 
 
+V070_SCHEMA_BASE = b'    const UA_UInt32 schema_version = CONFIG_STORE_SCHEMA_VERSION_CURRENT;'
+V070_SCHEMA_SELECTION = (b'#if FIRMWARE_ENABLE_MODBUS_RTU\n'
+                         b'    const UA_UInt32 schema_version = CONFIG_STORE_SCHEMA_VERSION_RTU;\n'
+                         b'#else\n' + V070_SCHEMA_BASE + b'\n#endif')
+V070_UART_CASE = (b'#if FIRMWARE_ENABLE_MODBUS_RTU\n'
+                  b'    case DRIVER_CATALOG_RESOURCE_UART_PERIPHERAL: return "uart_peripheral";\n'
+                  b'#endif\n')
+EXPECTED_V070_RTU_INVENTORY_SHA256 = "e6f3a5762434689d6dbe339377ad3cb0667899cc308fe76221a54a874d3620c2"
+
+
+# GetChannelConfig moved three literals into the shared JSON writer. Restore
+# only these for older lexical inventories. The current hash covers the raw
+# adapter and test_driver_catalog_opcua_contract checks the emitted fields.
+V070_SLOT_CALL = b'return config_export_service_write_slot_json(slot_index, channel,'
+V061_SLOT_LITERALS = br''' "{\"slot\":%u,\"inUse\":true,\"enabled\":%s,\"driverId\":%u,\"driver\":\"%s\",\"sourceIndex\":%u,\"sourceFlags\":%u,\"id\":\"%s\",\"name\":\"%s\",\"unit\":\"%s\",\"samplePeriodMs\":%u,\"publishPeriodMs\":%u,\"historyIntervalMs\":%u,\"scale\":%.6f,\"offset\":%.6f,\"warningThreshold\":%.6f,\"criticalThreshold\":%.6f}",
+"true" "false"
+'''
+
+
+def restore_pre_rtu_inventory(source: bytes) -> bytes:
+    return source.replace(V070_UART_CASE, b"", 1).replace(V070_SLOT_CALL, V061_SLOT_LITERALS + V070_SLOT_CALL, 1)
+
+
 def aggregate_v061_authorization_baseline_source(source_dir: pathlib.Path) -> bytes:
     """Current source with only the reviewed v0.6.1 replacements restored."""
     data = canonicalize_v061_identity_uri_fields(canonicalize_v061_commissioning_audit(
-        canonicalize_v061_authorization_policy(aggregate_current_source(source_dir))))
+        canonicalize_v061_authorization_policy(restore_pre_rtu_inventory(aggregate_current_source(source_dir)))))
     for current, legacy in V061_LOGIN_LOG_REPLACEMENTS.items():
         data = data.replace(current.encode(), legacy.encode(), 1)
     return data + b"\n" + "\n".join(V061_REMOVED_BOOTSTRAP_LITERALS).encode()
@@ -970,6 +995,17 @@ def assert_v061_authorization_inventory(source_dir: pathlib.Path, inventory: dic
         raise SystemExit("opcua-contract: FAIL: unreviewed v0.6.1 authorization inventory")
 
 
+def assert_v070_rtu_inventory(source_dir: pathlib.Path, inventory: dict) -> None:
+    source = aggregate_current_source(source_dir)
+    if source.count(V070_SCHEMA_SELECTION) != 1:
+        raise SystemExit("opcua-contract: FAIL: unexpected RTU schema selection")
+    if source.count(V070_UART_CASE) != 1 or inventory != public_inventory(source):
+        raise SystemExit("opcua-contract: FAIL: unexpected UART mapping or inventory")
+    if inventory["sha256"] != EXPECTED_V070_RTU_INVENTORY_SHA256:
+        raise SystemExit("opcua-contract: FAIL: unreviewed v0.7.0 inventory")
+    assert_v061_authorization_inventory(source_dir, public_inventory(restore_pre_rtu_inventory(source)))
+
+
 def main() -> int:
     args = parse_args()
     source_dir = args.source_dir.resolve()
@@ -979,6 +1015,8 @@ def main() -> int:
             f"opcua-contract: FAIL: v0.4.0 resolves to {baseline_commit}, "
             f"expected {EXPECTED_V040_COMMIT}"
         )
+    if args.allow_v070_rtu and not args.allow_v061_authorization:
+        raise SystemExit("opcua-contract: FAIL: RTU requires --allow-v061-authorization")
     if args.allow_v061_authorization and not args.allow_v060_ota:
         raise SystemExit(
             "opcua-contract: FAIL: v0.6.1 authorization requires --allow-v060-ota"
@@ -1072,6 +1110,8 @@ def main() -> int:
                 continue
             baseline_data = normalized_source(baseline_bytes(source_dir, args.baseline, relative))
             current_data = normalized_source((source_dir / relative).read_bytes())
+            if args.allow_v070_rtu and relative == "opcua_model/src/model_diagnostics.c":
+                current_data = current_data.replace(V070_SCHEMA_SELECTION, V070_SCHEMA_BASE, 1)
             if current_data != baseline_data:
                 raise SystemExit(
                     "opcua-contract: FAIL: model drift outside reviewed v0.5.2 "
@@ -1106,7 +1146,9 @@ def main() -> int:
     current_inventory = public_inventory(aggregate_current_source(source_dir))
     if args.allow_v060_ota and not args.allow_v061_authorization:
         assert_v060_ota_inventory(source_dir, current_inventory)
-    if args.allow_v061_authorization:
+    if args.allow_v070_rtu:
+        assert_v070_rtu_inventory(source_dir, current_inventory)
+    elif args.allow_v061_authorization:
         assert_v061_authorization_inventory(source_dir, current_inventory)
     inventory_changed = current_inventory != baseline_inventory
     allow_additions = (
@@ -1118,7 +1160,9 @@ def main() -> int:
         or args.allow_v060_ota
         or args.allow_v061_authorization
     )
-    missing_baseline = missing_baseline_contract(baseline_inventory, current_inventory)
+    comparable = (public_inventory(restore_pre_rtu_inventory(aggregate_current_source(source_dir)))
+                  if args.allow_v070_rtu else current_inventory)
+    missing_baseline = missing_baseline_contract(baseline_inventory, comparable)
     if args.allow_v060_ota:
         missing_baseline["string_literals"] = [
             item for item in missing_baseline.get("string_literals", [])
@@ -1224,6 +1268,9 @@ def main() -> int:
         "reviewed_v061_authorization_public_inventory_sha256": (
             EXPECTED_V061_AUTHORIZATION_INVENTORY_SHA256
             if args.allow_v061_authorization else None
+        ),
+        "reviewed_v070_rtu_public_inventory_sha256": (
+            EXPECTED_V070_RTU_INVENTORY_SHA256 if args.allow_v070_rtu else None
         ),
         "baseline_contract_removals": missing_baseline,
         "reviewed_v042_channel_additions": bool(

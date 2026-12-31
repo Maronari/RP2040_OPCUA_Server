@@ -7,13 +7,13 @@ B retains the backup at `0x548000` and C stages the candidate at `0xa50000`.
 The maintenance journal starts at `0xf58000` (32 KiB) and history at
 `0xf60000` (128 KiB). See the [complete map](code/persistence.md#flash-region-map).
 
-Each 32-byte per-sample record binds to its owning channel with a 4-byte
-`channel_id_hash` (the full, unfolded 32-bit FNV-1a hash of the channel's
-stable id) rather than the physical channel slot index: since slot
-assignment is a first-available claim over the channel registry made fresh
-at every boot (`services/history_service.c`), it is not guaranteed stable
-across a reconfiguration that adds, removes, or reorders channels, and a
-slot can end up bound to a different channel_id after such a reboot. A
+Each 32-byte history record contains a 4-byte `channel_id_hash`. The
+service combines the full 32-bit FNV-1a hash of the stable channel ID
+with the committed source discriminator using XOR. The discriminator
+is zero for existing non-RTU channels. The service discovers physical
+owners before binding RAM rings. Registry order does not determine the
+slot. See [channel history](channel_model.md) for reuse and collision
+limits. A
 1-byte `RECORD_FORMAT_VERSION` marker (occupying the exact offset a
 pre-2026-08-22 record always wrote as its fixed valid-marker byte) makes
 this widening self-versioning: records written under the prior 8-bit-hash
@@ -22,6 +22,34 @@ than risk misattributing history to the wrong channel, following the same
 embedded-schema-version precedent as `maintenance_journal_backend`'s record
 schema field. See `drivers/src/history_flash_backend.c` for the exact byte
 offsets.
+
+## History recovery
+
+The driver scans both sectors of a slot. Discovery searches backwards for
+the last intact record of each sector. Restore scans forwards to reconstruct
+the cursor and collect matching records. Both use the same physical
+generation decision. The requested channel hash filters replay only.
+
+- A sector with valid records takes precedence over one with none. Two
+  full sectors indicate an interrupted swap. Compare their last intact
+  sequence numbers using 32-bit serial arithmetic. A tie favors sector B.
+- A partial sector normally follows a full one. When sequence numbers
+  adjusted for record positions show the full generation starts one
+  sector after the partial generation, the partial sector is the remainder
+  of an interrupted erase. Scan beyond blank pages to detect erased prefixes.
+- Restore completes any required erase before publishing the cursor or
+  replaying samples. A failed read or erase aborts recovery. The next
+  sequence includes records belonging to previous owners.
+- A failed program can leave an erased, identical or torn page. Retry
+  programs the erased page, accepts the identical page or reports an I/O
+  error for a torn page. Rebind and restore, including on reboot, advance
+  past the torn page and retain records passing the marker, format and CRC
+  checks. Unwritten samples in RAM are lost on power failure.
+
+The format contains no separate commit marker for a sector generation.
+Older images could restart the counter on rebind. When those records
+are indistinguishable from an interrupted erase, the physical ordering
+rule above is deterministic but cannot establish the true write order.
 
 <a id="config-txn-backend"></a>
 ## Configuration transaction backend (v0.5.0)

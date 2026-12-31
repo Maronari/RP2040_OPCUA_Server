@@ -58,7 +58,8 @@ def main() -> int:
     # Every compiled catalog entry is guarded by a flag, and matches its descriptor.
     flags = module.catalog_flags(catalog_source)
     assert set(flags) == {"internal_temp", "adc_voltage", "gpio_input", "gpio_output", "ads8688", "ad5422",
-                          "max22190", "ips2050", "uic", "synthetic"}, flags
+                          "max22190", "ips2050", "uic", "synthetic", "modbus_rtu"}, flags
+    assert flags["modbus_rtu"] == "FIRMWARE_ENABLE_MODBUS_RTU"
     catalog_caps = catalog_capabilities(catalog_source)
     assert set(catalog_caps) == set(flags), catalog_caps
     by_name = {entry["name"]: entry for entry in descriptors["drivers"]}
@@ -79,6 +80,12 @@ def main() -> int:
             "hwRevision": "waveshare_core2350b_16mb_psram8mb/W5500", "fwRevision": "0.5.1"}}
         (build / "config_export.json").write_text(json.dumps(export), encoding="utf-8")
         expected = module.expected_from_build(build, catalog_source, descriptors, config_wire)
+
+        rtu_cache = "\n".join(cache).replace("FIRMWARE_DRIVER_PACK:STRING=base", "FIRMWARE_DRIVER_PACK:STRING=industrial")
+        (build / "CMakeCache.txt").write_text(rtu_cache.replace("MODBUS_RTU:BOOL=OFF", "MODBUS_RTU:BOOL=ON"))
+        industrial = module.expected_from_build(build, catalog_source, descriptors, config_wire)
+        assert industrial["configurationSchemaVersion"] == 2
+        assert industrial["drivers"]["modbus_rtu"]["id"] == 11
 
         # A build artifact that drifted from the firmware constant is refused.
         export["schemaVersion"] = schema + 1

@@ -12,13 +12,15 @@ maintenance.
 
 ## Scope and release discipline
 
-- Work only on the first unreleased roadmap version. The current target is
-  **v0.6.2 — Reliability, Supervision and Fault Injection**. Follow
-  `docs/releases/v0.6.2.md`. The released source baseline is `v0.6.1` at
+- Work only on the development target named at the top of the roadmap.
+  Follow `docs/releases/v0.7.0.md` for **v0.7.0 — Modbus RTU Channel Adapter**.
+  Use the merged v0.6.2 source (PR #27) at
+  `ba7c71e02ef464607290eb554edbbee7f83a310b` as the development baseline.
+  The latest verified tag at transition was `v0.6.1` at
   `0a395caae59e86d803e74a7f98911be2da294cdb`. Retain the historical
   v0.5.2 compatibility and benchmark comparisons below.
 - Do not pull features, persistence, refactors, or abstractions from later
-  releases into the current release. Do not change release scope or `ROADMAP.md` unless explicitly requested. If the requested work is outside the first unreleased release, report it and stop before implementation.
+  releases into the current release. Do not change release scope or `ROADMAP.md` unless explicitly requested. If the requested work is outside the current target, report it and stop before implementation.
 - Stop when the current release acceptance criteria are met. Do not add
   speculative APIs or companion features.
 - Do not implement any item explicitly deferred beyond v1.0.0.
@@ -89,6 +91,27 @@ launch; the work they describe is done by the primary agent.
   runtime features.
 - Use a single version source for runtime firmware revision, OTA metadata,
   configuration export, artifacts, tags, and documentation.
+
+## Automatic C code complexity analysis
+
+Automatically run `uvx lizard --csv <affected-files>` on first-party C
+sources and headers (`.c`, `.h`) when creating or modifying them. Pass the
+affected file paths explicitly. Exclude generated code and third-party libraries.
+
+- Before editing existing files, record per-function metrics from the current
+  working tree and identify functions above the thresholds below.
+- After editing, rerun Lizard on all affected files. Compare modified functions
+  with their baseline and assess new functions against the thresholds directly.
+  Review increases and explain significant changes in the final report.
+- Flag cyclomatic complexity (CCN) above 15 as a warning and above 25 as
+  critical. Flag function length (NLOC) above 100 as a warning and above 150
+  as critical. Warn on more than 6 parameters.
+- Prefer readable functions with clear ownership. Preserve timing, resource
+  limits and public contracts. Avoid unrelated refactoring or splitting
+  functions solely to reduce metrics.
+- Lizard is advisory only. Neither findings nor tool failures block builds,
+  CI or task completion. Report unavailable measurements and continue with
+  all required verification.
 
 ## v0.6.0 constraints
 
@@ -162,7 +185,7 @@ For every feature:
 - Confirm affected behavior with an automated open62541/asyncua client and
   UaExpert when public OPC UA behavior is touched.
   Compare the public contract and exported NodeSet/inventory against the
-  v0.6.1 tag and the historical v0.5.2 source baseline
+  merged v0.6.2 baseline, the v0.6.1 tag and the historical v0.5.2 source baseline
   (`2a0bcd8027b37e176e3264f739ee70cfb105e64b`) and
   document every intended addition.
 - Record artifact sizes and memory/stack impact. Update public NodeId/schema
@@ -177,15 +200,23 @@ resource bounds, documentation, and roadmap acceptance criteria agree. Review
 the general definition of done in `ROADMAP.md` in addition to the version-specific
 checklist before handing off or releasing.
 
-## v0.6.2 transition
+## v0.7.0 transition
 
-The owner authorized this transition on 2026-12-27. Preserve signed OTA,
+The owner authorized this transition on 2026-12-28. Preserve signed OTA,
 recovery, v0.6.1 authorization, commissioning, trust rotation, signed
 configuration and audit behavior. Retain the exceptions recorded in
 `docs/releases/v0.6.1-verification.md` and earlier unverified checks.
 
-- Use one runtime health decision for RP2350 and industrial TPS3851 feeds.
-  Audit startup, server restart and library callbacks for bypasses.
-- Keep fault injection out of production builds. Verify reference recovery
-  on RP2350 + W5500 and run both soak profiles. Require host/mock tests for
-  industrial supervision and board health. Section 5.2 governs PCB qualification.
+- Preserve the shared RP2350/TPS3851 health decision, board diagnostics
+  and production exclusion of fault injection. Retain the open checks in
+  `docs/releases/v0.6.2-t7-verification.md` and
+  `docs/releases/v0.6.2-t7.1-verification.md`. The merge alone establishes
+  neither a v0.6.2 tag nor completion of those checks.
+- Keep RTU acquisition in the driver layer over `uart_bus_t`. Board code
+  owns UART setup and ISOW1432 direction control. Never initialize the
+  industrial bus on the reference profile. Defer Modbus TCP to v0.7.1.
+- Bound grouped reads and per-slave deadlines. Isolate offline slaves,
+  preserve sample freshness and expose quality through ordinary channels.
+  Keep OPC UA, history and alarm processing protocol-independent.
+- Require deterministic host/mock coverage of framing, scheduling,
+  mappings, failure and recovery. Section 5.2 governs electrical qualification.

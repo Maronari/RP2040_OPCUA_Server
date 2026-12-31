@@ -32,6 +32,13 @@ def channel_node_id(channel_id: str, field: str | None = None) -> str:
     return result if field is None else f"{result}.{field}"
 
 
+def parse_channel_status(value: str) -> tuple[str, str]:
+    channel_id, separator, status = value.partition("=")
+    if not channel_id or not separator or status not in {"Good", "Uncertain", "BadNotConnected"}:
+        raise argparse.ArgumentTypeError("expected CHANNEL_ID=Good, Uncertain or BadNotConnected")
+    return channel_id, status
+
+
 def parse_channel_value_type(value: str) -> tuple[str, str]:
     """Parse the fail-closed ``CHANNEL_ID=VariantType`` CLI contract."""
     channel_id, separator, variant_type = value.partition("=")
@@ -165,6 +172,10 @@ async def verify_wrong_type_write(ua, channel_id: str, channel, namespace: int) 
 async def verify(args: argparse.Namespace) -> None:
     expected_value_types = channel_value_type_expectations(args.expect_value_type)
     validate_requested_evidence(args)
+    expected_statuses = {}
+    for channel_id, status in args.expect_status:
+        if expected_statuses.setdefault(channel_id, status) != status:
+            raise ValueError(f"conflicting expected status for {channel_id}")
     opcua_common.load_asyncua()
     Client = opcua_common.Client
     ua = opcua_common.ua
@@ -234,6 +245,9 @@ async def verify(args: argparse.Namespace) -> None:
             raise AssertionError("no generic channel objects discovered")
         if args.expect_channel and set(args.expect_channel) != set(discovered):
             raise AssertionError(f"discovered ids {sorted(discovered)} != expected {sorted(args.expect_channel)}")
+        missing_statuses = set(expected_statuses).difference(discovered)
+        if missing_statuses:
+            raise AssertionError(f"missing channel(s) for status check: {sorted(missing_statuses)}")
         missing_type_expectations = set(expected_value_types).difference(discovered)
         if missing_type_expectations:
             raise AssertionError(
@@ -249,8 +263,16 @@ async def verify(args: argparse.Namespace) -> None:
         read_only_checked = 0
         for channel_id, channel in discovered.items():
             value = await browse_child(channel, "Value", namespace)
-            data_value = await value.read_data_value()
-            variant_type = data_value.Value.VariantType.name
+            expected = expected_statuses.get(channel_id)
+            data_value = await value.read_data_value(raise_on_bad_status=expected is None)
+            if expected and data_value.StatusCode.value != getattr(ua.StatusCodes, expected):
+                raise AssertionError(f"{channel_id}: status {data_value.StatusCode} != {expected}")
+            variant_type = data_value.Value.VariantType.name if data_value.Value else "Null"
+            # Servers may omit a Bad value. Verify its declared type without
+            # inventing a sample or using a placeholder for a write probe.
+            missing_value = variant_type == "Null" and data_value.StatusCode.is_bad()
+            if missing_value:
+                variant_type = (await value.read_data_type_as_variant_type()).name
             if variant_type not in VALUE_TYPES:
                 raise AssertionError(f"{channel_id}: unsupported Value type {variant_type}")
             discovered_value_types[channel_id] = variant_type
@@ -259,10 +281,6 @@ async def verify(args: argparse.Namespace) -> None:
                 raise AssertionError(
                     f"{channel_id}: Value VariantType {variant_type} != required {expected_type}"
                 )
-            if data_value.StatusCode.is_bad() and data_value.SourceTimestamp is not None:
-                # Bad values may still retain a historical sample timestamp; this
-                # assertion merely ensures no client-side timestamp is fabricated.
-                pass
             for field, expected_type in FIELD_TYPES.items():
                 child = await browse_child(channel, field, namespace)
                 actual_type = (await child.read_data_type_as_variant_type()).name
@@ -278,7 +296,7 @@ async def verify(args: argparse.Namespace) -> None:
                 range_node = await browse_child(value, "EURange", namespace)
                 if (await range_node.read_data_type()).Identifier != 884:
                     raise AssertionError(f"{channel_id}: EURange is not Range")
-            if args.verify_read_only_write:
+            if args.verify_read_only_write and not missing_value:
                 writable = await browse_child(channel, "Writable", namespace)
                 if not await writable.read_value():
                     read_only_checked += 1
@@ -412,6 +430,8 @@ def main() -> int:
                         choices=["Sign", "SignAndEncrypt"])
     parser.add_argument("--no-auto-client-cert", action="store_true")
     parser.add_argument("--expect-channel", action="append", default=[])
+    parser.add_argument("--expect-status", action="append", default=[], type=parse_channel_status,
+                        metavar="CHANNEL_ID=STATUS", help="require Good, Uncertain or BadNotConnected")
     parser.add_argument("--expect-value-type", action="append", default=[],
                         metavar="CHANNEL_ID=VARIANT_TYPE", type=parse_channel_value_type,
                         help="require the exact built-in Value VariantType for a discovered channel")

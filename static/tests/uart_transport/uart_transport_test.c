@@ -64,6 +64,13 @@ static void test_null_and_incomplete_vtbl_rejected(void)
 
     incomplete_bus.vtbl = &incomplete_vtbl; /* .read missing */
     assert(uart_bus_read(&incomplete_bus, data, 1u) == 0u);
+    incomplete_bus.vtbl = &g_fake_vtbl; /* legacy operations only */
+    assert(!uart_bus_has_timing(&incomplete_bus));
+    assert(!uart_bus_start(&incomplete_bus, data, 1u));
+    assert(!uart_bus_write(&incomplete_bus, NULL, 1u));
+    assert(!uart_bus_write(&incomplete_bus, data, 0u));
+    assert(!uart_bus_read(&incomplete_bus, NULL, 1u));
+    assert(!uart_bus_read(&incomplete_bus, data, 0u));
     assert(g_write_calls == 0);
     assert(g_read_calls == 0);
 }

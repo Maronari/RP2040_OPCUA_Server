@@ -7,13 +7,29 @@ industrial OPC UA device with PSRAM and W5500 Ethernet. The reference target is
 
 ## Release Status
 
-The current development builds carry version 0.6.2. The
+The [v0.7.0 development build](docs/releases/v0.7.0-verification.md)
+supports a read-only Modbus RTU master (FC03/04) on the industrial pack.
+Use a [signed schema 2 profile](docs/channel_model.md#modbus-rtu-configuration-v070)
+to configure up to eight channels on one bus. The build needs a trusted
+public configuration key to accept signed imports. Set
+`FIRMWARE_ENABLE_MODBUS_RTU=OFF` to omit the driver. The reference profile
+excludes it. Failed or stale points contribute to Device Health `OFF_SPEC`.
+See [RTU quality and diagnostics](docs/channel_model.md#rtu-quality-and-diagnostics)
+for recovery behavior and per-slave counters. The [review follow-up](docs/releases/v0.7.0-fixes-verification.md)
+covers regression tests and updated build sizes. RS-485 electrical qualification remains open.
+
+The current builds carry version 0.7.0. No release tag or hardware
+qualification is implied. The industrial adapter is **compile/mock validated,
+not hardware qualified**. See the [changelog](CHANGELOG.md) for compatibility
+and downgrade requirements.
+
+The preceding v0.6.2
 [T7.1 artifact review](docs/releases/v0.6.2-t7.1-verification.md)
 resolves the version and Bank A size findings from the
 [T7 acceptance review](docs/releases/v0.6.2-t7-verification.md).
 Release signing, reference hardware, endurance and client checks remain open.
 
-Development for v0.6.2 now gates runtime watchdog service on seven progress
+The v0.6.2 baseline gates runtime watchdog service on seven progress
 reports. The [supervision limits and host results](docs/releases/v0.6.2-t2.2-verification.md)
 are provisional pending RP2350 measurements. The [boot journal](docs/releases/v0.6.2-t3-verification.md)
 retains reset evidence after OTA confirmation. Read a Flash dump offline with
@@ -247,14 +263,19 @@ that metadata and the generated `config_export.json` against the profile ID.
 
 ## Release Artifacts
 
-CI builds Debug and Release for both driver packs. Release uses `-Os`
+CI builds Debug and Release for both driver packs and a second industrial
+Debug image with RTU disabled. It checks the configured option against the
+requested matrix entry and the linked symbols in both application images.
+GNU builds with RTU enabled retain full DWARF using zlib-compressed debug
+sections. This reduces ELF storage without changing Flash load or SRAM.
+Release uses `-Os`
 for C, C++ and assembly. The GNU loader verifier retains its target-specific
 `-O2` timing setting. Configure the reference Release build as follows.
 
 ```sh
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DFIRMWARE_DRIVER_PACK=base -DOTA_BUILD_BOOTLOADER=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build-release --target all ota_artifacts
-python static/tools/verify_version_integrity.py --build-dir build-release --expected-build-type Release --expected-tag v0.6.2 --require-ota-payload
+python static/tools/verify_version_integrity.py --build-dir build-release --expected-build-type Release --expected-tag v0.7.0 --require-ota-payload
 ```
 
 These commands check an unsigned build. The reference Release job alone

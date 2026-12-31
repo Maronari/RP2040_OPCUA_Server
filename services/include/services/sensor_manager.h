@@ -19,6 +19,15 @@
 #include "services/config_service.h"
 #include "services/service_types.h"
 
+#if FIRMWARE_ENABLE_MODBUS_RTU
+#include "drivers/modbus_rtu_channel_driver.h"
+
+/* Nonblocking. False for an inactive index, before the first pump, during
+ * reconfiguration or on contention. The caller must ignore output on false. */
+bool sensor_manager_rtu_snapshot(size_t index, modbus_rtu_status_t *out);
+bool sensor_manager_rtu_degraded(void);
+#endif
+
 /**
  * @brief Legacy Temperature1-channel compatibility snapshot.
  *

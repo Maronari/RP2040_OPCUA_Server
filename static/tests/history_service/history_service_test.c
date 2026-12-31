@@ -5,6 +5,7 @@
 #include "semphr.h"
 
 #include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -87,16 +88,6 @@ void history_service_test_before_scan(const char *channel_id)
 #if defined(PICO_ON_DEVICE)
 static bool g_psram_ready;
 static bool g_psram_allocation_fails;
-static bool g_flash_backend_ready;
-static history_flash_backend_result_t g_flash_bind_result = HISTORY_FLASH_BACKEND_OK;
-static history_flash_backend_result_t g_flash_restore_result = HISTORY_FLASH_BACKEND_OK;
-static history_flash_backend_result_t g_flash_append_result = HISTORY_FLASH_BACKEND_OK;
-/* v0.5.0 T7: track history_flash_backend_bind_channel() calls so the test
- * can prove history_service_clear_channel() unbinds the Flash slot
- * (bind_channel(slot, NULL)), not just the PSRAM ring. */
-static unsigned g_bind_calls;
-static bool g_last_bind_channel_id_was_null;
-
 bool psram_allocator_is_ready(void) { return g_psram_ready; }
 void *psram_calloc(size_t count, size_t size)
 {
@@ -110,6 +101,107 @@ void psram_free(void *ptr)
 {
     free(ptr);
 }
+
+#if FIRMWARE_ENABLE_MODBUS_RTU
+#include "../history_flash_backend/mock_nor.h"
+
+static uint32_t source;
+static uint32_t second_source;
+static bool fail_discovery;
+static bool fail_program;
+static bool fail_erase;
+static unsigned tear_program;
+static unsigned cut_erase;
+static bool cut_erase_suffix;
+
+static bool program_nor(void *context, uint32_t offset, const uint8_t *page)
+{
+    static unsigned calls;
+    if (tear_program && ++calls % 5 == 0)
+    {
+        memcpy(g_flash + offset, page, tear_program);
+        return false;
+    }
+    return !fail_program && mock_program(context, offset, page);
+}
+
+static bool erase_nor(void *context, uint32_t offset)
+{
+    if (cut_erase)
+    {
+        const unsigned from = cut_erase_suffix ? HISTORY_FLASH_BACKEND_SECTOR_SIZE - cut_erase : 0;
+        memset(g_flash + offset + from, 0xff, cut_erase);
+        return false;
+    }
+    return !fail_erase && mock_erase(context, offset);
+}
+
+static bool read_nor(void *context, uint32_t offset, uint8_t *out, size_t size)
+{
+    if (fail_discovery && offset == HISTORY_FLASH_BACKEND_CHANNEL_REGION_SIZE_BYTES)
+        return false;
+    return mock_read(context, offset, out, size);
+}
+
+uint32_t config_service_history_source(const char *id)
+{
+    if (strcmp(id, "local") == 0)
+        return 0;
+    if (strcmp(id, "point1") == 0)
+        return second_source ? second_source : source + 1;
+    if (strncmp(id, "spare", 5) == 0)
+        return 0;
+    assert(strcmp(id, "point0") == 0);
+    return source;
+}
+
+void history_flash_backend_init_flash(history_flash_backend_t *backend)
+{
+    history_flash_backend_init(backend, &g_mock_storage);
+    backend->storage.read = read_nor;
+    backend->storage.program_page = program_nor;
+    backend->storage.erase_sector = erase_nor;
+}
+#else
+static bool g_flash_backend_ready;
+static history_flash_backend_result_t g_flash_bind_result = HISTORY_FLASH_BACKEND_OK;
+static history_flash_backend_result_t g_flash_restore_result = HISTORY_FLASH_BACKEND_OK;
+static history_flash_backend_result_t g_flash_append_result = HISTORY_FLASH_BACKEND_OK;
+
+history_flash_backend_result_t history_flash_backend_move_pending(
+    history_flash_backend_t *backend, uint8_t from, uint8_t to,
+    history_flash_backend_scan_entry_t *scratch, size_t capacity)
+{
+    (void)backend;
+    (void)from;
+    (void)to;
+    (void)scratch;
+    (void)capacity;
+    assert(false);
+    return HISTORY_FLASH_BACKEND_IO;
+}
+
+uint32_t history_flash_backend_id_hash(const char *id)
+{
+    uint32_t hash = 2166136261u;
+    while (*id)
+        hash = (hash ^ (uint8_t)*id++) * 16777619u;
+    return hash;
+}
+
+history_flash_backend_result_t history_flash_backend_slot_info(
+    history_flash_backend_t *backend, uint8_t slot, history_flash_owner_t *owner)
+{
+    (void)backend;
+    (void)slot;
+    (void)owner;
+    return HISTORY_FLASH_BACKEND_NOT_BOUND;
+}
+/* v0.5.0 T7: track history_flash_backend_bind_channel() calls so the test
+ * can prove history_service_clear_channel() unbinds the Flash slot
+ * (bind_channel(slot, NULL)), not just the PSRAM ring. */
+static unsigned g_bind_calls;
+static bool g_last_bind_channel_id_was_null;
 
 /* The real drivers/history_flash_backend.c binds to hardware-only headers
  * (ota_layout.h, drivers/flash_operation_coordinator.h) that do not exist on
@@ -152,6 +244,7 @@ history_flash_backend_result_t history_flash_backend_append(history_flash_backen
     (void)record;
     return backend->ready ? g_flash_append_result : HISTORY_FLASH_BACKEND_NOT_BOUND;
 }
+#endif
 #endif
 
 bool time_service_get_utc_time_us(uint64_t *out_unix_time_us)
@@ -216,6 +309,698 @@ static void register_channel(const char *id, telemetry_channel_value_type_t valu
     assert(channel_manager_register(&channel, &handle));
 }
 
+#if FIRMWARE_ENABLE_MODBUS_RTU
+static void append_point(void)
+{
+    ++g_tick;
+    assert(history_service_record_channel_sample("point0", TELEMETRY_CHANNEL_VALUE_DOUBLE,
+        &(history_service_value_t){.f64 = source}, SERVICE_QUALITY_GOOD, 1700000000123456ULL + g_tick, 1));
+}
+
+static uint32_t read_points(bool descending, size_t skip, size_t limit, size_t expected, bool expect_more)
+{
+    history_service_channel_sample_t samples[12] = {0};
+    uint32_t generation = 0;
+    bool more = false, busy = false;
+    assert(history_service_read_channel_samples("point0", descending ? 1700000009 : 0,
+        descending ? 1699999999 : 0, descending, limit, skip, samples, 12, &generation, &more, &busy) == expected);
+    assert(!busy && more == expect_more);
+    for (size_t i = 0; i < expected; ++i)
+        assert(samples[i].value.f64 == source);
+    return generation;
+}
+
+static void check_rebinding(void)
+{
+    source = 11;
+    assert(history_service_init());
+    for (unsigned i = 0; i < 8; ++i)
+        append_point();
+    assert(history_service_init());
+    const uint32_t old = read_points(false, 0, 2, 2, true);
+    source = 22;
+    assert(history_service_clear_channel("point0"));
+    assert(read_points(false, 2, 2, 0, false) != old);
+    for (unsigned i = 0; i < 3; ++i)
+        append_point();
+    const uint32_t current = read_points(false, 2, 2, 1, false);
+    assert(current != old);
+
+    const uint32_t reverse = read_points(true, 0, 2, 2, true);
+    assert(read_points(true, 2, 2, 1, false) == reverse);
+    append_point();
+    assert(read_points(true, 2, 2, 2, false) != reverse);
+    assert(read_points(false, 2, 2, 2, false) == current);
+}
+
+static void check_reverse_arrival(void)
+{
+    reset_flash();
+    register_channel("point1", TELEMETRY_CHANNEL_VALUE_DOUBLE,
+                     TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_HISTORIZED);
+    assert(history_service_init());
+    source = 44;
+    assert(history_service_clear_channel("point0"));
+    assert(history_service_clear_channel("point1"));
+    /* A faster slave fills the second channel before the first responds. */
+    for (unsigned i = 0; i < 8; ++i)
+    {
+        ++g_tick;
+        assert(history_service_record_channel_sample("point1", TELEMETRY_CHANNEL_VALUE_DOUBLE,
+            &(history_service_value_t){.f64 = 45}, SERVICE_QUALITY_GOOD, 1700000000123456ULL + g_tick, 1));
+    }
+    for (unsigned i = 0; i < 8; ++i)
+        append_point();
+    assert(history_service_init());
+    read_points(false, 0, 12, 8, false);
+    history_service_channel_sample_t samples[12];
+    assert(history_service_read_channel_samples("point1", 0, 0, false, 12, 0, samples, 12,
+                                                NULL, NULL, NULL) == 8);
+    for (unsigned i = 0; i < 8; ++i)
+        assert(samples[i].value.f64 == 45);
+}
+
+static void register_pair(bool first_historized)
+{
+    const uint32_t enabled = TELEMETRY_CHANNEL_FLAG_ENABLED;
+    const uint32_t history = TELEMETRY_CHANNEL_FLAG_HISTORIZED;
+    assert(channel_manager_reset());
+    register_channel("point0", TELEMETRY_CHANNEL_VALUE_DOUBLE, enabled | (first_historized ? history : 0));
+    register_channel("point1", TELEMETRY_CHANNEL_VALUE_DOUBLE, enabled | history);
+}
+
+static void append_pair_page(bool first_historized)
+{
+    for (unsigned i = 0; i < HISTORY_FLASH_BACKEND_RECORDS_PER_PAGE; ++i)
+    {
+        if (first_historized)
+            append_point();
+        ++g_tick;
+        assert(history_service_record_channel_sample("point1", TELEMETRY_CHANNEL_VALUE_DOUBLE,
+            &(history_service_value_t){.f64 = source + 1}, SERVICE_QUALITY_GOOD, 1700000000123456ULL + g_tick, 1));
+    }
+}
+
+static void check_second(size_t count)
+{
+    history_service_channel_sample_t samples[32];
+    assert(history_service_read_channel_samples("point1", 0, 0, false, 32, 0, samples, 32,
+                                                NULL, NULL, NULL) == count);
+    for (size_t i = 0; i < count; ++i)
+        assert(samples[i].value.f64 == source + 1);
+}
+
+static void check_history_toggle(bool enable)
+{
+    reset_flash();
+    source = 55;
+    register_pair(!enable);
+    assert(history_service_init());
+    append_pair_page(!enable);
+    /* A flag-only commit replaces the registry without clearing either ID. */
+    register_pair(enable);
+    append_pair_page(enable);
+    check_second(16);
+    assert(history_service_init());
+    check_second(16);
+    read_points(false, 0, 12, enable ? 8 : 0, false);
+    if (!enable)
+    {
+        register_pair(true);
+        append_pair_page(true);
+        assert(history_service_init());
+        read_points(false, 0, 12, 12, true);
+        read_points(false, 12, 12, 4, false);
+        check_second(24);
+    }
+}
+
+static void check_compact_layout(void)
+{
+    /* Legacy layout with point1 in physical slot zero. */
+    reset_flash();
+    assert(channel_manager_reset());
+    register_channel("point1", TELEMETRY_CHANNEL_VALUE_DOUBLE,
+                     TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_HISTORIZED);
+    assert(history_service_init());
+    append_pair_page(false);
+    assert(g_flash[0] != 0xff);
+    register_pair(false);
+    fail_discovery = true;
+    assert(!history_service_init());
+    assert(!history_service_record_channel_sample("point1", TELEMETRY_CHANNEL_VALUE_DOUBLE,
+        &(history_service_value_t){.f64 = 123}, SERVICE_QUALITY_GOOD, 1700000000123456ULL, 1));
+    fail_discovery = false;
+    assert(!history_service_poll());
+    g_tick += 30000;
+    assert(history_service_poll());
+    check_second(8);
+    register_pair(true);
+    append_pair_page(true);
+    /* Corrupt the entire last page in slot zero. The first page must
+     * still identify its owner, and no damaged record can be replayed. */
+    memset(g_flash + HISTORY_FLASH_BACKEND_PAGE_SIZE, 0, HISTORY_FLASH_BACKEND_PAGE_SIZE);
+    assert(history_service_init());
+    check_second(8);
+    read_points(false, 0, 12, 8, false);
+    append_pair_page(true);
+    assert(history_service_init());
+    check_second(16);
+}
+
+static void check_sector_owner(void)
+{
+    reset_flash();
+    assert(channel_manager_reset());
+    register_channel("point1", TELEMETRY_CHANNEL_VALUE_DOUBLE,
+                     TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_HISTORIZED);
+    assert(history_service_init());
+    for (unsigned i = 0; i < HISTORY_FLASH_BACKEND_PAGES_PER_SECTOR; ++i)
+        append_pair_page(false);
+    /* Simulate an older image that restarted numbering on a rebind. */
+    ++source;
+    assert(history_service_clear_channel("point1"));
+    /* Force slot reuse in the fixture, independent of free-slot policy. */
+    history_flash_backend_t backend;
+    history_flash_backend_init_flash(&backend);
+    assert(history_flash_backend_bind_source(&backend, 0, "point1", source + 1) == HISTORY_FLASH_BACKEND_OK);
+    history_flash_backend_scan_entry_t scratch[HISTORY_SERVICE_CHANNEL_CAPACITY];
+    assert(history_flash_backend_restore(&backend, 0, scratch, HISTORY_SERVICE_CHANNEL_CAPACITY,
+                                         NULL, NULL) == HISTORY_FLASH_BACKEND_OK);
+    backend.channels[0].next_sequence = 0;
+    for (unsigned i = 0; i < HISTORY_FLASH_BACKEND_RECORDS_PER_PAGE; ++i)
+    {
+        history_flash_backend_record_t r = {.value.f64 = source + 1, .value_type = TELEMETRY_CHANNEL_VALUE_DOUBLE,
+            .quality = SERVICE_QUALITY_GOOD, .source_timestamp_unix_us = 1700000000123456ULL + ++g_tick};
+        assert(history_flash_backend_append(&backend, 0, &r) == HISTORY_FLASH_BACKEND_OK);
+    }
+    nor_make_legacy(0);
+    register_pair(true);
+    assert(history_service_init());
+    check_second(8);
+    read_points(false, 0, 12, 0, false);
+}
+
+static void check_point_page(size_t expected, uint64_t latest)
+{
+    history_service_channel_sample_t samples[32];
+    assert(history_service_read_channel_samples("point0", 0, 0, false, 32, 0, samples, 32,
+                                                NULL, NULL, NULL) == expected);
+    assert(samples[expected - 1].source_timestamp_unix_us == latest);
+    for (size_t i = 0; i < expected; ++i)
+        assert(samples[i].value.f64 == source);
+}
+
+static void check_moved_channel(void)
+{
+    reset_flash();
+    source = 71;
+    register_pair(true);
+    assert(history_service_init());
+    append_pair_page(true);
+    for (unsigned pass = 0; pass < 2; ++pass)
+    {
+        register_pair(false);
+        assert(history_service_init());
+        /* Commit a new registry while the dormant owner has no RAM ring. */
+        assert(channel_manager_reset());
+        const uint32_t flags = TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_HISTORIZED;
+        if (!pass)
+            register_channel("local", TELEMETRY_CHANNEL_VALUE_FLOAT, TELEMETRY_CHANNEL_FLAG_ENABLED);
+        register_channel("point1", TELEMETRY_CHANNEL_VALUE_DOUBLE, flags);
+        register_channel("point0", TELEMETRY_CHANNEL_VALUE_DOUBLE, flags);
+        append_pair_page(true);
+        const uint64_t last = 1700000000123456ULL + g_tick - 1;
+        check_point_page(16 + pass * 8, last);
+        assert(history_service_init());
+        check_point_page(16 + pass * 8, last);
+        check_second(16 + pass * 8);
+    }
+
+    history_flash_backend_t backend;
+    history_flash_backend_init_flash(&backend);
+    unsigned matches = 0;
+    for (unsigned i = 0; i < HISTORY_FLASH_BACKEND_CHANNEL_COUNT; ++i)
+    {
+        uint32_t hash;
+        if (history_flash_backend_slot_owner(&backend, i, &hash) == HISTORY_FLASH_BACKEND_OK &&
+            hash == (history_flash_backend_id_hash("point0") ^ source))
+            ++matches;
+    }
+    assert(matches == 1);
+}
+
+static void seed_legacy_page(history_flash_backend_t *backend, uint8_t slot, uint64_t last)
+{
+    assert(history_flash_backend_bind_source(backend, slot, "point0", source) == HISTORY_FLASH_BACKEND_OK);
+    for (unsigned i = 0; i < 8; ++i)
+    {
+        history_flash_backend_record_t r = {.value.f64 = source, .value_type = TELEMETRY_CHANNEL_VALUE_DOUBLE,
+            .quality = SERVICE_QUALITY_GOOD, .source_timestamp_unix_us = last - 7 + i};
+        assert(history_flash_backend_append(backend, slot, &r) == HISTORY_FLASH_BACKEND_OK);
+    }
+}
+
+static void check_duplicate_owner(void)
+{
+    reset_flash();
+    register_pair(true);
+    history_flash_backend_t backend;
+    history_flash_backend_init_flash(&backend);
+    seed_legacy_page(&backend, 0, 100);
+    seed_legacy_page(&backend, 2, 300);
+    seed_legacy_page(&backend, 3, 200);
+    assert(history_service_init());
+    check_point_page(8, 300);
+    append_pair_page(true);
+    assert(history_service_init());
+    check_point_page(16, 1700000000123456ULL + g_tick - 1);
+    check_second(8);
+}
+
+static void check_owner_capacity(void)
+{
+    reset_flash();
+    assert(channel_manager_reset());
+    const uint32_t flags = TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_HISTORIZED;
+    register_channel("point0", TELEMETRY_CHANNEL_VALUE_DOUBLE, flags);
+    char id[16];
+    for (unsigned i = 1; i < HISTORY_SERVICE_MAX_CHANNELS; ++i)
+    {
+        snprintf(id, sizeof(id), "spare%u", i);
+        register_channel(id, TELEMETRY_CHANNEL_VALUE_DOUBLE, flags);
+    }
+    assert(history_service_init());
+    for (unsigned i = 0; i < 8; ++i)
+        append_point();
+    assert(history_service_clear_channel("point0"));
+    /* A dormant configured owner must survive an unrelated write at capacity. */
+    assert(!history_service_record_channel_sample("point1", TELEMETRY_CHANNEL_VALUE_DOUBLE,
+        &(history_service_value_t){.f64 = 9}, SERVICE_QUALITY_GOOD, 99, 1));
+    append_point();
+    check_point_page(9, 1700000000123456ULL + g_tick);
+    assert(history_service_clear_channel("spare1"));
+    register_pair(true);
+    append_pair_page(true);
+    assert(history_service_init());
+    check_second(8);
+    read_points(false, 0, 12, 12, true);
+}
+
+static void fill_physical_slots(void)
+{
+    reset_flash();
+    register_pair(true);
+    for (unsigned i = 0; i < HISTORY_SERVICE_MAX_CHANNELS / 2; ++i)
+    {
+        source = 100 + 2 * i;
+        assert(history_service_init());
+        append_pair_page(true);
+    }
+}
+
+static void check_single_owner(void)
+{
+    history_flash_backend_t backend;
+    history_flash_backend_init_flash(&backend);
+    unsigned matches = 0;
+    for (unsigned i = 0; i < HISTORY_FLASH_BACKEND_CHANNEL_COUNT; ++i)
+    {
+        uint32_t hash;
+        assert(history_flash_backend_slot_owner(&backend, i, &hash) == HISTORY_FLASH_BACKEND_OK);
+        matches += hash == (history_flash_backend_id_hash("point0") ^ 100u);
+    }
+    assert(matches == 1);
+}
+
+static void append_replacement(void)
+{
+    ++g_tick;
+    assert(history_service_record_channel_sample("point1", TELEMETRY_CHANNEL_VALUE_DOUBLE,
+        &(history_service_value_t){.f64 = 101}, SERVICE_QUALITY_GOOD, 1700000000123456ULL + g_tick, 1));
+}
+
+static void check_move_failure(void)
+{
+    const history_service_value_t value = {.f64 = 100};
+    g_psram_allocation_fails = true;
+    assert(!history_service_record_channel_sample("point0", TELEMETRY_CHANNEL_VALUE_DOUBLE,
+        &value, SERVICE_QUALITY_GOOD, 1, 1));
+    g_psram_allocation_fails = false;
+    fail_discovery = true; /* destination slot 1 cannot be scanned */
+    assert(!history_service_record_channel_sample("point0", TELEMETRY_CHANNEL_VALUE_DOUBLE,
+        &value, SERVICE_QUALITY_GOOD, 1, 1));
+    fail_discovery = false;
+    check_single_owner();
+    check_second(1);
+}
+
+/* A slow replacement has borrowed point0's physical slot. Its first
+ * page must follow it when point0 returns before the page commits. */
+static void check_pending_reuse(unsigned staged)
+{
+    fill_physical_slots();
+    assert(history_service_clear_channel("point1"));
+    second_source = 201;
+    fail_program = staged == HISTORY_FLASH_BACKEND_RECORDS_PER_PAGE;
+    for (unsigned i = 0; i < staged; ++i)
+        append_replacement();
+    fail_program = false;
+    assert(history_service_clear_channel("point0"));
+    source = 100;
+    if (staged == 1)
+        check_move_failure();
+    for (unsigned i = 0; i < 8; ++i)
+    {
+        ++g_tick;
+        assert(history_service_record_channel_sample("point0", TELEMETRY_CHANNEL_VALUE_DOUBLE,
+            &(history_service_value_t){.f64 = 100}, SERVICE_QUALITY_GOOD, 1699999900000000ULL + i, 1));
+    }
+    check_single_owner();
+    check_point_page(16, 1699999900000007ULL);
+    /* A failed full page retries on the next append. */
+    const unsigned remaining = staged == 8 ? 1 : 8 - staged;
+    for (unsigned i = 0; i < remaining; ++i)
+        append_replacement();
+    assert(history_service_init());
+    check_single_owner();
+    check_point_page(16, 1699999900000007ULL);
+    check_second(8);
+    second_source = 0;
+}
+
+static void check_released_replacement(bool committed)
+{
+    fill_physical_slots();
+    assert(history_service_clear_channel("point1"));
+    second_source = 201;
+    for (unsigned i = 0; i < (committed ? 8u : 1u); ++i)
+        append_replacement();
+    assert(history_service_clear_channel("point1"));
+    assert(history_service_clear_channel("point0"));
+    source = 100;
+    for (unsigned i = 0; i < 8; ++i)
+        append_point();
+    check_single_owner();
+    assert(history_service_init());
+    /* A committed replacement has already evicted the old owner. */
+    check_point_page(committed ? 8 : 16, 1700000000123456ULL + g_tick);
+    check_second(committed ? 8 : 0);
+    second_source = 0;
+}
+
+static void check_empty_reservations(void)
+{
+    reset_flash();
+    register_pair(true);
+    assert(history_service_init());
+    for (unsigned i = 0; i < HISTORY_SERVICE_MAX_CHANNELS + 2; ++i)
+    {
+        source = 500 + i;
+        append_point();
+        assert(history_service_clear_channel("point0"));
+    }
+    for (unsigned i = 0; i < 8; ++i)
+        append_point();
+    assert(history_service_init());
+    check_point_page(8, 1700000000123456ULL + g_tick);
+}
+
+static void check_swapped(size_t expected)
+{
+    history_service_channel_sample_t samples[80];
+    assert(history_service_read_channel_samples("point1", 0, 0, false, 80, 0, samples, 80,
+                                                NULL, NULL, NULL) == expected);
+    for (size_t i = 0; i < expected; ++i)
+        assert(samples[i].value.f64 == 101);
+    assert(samples[expected - 1].source_timestamp_unix_us == 1700000000123456ULL + g_tick);
+}
+
+/* point1 fills the second half of a sector after point0. The other sector
+ * still holds higher old sequences if its erase fails. The last writer
+ * must keep the slot after a reboot and when point0 returns live. */
+static void check_interrupted_swap(bool interrupted, bool returning)
+{
+    const uint32_t flags = TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_HISTORIZED;
+    fill_physical_slots();
+    assert(channel_manager_reset());
+    register_channel("point0", TELEMETRY_CHANNEL_VALUE_DOUBLE, flags);
+    source = 100;
+    assert(history_service_init());
+    for (unsigned i = 8; i < 192; ++i)
+        append_point();
+    assert(history_service_clear_channel("point0"));
+    source = 900;
+    second_source = 901;
+    register_pair(true);
+    append_replacement();
+    /* An unwritten reservation precedes point1 in registry order. */
+    if (!returning)
+        append_point();
+    for (unsigned i = 1; i < 64; ++i)
+    {
+        fail_erase = interrupted && i == 63;
+        append_replacement();
+    }
+    fail_erase = false;
+    check_swapped(64);
+    if (returning)
+    {
+        source = 100;
+        const history_service_value_t value = {.f64 = source};
+        const uint64_t last = 1700000000123456ULL + g_tick;
+        /* A whole page makes any wrong handoff durable. */
+        for (unsigned i = 0; i < 8; ++i)
+        {
+            ++g_tick;
+            assert(history_service_record_channel_sample("point0", TELEMETRY_CHANNEL_VALUE_DOUBLE, &value,
+                SERVICE_QUALITY_GOOD, last, 1));
+        }
+        g_tick -= 8;
+    }
+    assert(history_service_init());
+    check_swapped(64);
+    /* The recovered cursor must accept another page. */
+    for (unsigned i = 0; i < 8; ++i)
+        append_replacement();
+    assert(history_service_init());
+    check_swapped(72);
+    second_source = 0;
+}
+
+static void boot_single(const char *id)
+{
+    assert(channel_manager_reset());
+    register_channel(id, TELEMETRY_CHANNEL_VALUE_DOUBLE,
+                     TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_HISTORIZED);
+    assert(history_service_init());
+}
+
+/* A returning source owns the stale sector only. Booting with it must
+ * not erase the actual owner before a single replacement page exists. */
+static void check_stale_owner_return(unsigned initial, bool interrupted)
+{
+    fill_physical_slots();
+    source = 100;
+    boot_single("point0");
+    for (unsigned i = 8; i < initial; ++i)
+        append_point();
+    second_source = 901;
+    boot_single("point1");
+    for (unsigned i = 0; i < 128; ++i)
+    {
+        fail_erase = interrupted && i == 127;
+        append_replacement();
+    }
+    fail_erase = false;
+    boot_single("point0");
+    read_points(false, 0, 12, 0, false);
+    boot_single("point1");
+    history_service_channel_sample_t samples[64];
+    for (unsigned skip = 0; skip < 128; skip += 64)
+    {
+        assert(history_service_read_channel_samples("point1", 0, 0, false, 64, skip, samples, 64,
+                                                    NULL, NULL, NULL) == 64);
+        for (unsigned i = 0; i < 64; ++i)
+        {
+            assert(samples[i].value.f64 == 101);
+            assert(samples[i].source_timestamp_unix_us == 1700000000123456ULL + g_tick - 127 + skip + i);
+        }
+    }
+    second_source = 0;
+}
+
+static void assert_unique_physical_owners(void)
+{
+    history_flash_backend_t backend;
+    history_flash_backend_init_flash(&backend);
+    uint32_t owners[HISTORY_FLASH_BACKEND_CHANNEL_COUNT];
+    for (unsigned i = 0; i < HISTORY_FLASH_BACKEND_CHANNEL_COUNT; ++i)
+    {
+        assert(history_flash_backend_slot_owner(&backend, i, &owners[i]) == HISTORY_FLASH_BACKEND_OK);
+        for (unsigned j = 0; j < i; ++j)
+            assert(owners[j] != owners[i]);
+    }
+}
+
+/* Deterministic churn at capacity. Check the medium independently of
+ * boot-time deduplication, including failed programs and sector swaps. */
+static void stress_physical_owners(void)
+{
+    fill_physical_slots();
+    second_source = 201;
+    uint32_t state = 90007;
+    for (unsigned pass = 0; pass < 1200; ++pass)
+    {
+        state = 1664525u * state + 1013904223u;
+        if (state & 256u)
+        {
+            (void)history_service_clear_channel("point0");
+            source = 100 + (state >> 16) % 13;
+        }
+        else
+        {
+            (void)history_service_clear_channel("point1");
+            second_source = 200 + (state >> 16) % 13;
+        }
+        fail_program = pass % 29 == 0;
+        fail_erase = pass % 17 == 0;
+        for (unsigned j = 0; j <= state % 31; ++j)
+        {
+            if ((state + j) & 1u)
+                append_point();
+            else
+                append_replacement();
+        }
+        fail_program = fail_erase = false;
+        assert_unique_physical_owners();
+        if (pass % 23 == 0)
+            assert(history_service_init());
+    }
+    second_source = 0;
+}
+
+/* Independent view of the medium: time decides, not sequences. */
+static const uint8_t *newest_by_time(unsigned slot)
+{
+    const uint8_t *newest = NULL;
+    const uint8_t *p = g_flash + slot * HISTORY_FLASH_BACKEND_CHANNEL_REGION_SIZE_BYTES;
+    for (unsigned i = 0; i < HISTORY_FLASH_BACKEND_SAMPLES_PER_CHANNEL; ++i, p += HISTORY_FLASH_BACKEND_RECORD_SIZE)
+        if (nor_intact(p) && (!newest || nor_u64(p + NOR_TIMESTAMP) > nor_u64(newest + NOR_TIMESTAMP)))
+            newest = p;
+    return newest;
+}
+
+/* A source that owns a slot must read back its last committed sample. */
+static void check_committed(const char *id)
+{
+    const uint32_t hash = history_flash_backend_id_hash(id) ^ config_service_history_source(id);
+    for (unsigned slot = 0; slot < HISTORY_FLASH_BACKEND_CHANNEL_COUNT; ++slot)
+    {
+        const uint8_t *newest = newest_by_time(slot);
+        if (!newest || nor_u32(newest + NOR_HASH) != hash)
+            continue;
+        history_service_channel_sample_t last;
+        assert(history_service_read_channel_samples(id, 0, 0, true, 1, 0, &last, 1, NULL, NULL, NULL) == 1);
+        assert(last.source_timestamp_unix_us == nor_u64(newest + NOR_TIMESTAMP));
+    }
+}
+
+/* Torn pages, cut erases, source changes and reboots across all slots. */
+static void stress_combined_faults(void)
+{
+    fill_physical_slots();
+    second_source = 201;
+    uint32_t state = 7411;
+    for (unsigned pass = 0; pass < 1500; ++pass)
+    {
+        state = 1664525u * state + 1013904223u;
+        const unsigned kind = (state >> 8) % 8;
+        tear_program = kind & 1u ? 1 + (state >> 12) % HISTORY_FLASH_BACKEND_PAGE_SIZE : 0;
+        cut_erase = kind & 2u ? 1 + (state >> 14) % HISTORY_FLASH_BACKEND_SECTOR_SIZE : 0;
+        cut_erase_suffix = (kind & 4u) != 0;
+        for (unsigned j = 0; j < (state >> 20) % 200; ++j)
+        {
+            if (state & 1u)
+                append_point();
+            else
+                append_replacement();
+        }
+        tear_program = cut_erase = 0;
+        assert_unique_physical_owners();
+        if (state % 5 == 0)
+        {
+            (void)history_service_clear_channel("point0");
+            source = 100 + (state >> 16) % 13;
+        }
+        assert(history_service_init());
+        history_flash_backend_t backend;
+        history_flash_backend_init_flash(&backend);
+        for (uint8_t slot = 0; slot < HISTORY_FLASH_BACKEND_CHANNEL_COUNT; ++slot)
+        {
+            history_flash_owner_t owner;
+            const uint8_t *newest = newest_by_time(slot);
+            assert(newest && history_flash_backend_slot_info(&backend, slot, &owner) == HISTORY_FLASH_BACKEND_OK);
+            assert(owner.timestamp_us == nor_u64(newest + NOR_TIMESTAMP));
+            assert(owner.hash == nor_u32(newest + NOR_HASH));
+        }
+        check_committed("point0");
+        check_committed("point1");
+    }
+    second_source = 0;
+}
+
+static void check_busy_clear(void)
+{
+    source = 33;
+    const unsigned attempts = g_mutex_take_calls;
+    g_force_mutex_busy = true;
+    assert(!history_service_clear_channel("point0"));
+    assert(g_mutex_take_calls == attempts + 1);
+    g_force_mutex_busy = false;
+    append_point();
+    read_points(false, 0, 12, 1, false);
+    for (unsigned i = 1; i < 8; ++i)
+        append_point();
+    assert(history_service_init());
+    read_points(false, 0, 12, 8, false);
+    source = 22;
+    assert(history_service_init());
+    read_points(false, 0, 12, 0, false);
+}
+
+int main(void)
+{
+    reset_flash();
+    g_psram_ready = true;
+    assert(channel_manager_init());
+    register_channel("point0", TELEMETRY_CHANNEL_VALUE_DOUBLE,
+                     TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_HISTORIZED);
+    check_rebinding();
+    check_busy_clear();
+    check_reverse_arrival();
+    check_history_toggle(true);
+    check_history_toggle(false);
+    check_compact_layout();
+    check_sector_owner();
+    check_moved_channel();
+    check_duplicate_owner();
+    check_owner_capacity();
+    check_pending_reuse(1);
+    check_pending_reuse(7);
+    check_pending_reuse(8);
+    check_released_replacement(false);
+    check_released_replacement(true);
+    check_empty_reservations();
+    for (unsigned i = 0; i < 4; ++i)
+        check_interrupted_swap((i & 1u) != 0, (i & 2u) != 0);
+    for (unsigned i = 0; i < 4; ++i)
+        check_stale_owner_return((i & 1u) ? 128 : 256, (i & 2u) != 0);
+    stress_physical_owners();
+    stress_combined_faults();
+    return 0;
+}
+#else
 int main(void)
 {
     history_service_channel_sample_t samples[300] = {0};
@@ -736,3 +1521,4 @@ int main(void)
 
     return 0;
 }
+#endif

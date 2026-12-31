@@ -74,6 +74,13 @@ def build(work: pathlib.Path) -> pathlib.Path:
         f"-I{work}", f"-I{ROOT / 'static' / 'tests' / 'config_validate'}", f"-I{ROOT / 'services' / 'include'}",
         f"-I{services}", f"-I{ROOT / 'ota' / 'include'}", f"-I{ROOT / 'ota' / 'src'}",
         f"-I{ROOT / 'drivers' / 'include'}",
+        "-DFIRMWARE_ENABLE_MODBUS_RTU=1", '-DCONFIG_RTU_HW_REVISION="rp2350_industrial_mvp_v1/W5500"',
+        *(f"-DFIRMWARE_ENABLE_NATIVE_{driver}_DRIVER=0" for driver in
+          ("INTERNAL_TEMP", "ADC_VOLTAGE", "GPIO_INPUT", "GPIO_OUTPUT", "ADS8688", "AD5422",
+           "MAX22190", "IPS2050", "UIC", "SYNTHETIC")),
+        str(services / "driver_catalog.c"),
+        *(str(ROOT / "drivers" / "src" / name) for name in
+          ("modbus_rtu_channel_driver.c", "modbus_rtu.c", "uart_transport.c")),
         str(services / "config_package_service.c"), str(services / "config_package_format.c"),
         str(services / "config_validate_service.c"), str(services / "config_export_service.c"),
         str(services / "config_import_service.c"), str(services / "config_compat.c"),
@@ -92,6 +99,27 @@ def json_keys(value, path=""):
     elif isinstance(value, list):
         for index, child in enumerate(value):
             yield from json_keys(child, f"{path}[{index}]")
+
+
+def check_invalid_rtu_fields(raw, package, run):
+    for before, after, reason in (
+            (b'"driverId":11', b'"driverId":99', 'UNKNOWN_DRIVER'),
+            (b'"valueType":1', b'"valueType":0', 'UNSUPPORTED_VALUE_TYPE'),
+            (b'"wordOrder":1', b'"wordOrder":256', 'INVALID_CHANNEL'),
+            (b'"parity":1', b'"parity":0', 'INVALID_CHANNEL'),
+            (b'"baud":19200', b'"baud":1200', 'INVALID_CHANNEL'),
+            (b'"sourceIndex":1', b'"sourceIndex":0', 'RESOURCE_CONFLICT'),
+            (b'"samplePeriodMs":2000', b'"samplePeriodMs":1999', 'INVALID_CHANNEL'),
+            (b'"scale":1.0', b'"scale":0.0', 'INVALID_CHANNEL'),
+            (b'"flags":1', b'"flags":9', 'INVALID_CHANNEL'),
+            (b'"flags":1', b'"flags":6', 'INVALID_CHANNEL'),
+            (b'"flags":1', b'"flags":0', 'INVALID_CHANNEL'),
+            (b'"index":1', b'"index":0', 'RESOURCE_CONFLICT'),
+            (b'"wordOrder":1', b'"wordOrder":1,"extra":2', 'INVALID_JSON'),
+            (b'rp2350_industrial_mvp_v1', b'other_board', 'INVALID_CHANNEL')):
+        assert before in raw
+        run(f"RTU {before}", package(body=raw.replace(before, after, 1), payload_schema_version=2),
+            f"validate={reason} floor=5 saved=0", apply=1)
 
 
 def main() -> int:
@@ -212,6 +240,37 @@ def main() -> int:
         # stage_config.py import --package uploads the file unchanged under the marker.
         sys.path.insert(0, str(ROOT / "static" / "tools"))
         import stage_config
+        rtu = json.loads(payload)
+        rtu["schemaVersion"] = 2
+        rtu["device"]["hwRevision"] = "rp2350_industrial_mvp_v1/W5500"
+        points = []
+        for i in range(8):
+            rtu["channels"][i].update(inUse=True, enabled=True, flags=1, driverId=11, kind=0, valueType=1,
+                                      id=f"p{i}", name=f"Point{i}", sourceIndex=i, samplePeriodMs=2000, scale=1)
+            points.append(dict(index=i, slave=i+1, function=3, address=i, type=4, width=2, byteOrder=0, wordOrder=1))
+        rtu["modbusRtu"] = dict(baud=19200, parity=1, stopBits=1, mappings=list(reversed(points)))
+        canonical = stage_config.canonicalize_config_document(rtu)
+        raw = stage_config.serialize_canonical_document(canonical).encode()
+        source_json = work / "industrial.json"
+        source_json.write_text(json.dumps(rtu), encoding="utf-8")
+        assert signer.canonical_payload(source_json) == (raw, 2)
+        signed = package(body=raw, payload_schema_version=2)
+        run("rtu apply", signed, "validate=OK seq=6 commit=0 floor=6 saved=1", apply=1)
+        if json.loads((work / "rtu-apply.bin.after.json").read_bytes()) != canonical:
+            failures.append("schema 2 export changed after signed import")
+        run("unsigned RTU", raw, "validate=UNSIGNED_REJECTED floor=5 saved=0", schema=2, commissioning=1)
+        run("RTU verifier busy", signed, "validate=VERIFIER_BUSY floor=5 saved=0", busy=1)
+        run("RTU replay", signed, "validate=REPLAYED floor=6 saved=0", floor=6)
+        run("RTU failed commit", signed, "commit=3 floor=6 saved=0", apply=1, fail_config=1)
+        run("RTU mismatch", package(body=raw), "validate=UNSUPPORTED_SCHEMA floor=5 saved=0")
+        run("RTU tampered", signed[:-2] + b"  ", "validate=PAYLOAD_HASH_MISMATCH floor=5 saved=0")
+        for field, value in (("address", 65535), ("slave", 248), ("function", 6), ("width", 1),
+                             ("byteOrder", 2), ("wordOrder", 2), ("type", 5), ("slave", 0)):
+            bad = json.loads(raw)
+            bad["modbusRtu"]["mappings"][0][field] = value
+            run(f"RTU {field} {value}", package(body=json.dumps(bad).encode(), payload_schema_version=2),
+                "validate=INVALID_CHANNEL floor=5 saved=0", apply=1)
+        check_invalid_rtu_fields(raw, package, run)
         packaged = work / "upload.rp2cfg"
         packaged.write_bytes(good)
         info = stage_config.load_signed_package(packaged)
@@ -228,7 +287,7 @@ def main() -> int:
         print(f"config package service: FAIL: {failure}", file=sys.stderr)
     if failures:
         return 1
-    print(f"config package service host suite: PASS ({len(cases)} import cases, export allow-list)")
+    print(f"config package service host suite: PASS ({len(cases)} legacy cases, signed RTU cases, export allow-list)")
     return 0
 
 

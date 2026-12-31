@@ -110,7 +110,7 @@ bool config_store_reset(void)
 
 config_transaction_recovery_state_t config_store_get_recovery_state(void)
 {
-    return CONFIG_TXN_RECOVERY_OK;
+    return g_serve_lkg_payload ? CONFIG_TXN_RECOVERY_OK : CONFIG_TXN_RECOVERY_EMPTY;
 }
 
 bool config_store_discard_staged(void)

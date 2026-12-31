@@ -5,6 +5,7 @@ import argparse
 import asyncio
 import getpass
 import json
+import math
 import os
 import socket
 import sys
@@ -390,6 +391,57 @@ def canonicalize_channel(channel, slot):
     }
 
 
+def rtu_channel_indices(channels):
+    indices = set()
+    for c in channels:
+        if not c['inUse'] or c['driverId'] != 11:
+            continue
+        i = c['sourceIndex']
+        if (i >= 8 or i in indices or c['sourceFlags'] or c['kind'] != 0 or c['valueType'] != 1
+                or c['flags'] & ~7 or bool(c['flags'] & 1) != c['enabled'] or not c['scale'] or not math.isfinite(c['scale'])
+                or not math.isfinite(c['offset']) or not 2000 <= c['samplePeriodMs'] <= 60000
+                or c['samplePeriodMs'] % 10):
+            raise ValueError(f"invalid RTU channel at slot {c['slot']}")
+        indices.add(i)
+    return indices
+
+
+def validate_rtu_mapping(row, keys, indices):
+    if not isinstance(row, dict) or set(row) != set(keys) or any(type(row[k]) is not int for k in keys):
+        raise ValueError('invalid RTU mapping fields')
+    i, slave, fc, address, kind, width, byte, word = (row[k] for k in keys)
+    if (i not in indices or not 1 <= slave <= 247 or fc not in (3, 4)
+            or kind not in range(5) or width != (1 if kind < 2 else 2)
+            or not 0 <= address <= 65536 - width or byte not in (0, 1) or not 0 <= word < width):
+        raise ValueError(f'invalid RTU mapping {i}')
+    return i
+
+
+def canonicalize_rtu(bus, channels):
+    bus = require_dict(bus, 'modbusRtu')
+    if set(bus) != {'baud', 'parity', 'stopBits', 'mappings'}:
+        raise ValueError('invalid modbusRtu fields')
+    if any(type(bus[k]) is not int for k in ('baud', 'parity', 'stopBits')):
+        raise ValueError('serial parameters must be integers')
+    if bus['baud'] not in (9600, 19200, 38400, 57600, 115200) or (
+            bus['parity'], bus['stopBits']) not in ((0, 2), (1, 1), (2, 1)):
+        raise ValueError('unsupported RTU serial configuration')
+    indices = rtu_channel_indices(channels)
+    keys = ('index', 'slave', 'function', 'address', 'type', 'width', 'byteOrder', 'wordOrder')
+    rows = require_list(bus['mappings'], 'modbusRtu.mappings')
+    if not 1 <= len(rows) <= 8:
+        raise ValueError('expected 1..8 RTU mappings')
+    ordered = []
+    for row in rows:
+        i = validate_rtu_mapping(row, keys, indices)
+        indices.remove(i)
+        ordered.append({k: row[k] for k in keys})
+    if indices:
+        raise ValueError('missing RTU mapping')
+    return {'baud': bus['baud'], 'parity': bus['parity'], 'stopBits': bus['stopBits'],
+            'mappings': sorted(ordered, key=lambda row: row['index'])}
+
+
 def canonicalize_config_document(document):
     root = require_dict(document, 'root')
     device = require_dict(require_key(root, 'device', 'root'), 'device')
@@ -408,9 +460,14 @@ def canonicalize_config_document(document):
             raise ValueError(f'duplicate channel slot {slot}')
         channels_by_slot[slot] = channel_obj
 
-    expected_slots = set(range(CONFIG_MAX_CHANNELS))
+    # Schema 2 always carries all slots of the target build. Smaller
+    # targets must not be padded to the reference board's channel count.
+    slot_count = len(channels_input) if root.get('schemaVersion') == 2 else CONFIG_MAX_CHANNELS
+    if not 1 <= slot_count <= CONFIG_MAX_CHANNELS:
+        raise ValueError('invalid channel table size')
+    expected_slots = set(range(slot_count))
     if set(channels_by_slot) != expected_slots:
-        raise ValueError(f'channels must contain exactly slots 0..{CONFIG_MAX_CHANNELS - 1}')
+        raise ValueError(f'channels must contain exactly slots 0..{slot_count - 1}')
 
     canonical = {
         'schemaVersion': coerce_u32(require_key(root, 'schemaVersion', 'root'), 'schemaVersion'),
@@ -464,13 +521,27 @@ def canonicalize_config_document(document):
             'port': coerce_u16(require_key(opcua, 'port', 'opcua'), 'opcua.port'),
             'enableAlarmAckMethod': coerce_bool(require_key(opcua, 'enableAlarmAckMethod', 'opcua'), 'opcua.enableAlarmAckMethod'),
         },
-        'channels': [canonicalize_channel(channels_by_slot[slot], slot) for slot in range(CONFIG_MAX_CHANNELS)],
+        'channels': [canonicalize_channel(channels_by_slot[slot], slot) for slot in range(slot_count)],
     }
 
+    if canonical['schemaVersion'] == 2:
+        if set(root) != set(canonical) | {'modbusRtu'}:
+            raise ValueError('invalid schema 2 top-level fields')
+        for section in ('device', 'network', 'time', 'mqtt', 'diagnostics', 'opcua'):
+            if set(root[section]) != set(canonical[section]):
+                raise ValueError(f'invalid schema 2 {section} fields')
+        if any(set(channels_by_slot[c['slot']]) != set(c) for c in canonical['channels']):
+            raise ValueError('invalid schema 2 channel fields')
+        canonical['modbusRtu'] = canonicalize_rtu(root['modbusRtu'], canonical['channels'])
+    elif 'modbusRtu' in root or any(c['inUse'] and c['driverId'] == 11 for c in canonical['channels']):
+        raise ValueError('Modbus RTU requires schema 2')
     return canonical
 
 
 def serialize_canonical_document(document, pretty=False):
+    if document.get('schemaVersion') == 2:
+        return json.dumps(document, indent=2 if pretty else None, separators=None if pretty else (',', ':'),
+                          ensure_ascii=False, allow_nan=False)
     if pretty:
         return json.dumps(document, indent=2, ensure_ascii=True) + '\n'
     return json.dumps(document, separators=(',', ':'), ensure_ascii=True)
@@ -479,7 +550,7 @@ def serialize_canonical_document(document, pretty=False):
 def load_signed_package(package_path):
     source_path = Path(package_path).resolve()
     payload_bytes = source_path.read_bytes()
-    if len(payload_bytes) <= 288 or payload_bytes[:8] != CONFIG_PACKAGE_MAGIC:
+    if not 288 < len(payload_bytes) <= 40448 or payload_bytes[:8] != CONFIG_PACKAGE_MAGIC:
         raise ValueError(f'{source_path} is not an RP2CFG01 package')
     return {
         'source_path': source_path,
@@ -492,13 +563,22 @@ def load_signed_package(package_path):
     }
 
 
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('duplicate configuration field')
+    return result
+
+
 def load_and_prepare_config(config_path, schema_override=None):
     source_path = Path(config_path).resolve()
-    source_document = json.loads(source_path.read_text(encoding='utf-8'))
+    source_document = json.loads(source_path.read_text(encoding='utf-8'), object_pairs_hook=unique_fields)
     canonical_document = canonicalize_config_document(source_document)
     schema_version = schema_override if schema_override is not None else int(canonical_document['schemaVersion'])
     payload_text = serialize_canonical_document(canonical_document, pretty=False)
     payload_bytes = payload_text.encode('utf-8')
+    if canonical_document['schemaVersion'] == 2 and (schema_version != 2 or len(payload_bytes) > 40160):
+        raise ValueError('invalid RTU schema override or signed payload length')
     payload_crc32 = zlib.crc32(payload_bytes) & 0xFFFFFFFF
     return {
         'source_path': source_path,
@@ -578,6 +658,8 @@ async def run_import(args):
         f"schema={config_info['schema_version']}"
     )
 
+    if not args.package and config_info['schema_version'] == 2:
+        raise ValueError('schema 2 requires a signed RP2CFG01 file with --package')
     client = await connect_client(args)
     upload_started = False
     keep_session = False

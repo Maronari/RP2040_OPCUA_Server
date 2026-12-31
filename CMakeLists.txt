@@ -236,6 +236,15 @@ if(FIRMWARE_DRIVER_PACK STREQUAL "base")
     endforeach()
 endif()
 
+set(_rtu_default OFF)
+if(FIRMWARE_DRIVER_PACK STREQUAL "industrial")
+    set(_rtu_default ON)
+endif()
+option(FIRMWARE_ENABLE_MODBUS_RTU "Read-only industrial Modbus RTU master" ${_rtu_default})
+if(FIRMWARE_ENABLE_MODBUS_RTU AND NOT FIRMWARE_DRIVER_PACK STREQUAL "industrial")
+    message(FATAL_ERROR "Modbus RTU requires the industrial driver pack")
+endif()
+
 # Add libraries in subdirectories
 add_subdirectory(${CMAKE_SOURCE_DIR}/libraries)
 add_subdirectory(${PORT_DIR})

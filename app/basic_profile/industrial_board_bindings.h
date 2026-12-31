@@ -40,4 +40,16 @@
  */
 bool industrial_board_bindings_apply(void);
 
+/* The industrial pack supplies FIRMWARE_INDUSTRIAL_SUPERVISION. Enabling
+ * the raw transport alone must never expose industrial pins on base. */
+#if defined(FIRMWARE_INDUSTRIAL_SUPERVISION) && FIRMWARE_ENABLE_NATIVE_RS485_TRANSPORT
+#include "drivers/rp2350_rs485_uart.h"
+
+/* Called only on first enabled consumer, under the activation lock. Caller
+ * supplies internal SRAM until close. A rejected second open changes nothing. */
+bool industrial_rs485_open(uart_bus_t *bus, rp2350_rs485_uart_state_t *storage,
+                           uint32_t baud, rp2350_rs485_parity_t parity, uint8_t stops);
+void industrial_rs485_close(uart_bus_t *bus);
+#endif
+
 #endif

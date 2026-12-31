@@ -126,7 +126,7 @@ def load_stage_config():
 
 
 def canonical_payload(config_path: str) -> tuple[bytes, int]:
-    """The exact bytes stage_config.py would upload unsigned, and their schemaVersion."""
+    """Canonical bytes and schemaVersion for the signed inner document."""
     info = load_stage_config().load_and_prepare_config(config_path)
     return info["payload_bytes"], int(info["schema_version"])
 

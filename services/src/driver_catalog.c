@@ -37,6 +37,14 @@
 #include "drivers/native_channel_driver.h"
 #include "drivers/synthetic_driver.h"
 #include "drivers/uic_driver.h"
+#if FIRMWARE_ENABLE_MODBUS_RTU
+#include "drivers/modbus_rtu_channel_driver.h"
+
+static bool validate_rtu(uint8_t index, uint8_t flags)
+{
+    return index < MODBUS_RTU_POINTS && flags == 0u;
+}
+#endif
 
 #ifndef FIRMWARE_ENABLE_NATIVE_INTERNAL_TEMP_DRIVER
 #define FIRMWARE_ENABLE_NATIVE_INTERNAL_TEMP_DRIVER 1
@@ -407,6 +415,22 @@ static const driver_catalog_entry_t g_driver_catalog[] = {
         .driver = &g_synthetic_driver,
     },
 #endif
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    {
+        .driver_id = CONFIG_CHANNEL_DRIVER_MODBUS_RTU,
+        .name = "modbus_rtu",
+        .default_unit = "",
+        .default_kind = TELEMETRY_CHANNEL_KIND_ANALOG,
+        .default_value_type = TELEMETRY_CHANNEL_VALUE_DOUBLE,
+        .default_flags = TELEMETRY_CHANNEL_FLAG_ENABLED,
+        .analog = true,
+        .supported_value_types = TELEMETRY_CHANNEL_VALUE_TYPE_BIT(TELEMETRY_CHANNEL_VALUE_DOUBLE),
+        .capabilities = TELEMETRY_DRIVER_CAPABILITY_START | TELEMETRY_DRIVER_CAPABILITY_STOP |
+                        TELEMETRY_DRIVER_CAPABILITY_READ,
+        .validate_source = validate_rtu,
+        .driver = &modbus_rtu_channel_driver,
+    },
+#endif
     /* Keeps the array valid when every optional native driver is excluded. */
     {0},
 };
@@ -456,6 +480,24 @@ bool driver_catalog_supports_value_type(const driver_catalog_entry_t *entry,
            (entry->supported_value_types & TELEMETRY_CHANNEL_VALUE_TYPE_BIT(value_type)) != 0u;
 }
 
+static size_t required_claims(uint8_t driver_id)
+{
+    if (driver_id == CONFIG_CHANNEL_DRIVER_ADC_VOLTAGE || driver_id == CONFIG_CHANNEL_DRIVER_ADS8688 ||
+        driver_id == CONFIG_CHANNEL_DRIVER_UIC)
+    {
+        return 2u;
+    }
+    if (driver_id == CONFIG_CHANNEL_DRIVER_AD5422 || driver_id == CONFIG_CHANNEL_DRIVER_MAX22190)
+    {
+        return 3u;
+    }
+    if (driver_id == CONFIG_CHANNEL_DRIVER_IPS2050 || driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU)
+    {
+        return 4u;
+    }
+    return 1u;
+}
+
 bool driver_catalog_get_resource_claims(uint8_t driver_id,
                                         uint8_t source_index,
                                         uint8_t source_flags,
@@ -464,26 +506,13 @@ bool driver_catalog_get_resource_claims(uint8_t driver_id,
                                         size_t *out_claim_count)
 {
     const driver_catalog_entry_t *entry = driver_catalog_get_by_id(driver_id);
-    size_t required = 1u;
 
     if (out_claim_count == NULL || entry == NULL || entry->validate_source == NULL ||
         !entry->validate_source(source_index, source_flags))
     {
         return false;
     }
-    if (driver_id == CONFIG_CHANNEL_DRIVER_ADC_VOLTAGE || driver_id == CONFIG_CHANNEL_DRIVER_ADS8688 ||
-        driver_id == CONFIG_CHANNEL_DRIVER_UIC)
-    {
-        required = 2u;
-    }
-    else if (driver_id == CONFIG_CHANNEL_DRIVER_AD5422 || driver_id == CONFIG_CHANNEL_DRIVER_MAX22190)
-    {
-        required = 3u;
-    }
-    else if (driver_id == CONFIG_CHANNEL_DRIVER_IPS2050)
-    {
-        required = 4u;
-    }
+    const size_t required = required_claims(driver_id);
     *out_claim_count = required;
     if (out_claims == NULL || claims_capacity < required)
     {
@@ -494,6 +523,19 @@ bool driver_catalog_get_resource_claims(uint8_t driver_id,
         .index = 0u,
         .shared = true,
     };
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU)
+    {
+        const uint8_t pins[] = {INDUSTRIAL_RS485_TX_GPIO, INDUSTRIAL_RS485_RX_GPIO, INDUSTRIAL_RS485_DE_RE_GPIO};
+        out_claims[0] = (driver_catalog_resource_claim_t){
+            .type = DRIVER_CATALOG_RESOURCE_UART_PERIPHERAL, .index = INDUSTRIAL_RS485_UART,
+            .shared = true, .shared_owner = driver_id};
+        for (size_t i = 0; i < 3; ++i)
+            out_claims[i + 1] = (driver_catalog_resource_claim_t){
+                .type = DRIVER_CATALOG_RESOURCE_GPIO, .index = pins[i], .shared = true, .shared_owner = driver_id};
+        return true;
+    }
+#endif
     if (driver_id == CONFIG_CHANNEL_DRIVER_INTERNAL_TEMP)
     {
         out_claims[0].type = DRIVER_CATALOG_RESOURCE_ADC_PERIPHERAL;
@@ -642,7 +684,11 @@ bool driver_catalog_claims_are_compatible(const driver_catalog_resource_claim_t 
         {
             if (claims[index].type != DRIVER_CATALOG_RESOURCE_NONE &&
                 claims[index].type == claims[other].type && claims[index].index == claims[other].index &&
-                (!claims[index].shared || !claims[other].shared))
+                (!claims[index].shared || !claims[other].shared
+#if FIRMWARE_ENABLE_MODBUS_RTU
+                 || claims[index].shared_owner != claims[other].shared_owner
+#endif
+                ))
             {
                 return false;
             }

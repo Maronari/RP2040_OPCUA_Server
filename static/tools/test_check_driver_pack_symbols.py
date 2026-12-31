@@ -6,6 +6,8 @@ from __future__ import annotations
 import importlib.util
 import pathlib
 import sys
+import subprocess
+import tempfile
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -56,7 +58,7 @@ def main() -> int:
     module = load()
 
     symbols = module.parse_nm(INDUSTRIAL)
-    assert "memcpy" in symbols and "g_industrial_profile" in symbols
+    assert "memcpy" not in symbols and "g_industrial_profile" in symbols
 
     # The no-op bindings stub is linked in every pack and is not a driver.
     assert "PASS" in module.check("base", module.parse_nm(GENERIC))
@@ -64,7 +66,8 @@ def main() -> int:
 
     # A base ELF with any industrial driver leaked in fails, whichever one.
     for leaked in ("10000000 T tps3851_watchdog_driver_kick", "10000000 T native_max22190_read", "10000000 t rp2350_pio_edge_counter_start",
-                   "10000000 T board_diagnostics_collect", "10000000 R g_industrial_profile"):
+                   "10000000 T board_diagnostics_collect", "10000000 R g_industrial_profile",
+                   "10000000 T modbus_rtu_pump", "10000000 T industrial_rs485_open"):
         expect_fail(module, "base", GENERIC + leaked + "\n", "base ELF links industrial-only symbols")
 
     # An industrial ELF missing a bound driver fails and names it.
@@ -74,6 +77,35 @@ def main() -> int:
     expect_fail(module, "industrial", GENERIC, "native_ads8688_start")
 
     expect_fail(module, "motion", GENERIC, "unknown driver pack")
+
+    rtu = {"modbus_rtu_channel_driver", "modbus_rtu_pump", "modbus_rtu_poll",
+           "modbus_rtu_finish_tick", "sensor_manager_rtu_degraded",
+           "industrial_rs485_open", "industrial_rs485_close"}
+    assert not module.parse_nm("       U modbus_rtu_poll\n       w modbus_rtu_channel_driver")
+    module.check_rtu(True, symbols | rtu)
+    module.check_rtu(False, symbols)
+    failures = [(True, symbols | (rtu - {name})) for name in rtu]
+    failures.extend((False, symbols | {name}) for name in rtu | {"g_rtu", "g_rtu_degraded",
+                                                               "sensor_manager_activate_mapped_config"})
+    for enabled, image in failures:
+        try:
+            module.check_rtu(enabled, image)
+        except SystemExit as error:
+            assert "RTU" in str(error)
+        else:
+            raise AssertionError("RTU option and ELF disagree")
+
+    with tempfile.TemporaryDirectory() as work:
+        cache = pathlib.Path(work) / "CMakeCache.txt"
+        nm = pathlib.Path(work) / "nm.txt"
+        nm.write_text(INDUSTRIAL, encoding="utf-8")
+        cache.write_text("FIRMWARE_ENABLE_MODBUS_RTU:BOOL=OFF\n", encoding="utf-8")
+        command = [sys.executable, str(TOOLS / "check_driver_pack_symbols.py"),
+                   "--driver-pack", "industrial", "--nm-output", str(nm),
+                   "--cmake-cache", str(cache), "--expect-rtu"]
+        subprocess.run([*command, "OFF"], check=True)
+        mismatch = subprocess.run([*command, "ON"], capture_output=True, text=True)
+        assert mismatch.returncode and "expected RTU ON" in mismatch.stderr
 
     print("check-driver-pack-symbols: PASS")
     return 0

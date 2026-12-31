@@ -44,11 +44,10 @@
  *     typically single-digit milliseconds) per 8 recorded samples per
  *     channel, plus an occasional sector erase (same bound) once every
  *     HISTORY_FLASH_BACKEND_PAGES_PER_SECTOR (16) pages;
- *   - every physical page is either wholly unwritten (erased, 0xFF) or
- *     wholly committed (all 8 records written in one program call); restore
- *     therefore never has to reason about a partially-written page, only
- *     about a possibly-torn *bit pattern* within an otherwise-committed
- *     page, which the per-record CRC still catches.
+ *   - a failed program may leave a torn page. Retry accepts an identical
+ *     page, programs only erased cells and reports I/O failure on a partial
+ *     match. Rebinding and restoring skips damaged records and advances
+ *     the cursor past the entire occupied page.
  *
  * Per-channel physical layout (matches the frozen 256-samples/channel PSRAM
  * capacity in services/platform_limits.h):
@@ -86,13 +85,9 @@
  * currently intends to bind to this physical slot index and passes it in; a
  * record whose stored hash does not match is treated as foreign data left
  * over from a different configuration and is skipped, never exposed as this
- * channel's history.  Physical slot assignment (services/history_service.c's
- * first-available-ring-index claim over the channel registry, walked in
- * registry index order) is NOT guaranteed stable across a reconfiguration
- * that adds, removes, or reorders channels: the same physical slot can end
- * up bound to a completely different channel_id after a reboot with an
- * edited channel list, with only this hash to distinguish genuine records
- * from foreign ones left behind by the previous occupant. This is still a
+ * channel's history. At boot the service matches configured identities to
+ * physical slots before assigning empty ones. Reused slots can still hold
+ * records from an earlier occupant, so replay checks each hash. This is a
  * best-effort collision-bounded check, not a cryptographic guarantee -- two
  * distinct channel ids could theoretically hash identically, in which case
  * foreign data would be silently accepted -- but widening from 8 to 32 bits
@@ -114,6 +109,14 @@
  * corrupt/foreign and skips the record, so pre-widening Flash contents are
  * never misread as valid post-widening records.  This mirrors how
  * drivers/maintenance_journal_backend.c versions its own record schema.
+ *
+ * Sector order: bit 31 of the stored sequence marks records written under
+ * one increasing order for the whole slot. With such records present the
+ * sector whose last intact record has the higher sequence is newest,
+ * whatever was torn or partly erased. The record layout, version and CRC
+ * are unchanged. Records of earlier builds lack the bit and sort before
+ * marked ones. Until the first new page, their sectors are ordered by an
+ * owner that spans both, or else the partial sector is taken as newest.
  */
 
 #define HISTORY_FLASH_BACKEND_CHANNEL_COUNT PLATFORM_CHANNEL_LIMIT
@@ -250,6 +253,28 @@ typedef enum
 void history_flash_backend_init(history_flash_backend_t *backend,
                                 const history_flash_backend_storage_t *storage);
 
+/** Existing on-media ID hash, before applying the source discriminator. */
+uint32_t history_flash_backend_id_hash(const char *channel_id);
+
+/** Last intact record of the current owner. The sequence is the slot's
+ * 31-bit counter. It continues across owners and is not comparable
+ * between slots. */
+typedef struct
+{
+    uint64_t timestamp_us;
+    uint32_t hash;
+    uint32_t sequence;
+} history_flash_owner_t;
+
+history_flash_backend_result_t history_flash_backend_slot_info(
+    history_flash_backend_t *backend, uint8_t slot, history_flash_owner_t *owner);
+
+/** Read the last valid owner hash without erasing or changing the cursor.
+ * Returns NOT_BOUND for an empty slot or one with no intact records.
+ * Serialized with restore, which shares the same page buffer. */
+history_flash_backend_result_t history_flash_backend_slot_owner(
+    history_flash_backend_t *backend, uint8_t slot, uint32_t *hash);
+
 /**
  * @brief Bind physical channel slot to a logical channel_id and reset its
  *        write cursor for a subsequent history_flash_backend_restore() scan.
@@ -268,6 +293,17 @@ void history_flash_backend_init(history_flash_backend_t *backend,
 history_flash_backend_result_t history_flash_backend_bind_channel(history_flash_backend_t *backend,
                                                                    uint8_t slot,
                                                                    const char *channel_id);
+
+/* Keep the existing record format and legacy hashes for source zero.
+ * The caller supplies the same source discriminator on every restore. */
+static inline history_flash_backend_result_t history_flash_backend_bind_source(
+    history_flash_backend_t *backend, uint8_t slot, const char *id, uint32_t source)
+{
+    history_flash_backend_result_t result = history_flash_backend_bind_channel(backend, slot, id);
+    if (result == HISTORY_FLASH_BACKEND_OK && backend->channels[slot].bound)
+        backend->channels[slot].channel_id_hash ^= source;
+    return result;
+}
 
 /**
  * @brief Callback invoked once per valid record replayed by
@@ -288,7 +324,9 @@ typedef void (*history_flash_backend_restore_cb)(void *user_context,
  * fails any check is treated as torn/foreign and silently skipped, never
  * exposed to @p callback. Reconstructs the slot's active-sector write
  * cursor as a side effect and may erase one stale sector left over from an
- * interrupted sector swap. Bounded to at most
+ * interrupted sector swap. The physical generation is selected by the same
+ * rule as slot_info, independently of the bound hash. A failed scan or
+ * erase publishes neither a cursor nor callbacks. Bounded to at most
  * HISTORY_FLASH_BACKEND_SAMPLES_PER_CHANNEL callback invocations.
  *
  * @param slot Physical slot index; must already be bound via
@@ -316,6 +354,13 @@ history_flash_backend_result_t history_flash_backend_restore(history_flash_backe
                                                               history_flash_backend_restore_cb callback,
                                                               void *user_context);
 
+/** Move an uncommitted page to an idle physical slot. The caller verifies
+ * ownership and supplies the same scratch capacity as restore. On failure
+ * the original cursor and all pending records remain available for retry. */
+history_flash_backend_result_t history_flash_backend_move_pending(
+    history_flash_backend_t *backend, uint8_t from, uint8_t to,
+    history_flash_backend_scan_entry_t *scratch, size_t capacity);
+
 /**
  * @brief Append one sample to @p slot's staging buffer, flushing to Flash
  *        when the buffer fills.
@@ -331,9 +376,9 @@ history_flash_backend_result_t history_flash_backend_restore(history_flash_backe
  * @param slot Physical slot index; must already be bound.
  * @param record Sample to append; copied synchronously, not retained by pointer.
  * @return HISTORY_FLASH_BACKEND_NOT_BOUND if @p slot was never bound;
- *         HISTORY_FLASH_BACKEND_IO if a Flash program/erase callback fails
- *         (including a previously stuck sector swap not yet retried
- *         successfully); HISTORY_FLASH_BACKEND_OK otherwise.
+ *         HISTORY_FLASH_BACKEND_IO if a previous full page is still stuck.
+ *         HISTORY_FLASH_BACKEND_OK means accepted into staging, including
+ *         when its first flush fails and awaits retry on the next append.
  */
 history_flash_backend_result_t history_flash_backend_append(history_flash_backend_t *backend,
                                                              uint8_t slot,

@@ -203,8 +203,20 @@ bool driver_catalog_claims_are_compatible(const driver_catalog_resource_claim_t 
 
 config_validate_service_result_t config_validate_service_validate_candidate(const device_profile_config_t *candidate, char *message, size_t message_size)
 { (void)message; (void)message_size; return candidate != NULL ? CONFIG_VALIDATE_RESULT_OK : CONFIG_VALIDATE_RESULT_INTERNAL_ERROR; }
+static device_profile_config_t persisted;
 bool config_store_load_active(void *buffer, size_t size, size_t *payload_size, config_store_record_info_t *info)
-{ (void)buffer; (void)size; (void)payload_size; (void)info; return false; }
+{
+    if (g_recovery_state == CONFIG_TXN_RECOVERY_EMPTY ||
+        g_recovery_state == CONFIG_TXN_RECOVERY_FATAL ||
+        g_recovery_state == CONFIG_TXN_RECOVERY_INDETERMINATE)
+        return false;
+    assert(size >= sizeof(persisted));
+    memcpy(buffer, &persisted, sizeof(persisted));
+    *payload_size = sizeof(persisted);
+    info->payload_format = CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY;
+    info->schema_version = 1u;
+    return true;
+}
 bool config_store_save_payload(const void *payload, size_t size, uint16_t format, uint32_t schema, config_store_record_info_t *info)
 { (void)payload; (void)size; (void)format; (void)schema; (void)info; return true; }
 /* Always "committed" -- this suite exercises apply()/replace_and_save()'s
@@ -296,6 +308,7 @@ int main(void)
     device_profile_config_t candidate;
     uint32_t old_revision;
 
+    persisted = defaults;
     assert(config_service_init(&defaults));
     assert(config_service_get()->channels[0].settings.low_threshold == DBL_MAX);
     assert(config_service_get()->channels[0].settings.low_low_threshold == DBL_MAX);
@@ -515,6 +528,7 @@ int main(void)
         /* CONFIG_TXN_RECOVERY_OK (and, by the same code path, _EMPTY/
          * _DEGRADED): normal boot; a leftover staged record is discarded as
          * hygiene, no last-known-good fallback is attempted. */
+        persisted = recovery_defaults;
         g_recovery_state = CONFIG_TXN_RECOVERY_OK;
         discard_before = g_discard_staged_calls;
         fallback_before = g_recover_fallback_calls;
@@ -552,29 +566,15 @@ int main(void)
         assert(g_discard_staged_calls == discard_before + 1u);
         assert(g_recover_fallback_calls == fallback_before + 1u);
 
-        /* CONFIG_TXN_RECOVERY_FATAL (and, by the same code path,
-         * _INDETERMINATE): nothing usable / mutations blocked -- no
-         * fallback is attempted (nothing usable to fall back to); boot
-         * still succeeds, falling through to compiled defaults exactly as
-         * when no persisted record exists at all. */
+        /* A present but unusable record must never be replaced with defaults. */
+        fallback_before = g_recover_fallback_calls;
         g_recovery_state = CONFIG_TXN_RECOVERY_FATAL;
-        discard_before = g_discard_staged_calls;
-        fallback_before = g_recover_fallback_calls;
-        assert(config_service_init(&recovery_defaults));
-        assert(g_discard_staged_calls == discard_before + 1u);
-        assert(g_recover_fallback_calls == fallback_before);
-        assert(config_service_get()->channels[0].source_index == 9u);
-
-        /* v0.5.0 T9: _INDETERMINATE must group with _FATAL, not with the
-         * _OK-like group -- same reasoning as the _EMPTY/_DEGRADED pinning
-         * above. */
+        assert(!config_service_init(&recovery_defaults));
         g_recovery_state = CONFIG_TXN_RECOVERY_INDETERMINATE;
-        discard_before = g_discard_staged_calls;
-        fallback_before = g_recover_fallback_calls;
-        assert(config_service_init(&recovery_defaults));
-        assert(g_discard_staged_calls == discard_before + 1u);
+        assert(!config_service_init(&recovery_defaults));
         assert(g_recover_fallback_calls == fallback_before);
-        assert(config_service_get()->channels[0].source_index == 9u);
+        g_recovery_state = CONFIG_TXN_RECOVERY_OK;
+        assert(config_service_init(&recovery_defaults));
     }
 
     /* v0.5.0 T8: applying the "sensor_node" runtime configuration preset

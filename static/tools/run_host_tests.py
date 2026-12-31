@@ -18,7 +18,7 @@ SUITES = (
     "test_load_test_opcua.py",
     "test_benchmark_timing.py",
     "test_orchestrate_benchmark_capture.py",
-"test_freertos_stack_hwm.py",
+    "test_freertos_stack_hwm.py",
     "test_benchmark_profiles.py",
     "test_benchmark_cmake.py",
     "test_benchmark_profile.py",
@@ -49,6 +49,8 @@ SUITES = (
     "test_uic_driver.py",
     "test_i2c_transport.py",
     "test_uart_transport.py",
+    "test_modbus_rtu.py",
+    "test_modbus_schedule.py",
     "test_tps3851_watchdog_driver.py",
     "test_board_diagnostics_service.py",
     "test_adc_voltage_driver.py",
@@ -173,7 +175,9 @@ def main() -> int:
             print(f"[FAIL] missing suite: {path}", file=sys.stderr)
             return 2
         print(f"[RUN ] {name}", flush=True)
-        result = subprocess.run([sys.executable, str(path)], check=False)
+        # A Windows NUL handle can look like a terminal to isatty(). Give
+        # every unattended suite an empty pipe so prompts cannot block CI.
+        result = subprocess.run([sys.executable, str(path)], input=b"", check=False)
         if result.returncode != 0:
             print(f"[FAIL] {name}: exit {result.returncode}", file=sys.stderr)
             return result.returncode if result.returncode > 0 else 1

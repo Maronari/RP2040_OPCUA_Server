@@ -32,6 +32,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#if FIRMWARE_ENABLE_MODBUS_RTU
+#include "drivers/modbus_rtu_config.h"
+#endif
+#include "services/config_wire.h"
 #include "services/driver_catalog.h"
 #include "services/platform_limits.h"
 #include "services/service_types.h"
@@ -168,7 +172,32 @@ typedef struct
     char asset_class[CONFIG_SERVICE_ASSET_CLASS_MAX_LEN];
     char hierarchical_location_path[CONFIG_SERVICE_LOCATION_PATH_MAX_LEN];
     char operational_location_path[CONFIG_SERVICE_LOCATION_PATH_MAX_LEN];
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    modbus_rtu_config_t modbus_rtu;
+#endif
 } device_profile_config_t;
+
+#if FIRMWARE_ENABLE_MODBUS_RTU
+#define CONFIG_PROFILE_V1_BYTES offsetof(device_profile_config_t, modbus_rtu)
+#else
+#define CONFIG_PROFILE_V1_BYTES sizeof(device_profile_config_t)
+#endif
+
+static inline uint32_t config_profile_schema(const device_profile_config_t *profile)
+{
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (profile->modbus_rtu.baud)
+        return CONFIG_STORE_SCHEMA_VERSION_RTU;
+#else
+    (void)profile;
+#endif
+    return CONFIG_STORE_SCHEMA_VERSION_CURRENT;
+}
+
+static inline size_t config_profile_size(const device_profile_config_t *profile)
+{
+    return config_profile_schema(profile) == CONFIG_STORE_SCHEMA_VERSION_CURRENT ? CONFIG_PROFILE_V1_BYTES : sizeof(*profile);
+}
 
 /**
  * @brief Runtime-owner hook invoked synchronously to activate a validated
@@ -230,18 +259,14 @@ typedef void (*config_service_restart_fn)(const device_profile_config_t *new_con
  * `config_service.c` — e.g. discarding a leftover uncommitted STAGED
  * record, or self-healing RUNNING from LAST_KNOWN_GOOD. Then loads the
  * current-schema active config-store slot (`config_store_load_active()` +
- * `config_compat_decode_versioned()`). If that does not yield a valid
- * configuration, @p defaults (if non-NULL) remains the running/staged
- * configuration and nothing is treated as an error -- there is no older
- * on-Flash format this firmware still reads; see
- * docs/known_limits.md for why.
+ * `config_compat_decode_versioned()`). Only an empty store accepts defaults.
+ * A committed but unsupported or invalid record blocks initialization.
  *
  * @param defaults Compiled-in default profile; also becomes the source of
  * truth for `fw_revision`/`build_time`/`git_hash` on every subsequent
  * normalize. May be NULL only in test/host builds that populate config
  * state another way.
- * @return true on success; false only if PSRAM-backed state allocation
- * fails (boards whose header defines `RP2_BOARD_PSRAM_CS_PIN`).
+ * @return true on success, false on allocation or recovery failure.
  * @pre Must be called before any other `config_service_*` function.
  * @note Not safe to call concurrently with itself or other `config_service_*`
  * calls; intended to run once during single-threaded startup.
@@ -531,6 +556,25 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
  * was loaded from Flash.
  */
 uint32_t config_service_get_running_revision(void);
+#if FIRMWARE_ENABLE_MODBUS_RTU
+/* Do not pump a candidate or reactivate its predecessor before commit. */
+bool config_service_transaction_active(void);
+/** Temporary MODBUS_RTU_POINTS entries, exclusively for the serialized runtime apply callback. */
+telemetry_channel_runtime_t *config_service_rollback_samples(void);
+/* Metadata-only edits leave the running acquisition bank intact. */
+uint32_t config_service_get_acquisition_revision(void);
+uint32_t config_service_history_source(const char *id);
+#else
+static inline uint32_t config_service_get_acquisition_revision(void)
+{
+    return config_service_get_running_revision();
+}
+static inline uint32_t config_service_history_source(const char *id)
+{
+    (void)id;
+    return 0;
+}
+#endif
 
 /**
  * @brief Returns the current staged-configuration revision counter.

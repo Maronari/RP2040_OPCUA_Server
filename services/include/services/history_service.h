@@ -195,11 +195,9 @@ bool history_service_record_channel_sample(const char *channel_id,
 /**
  * @brief Returns @p channel_id's current ring generation counter.
  *
- * Bumped whenever the ring evicts a previously retained sample (i.e.
- * whenever the logical "oldest" boundary moves). Used to validate a
- * continuation point issued for a still-open scan; a generation mismatch
- * means the retained window changed since the point was issued and the
- * caller must restart the query.
+ * Changes on eviction or rebinding. For descending continuations, compare
+ * the cursor versions returned by history_service_read_channel_samples()
+ * instead, since the latest sample may have changed without eviction.
  *
  * @param channel_id Stable channel id string.
  * @param out_generation Receives the current generation on success.
@@ -223,8 +221,10 @@ bool history_service_get_channel_generation(const char *channel_id, uint32_t *ou
  * ever held across a channel's full scan, let alone across more than one
  * channel.
  *
- * @p out_generation always receives the ring generation observed at the
- * start of this call (see history_service_get_channel_generation()).
+ * @p out_generation is the cursor version at the start of this call.
+ * Ascending reads use the ring generation. Descending reads add the retained
+ * count so a new head invalidates the previous skip offset even before wrap.
+ * Compare versions only for the same channel, direction and query.
  * @p out_more is set true when additional matches remain beyond what was
  * collected (the caller should issue a follow-up call with a larger
  * @p skip_matches, quoting the same @p out_generation as a validity check).
@@ -258,7 +258,7 @@ bool history_service_get_channel_generation(const char *channel_id, uint32_t *ou
  * @param skip_matches Number of already-delivered matches to skip (continuation offset).
  * @param out_samples Destination array for collected samples.
  * @param out_capacity Capacity of @p out_samples.
- * @param out_generation Receives the ring generation observed at scan start; must be non-NULL.
+ * @param out_generation Receives the cursor version observed at scan start; must be non-NULL.
  * @param out_more Receives true if further matches remain; must be non-NULL.
  * @param out_busy Receives true only if no lock could be acquired and zero samples were returned; must be non-NULL.
  * @return Number of samples written to @p out_samples (0 on failure/busy/no match).

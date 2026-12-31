@@ -15,17 +15,9 @@
  * frozen-size accessors used by callers that need to distinguish "this was
  * a migration" from "this was already current" without decoding twice.
  *
- * `config_compat_decode_versioned()` adds a `schema_version`-keyed migration
- * table on top of `config_compat_decode_binary()`: every record ever written
- * by this codebase (current and every frozen prior layout above) was stamped
- * with the same `CONFIG_STORE_SCHEMA_VERSION_CURRENT` value, since the field
- * had no real discriminating meaning before this table existed, so
- * `config_compat_decode_binary()`'s payload-size dispatch remains that
- * version's decode function unchanged — it is not superseded, only wrapped.
- * The table's job is the *next* schema bump: a future `schema_version` gets
- * its own table entry (a new migration function, or a rejection if no
- * migration is offered), and any value with no entry is refused outright
- * rather than blindly decoded.
+ * Schema 1 always dispatches by the frozen prefix and prior layout sizes.
+ * Its expansion clears any RTU tail. Schema 2 requires the full extended
+ * profile and an installed RTU decoder. Validate mappings before use.
  */
 #ifndef SERVICES_CONFIG_COMPAT_H
 #define SERVICES_CONFIG_COMPAT_H

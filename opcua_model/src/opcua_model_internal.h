@@ -922,7 +922,7 @@ enum
 #define MODEL_MAINTENANCE_REJECT_SUPPRESSION_MAX UINT16_MAX
 #define MODEL_MAINTENANCE_EXPORT_CONTINUATION_CAPACITY 4u
 #define MODEL_MAINTENANCE_EXPORT_TOKEN_CAPACITY 16u
-#define MODEL_MAINTENANCE_EXPORT_PAYLOAD_CAPACITY 24576u
+#define MODEL_MAINTENANCE_EXPORT_PAYLOAD_CAPACITY CONFIG_PROFILE_EXPORT_CAPACITY
 #define MODEL_MAINTENANCE_EXPORT_EXPIRY_MS 30000u
 /* HistoryReadRaw continuation points deliberately consume a fixed number of
  * adapter-owned slots.  A point is session-owned and expires rather than
@@ -2385,10 +2385,10 @@ UA_StatusCode model_set_network_config(UA_Server *server, const UA_NodeId *sessi
 /** @} */
 /** @brief Formats one channel definition (@p slot_index, @p channel) as a
  *         JSON object into @p buffer, used by `GetChannelConfig`/`ExportConfig`. */
-void model_format_channel_config_json(size_t slot_index, const config_channel_definition_t *channel, char *buffer, size_t buffer_size);
+bool model_format_channel_config_json(size_t slot_index, const config_channel_definition_t *channel, char *buffer, size_t buffer_size);
 /** @brief Formats the compiled-in driver catalog (`driver_catalog`) as a
  *         JSON array into @p buffer, used by `ListDrivers`. */
-void model_format_driver_catalog_json(char *buffer, size_t buffer_size);
+bool model_format_driver_catalog_json(char *buffer, size_t buffer_size);
 /** @brief Formats the compile-time preset catalog (`config_presets`) as a
  *         JSON array into @p buffer, used by `ListConfigPresets`. */
 void model_format_config_preset_catalog_json(char *buffer, size_t buffer_size);

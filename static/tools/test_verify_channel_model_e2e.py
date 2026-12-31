@@ -207,6 +207,7 @@ class VerifyChannelModelE2E(unittest.IsolatedAsyncioTestCase):
             security_mode="SignAndEncrypt",
             no_auto_client_cert=True,
             expect_channel=["channel.analog", "channel.loopback"],
+            expect_status=[("channel.analog", "Good")],
             expect_value_type=[
                 ("channel.analog", "Double"),
                 ("channel.loopback", "UInt32"),
@@ -224,6 +225,21 @@ class VerifyChannelModelE2E(unittest.IsolatedAsyncioTestCase):
             verify_unauthorized_writable_write=False,
         )
         await verify(args)
+        args.verify_read_only_write = args.verify_wrong_type_write = False
+        args.expect_writable_channel = []
+        ns = await self.server.get_namespace_index(CHANNEL_NAMESPACE_URI)
+        value = self.server.get_node(ua.NodeId(channel_node_id("channel.analog", "Value"), ns))
+        for status in ("Uncertain", "BadNotConnected", "Good"):
+            await value.write_value(ua.DataValue(ua.Variant(12.5, ua.VariantType.Double),
+                                                ua.StatusCode(getattr(ua.StatusCodes, status))))
+            args.expect_status = [("channel.analog", status)]
+            await verify(args)
+        args.expect_status = [("channel.analog", "BadNotConnected")]
+        with self.assertRaisesRegex(AssertionError, "status"):
+            await verify(args)
+        args.expect_status = [("missing", "Good")]
+        with self.assertRaisesRegex(AssertionError, "missing channel"):
+            await verify(args)
 
 
 if __name__ == "__main__":

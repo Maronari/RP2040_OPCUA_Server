@@ -74,6 +74,9 @@
 #include "services/history_service.h"
 
 #include "psram_allocator.h"
+#if FIRMWARE_ENABLE_MODBUS_RTU
+#include "sensor_manager_rtu.h"
+#endif
 
 #define SENSOR_MANAGER_DEFAULT_POLL_PERIOD_MS 1000u
 
@@ -125,12 +128,107 @@ static size_t g_active_count;
 static sensor_manager_runtime_storage_t *g_runtime_storage;
 #define g_runtime_channel_configs (g_runtime_storage->configs)
 #define g_channel_contexts (g_runtime_storage->contexts)
-static uint8_t g_active_bank;
-
 /* Serializes the whole body of sensor_manager_activate_config() -- see the
  * file-level concurrency note above. */
 static StaticSemaphore_t g_activate_mutex_storage;
 static SemaphoreHandle_t g_activate_mutex;
+
+static uint8_t g_active_bank;
+
+#if FIRMWARE_ENABLE_MODBUS_RTU
+/* Only active RTU profiles need this storage. Keep rollback strings independent
+ * of the config transaction's temporary profile, including mixed local slots. */
+typedef struct
+{
+    modbus_rtu_schedule_t banks[2];
+    /* Shared only by committed generations. A candidate cannot write this
+     * until Flash promotion succeeds and the transaction guard is released. */
+    modbus_rtu_diagnostics_t diagnostics;
+    uint32_t diagnostic_revision;
+    bool preserve_diagnostics;
+    struct
+    {
+        char id[TELEMETRY_CHANNEL_ID_MAX_LEN], name[TELEMETRY_CHANNEL_NAME_MAX_LEN];
+        char description[TELEMETRY_CHANNEL_DESCRIPTION_MAX_LEN], unit[TELEMETRY_CHANNEL_UNIT_MAX_LEN];
+    } strings[PLATFORM_CHANNEL_LIMIT];
+} sensor_rtu_storage_t;
+
+_Static_assert(sizeof(sensor_rtu_storage_t) <= 3584u, "RTU activation storage");
+static sensor_rtu_storage_t *g_rtu;
+static TaskHandle_t g_sensor_task;
+static bool g_rtu_degraded;
+
+static void set_rtu_degraded(bool degraded)
+{
+    taskENTER_CRITICAL();
+    g_rtu_degraded = degraded;
+    taskEXIT_CRITICAL();
+}
+
+bool sensor_manager_rtu_degraded(void)
+{
+    taskENTER_CRITICAL();
+    const bool degraded = g_rtu_degraded;
+    taskEXIT_CRITICAL();
+    return degraded;
+}
+
+bool sensor_manager_rtu_snapshot(size_t index, modbus_rtu_status_t *out)
+{
+    if (!out || !g_activate_mutex || xSemaphoreTake(g_activate_mutex, 0) != pdTRUE)
+        return false;
+    const modbus_rtu_schedule_t *s = g_rtu ? &g_rtu->banks[g_active_bank] : NULL;
+    const bool available = g_initialized && s && (s->opened || s->reopening) && s->diagnostics &&
+                           index < s->peer_count && !config_service_transaction_active() &&
+                           g_applied_config_revision == config_service_get_acquisition_revision();
+    if (available)
+        *out = s->diagnostics->status[index];
+    (void)xSemaphoreGive(g_activate_mutex);
+    return available;
+}
+
+static void release_rtu_storage(void)
+{
+    psram_free(g_rtu);
+    g_rtu = NULL;
+    set_rtu_degraded(false);
+}
+
+static bool ensure_rtu_storage(void)
+{
+    if (g_rtu)
+        return true;
+    g_rtu = psram_calloc(1, sizeof(*g_rtu));
+    if (!g_rtu)
+        return false;
+    psram_allocator_stats_t stats;
+    if (!psram_allocator_get_stats(&stats) || !stats.total_bytes ||
+        stats.free_bytes < stats.total_bytes / 16 || stats.largest_free_block_bytes < stats.total_bytes / 32)
+    {
+        psram_free(g_rtu);
+        g_rtu = NULL;
+        return false;
+    }
+    return true;
+}
+
+static void retain_active_metadata(void)
+{
+    for (size_t i = 0; i < g_active_count; ++i)
+    {
+        telemetry_channel_metadata_t *m = &g_runtime_channel_configs[g_active_bank][i].metadata;
+        /* Lengths were checked before the bank was prepared. */
+        memcpy(g_rtu->strings[i].id, m->id, strlen(m->id) + 1);
+        memcpy(g_rtu->strings[i].name, m->name, strlen(m->name) + 1);
+        memcpy(g_rtu->strings[i].description, m->description, strlen(m->description) + 1);
+        memcpy(g_rtu->strings[i].unit, m->unit, strlen(m->unit) + 1);
+        m->id = g_rtu->strings[i].id;
+        m->name = g_rtu->strings[i].name;
+        m->description = g_rtu->strings[i].description;
+        m->unit = g_rtu->strings[i].unit;
+    }
+}
+#endif
 
 /** @brief Acquires `g_activate_mutex` with a bounded timeout. @return true if acquired; false on timeout or if the mutex was never created. */
 static bool sensor_manager_lock(void)
@@ -559,6 +657,11 @@ static bool sensor_manager_verify_candidate_channels(uint8_t candidate_bank, siz
         {
             continue;
         }
+#if FIRMWARE_ENABLE_MODBUS_RTU
+        /* Local startup already succeeded. Remote silence is a sample fault. */
+        if (candidate_channel->driver && candidate_channel->driver->asynchronous)
+            continue;
+#endif
         if (candidate_channel->driver == NULL || candidate_channel->driver->read == NULL)
         {
             /* Write-only channel: no read exists to verify against.
@@ -612,10 +715,101 @@ static bool sensor_manager_verify_candidate_channels(uint8_t candidate_bank, siz
     return pending == 0u;
 }
 
+#if FIRMWARE_ENABLE_MODBUS_RTU
+static bool prepare_rtu_bank(uint8_t bank, size_t count, const modbus_rtu_config_t *mapping,
+                             bool restoring)
+{
+    channel_config_t *channels = g_runtime_channel_configs[bank];
+    modbus_rtu_schedule_t *saved = g_rtu ? &g_rtu->banks[bank] : NULL;
+    if (mapping && (!restoring || !saved || !saved->count))
+        return ensure_rtu_storage() && modbus_rtu_prepare(&g_rtu->banks[bank], mapping, channels, count);
+
+    /* A stopped bank retains its deadlines and peer backoff. Reattach the
+     * committed channels without resetting the schedule or reviving old I/O. */
+    if (mapping && memcmp(mapping, &saved->config, sizeof(*mapping)))
+        return false;
+    if (!mapping && saved)
+        memset(saved, 0, sizeof(*saved));
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (channels[i].driver != &modbus_rtu_channel_driver)
+            continue;
+        if (!mapping)
+            return false;
+        channels[i].driver_context = channels[i].settings.enabled ? saved : NULL;
+    }
+    return true;
+}
+
+static bool transfer_rtu_samples(bool restore)
+{
+    telemetry_channel_runtime_t *saved = config_service_rollback_samples();
+    for (size_t i = 0; i < g_active_count; ++i)
+    {
+        const channel_config_t *c = &g_runtime_channel_configs[g_active_bank][i];
+        if (c->driver != &modbus_rtu_channel_driver || !c->settings.enabled)
+            continue;
+        const unsigned k = c->metadata.source.source_index;
+        channel_manager_driver_operation_t op;
+        if (k >= MODBUS_RTU_POINTS || !channel_manager_acquire_driver_operation(i, &op))
+            return false;
+        if (restore)
+            op.snapshot.channel.runtime = saved[k];
+        else
+            saved[k] = op.snapshot.channel.runtime;
+        const bool ok = !restore || channel_manager_publish_driver_operation(&op);
+        channel_manager_release_driver_operation(&op);
+        if (!ok)
+            return false;
+    }
+    return true;
+}
+
+static void finish_rtu_activation(bool result, bool restoring, uint32_t candidate_revision)
+{
+    if (!result && restoring)
+    {
+        /* Failed Flash commit followed by a failed runtime rollback. The
+         * candidate cannot continue as if it were the committed bank. */
+        (void)sensor_manager_stop_active();
+        g_initialized = false;
+    }
+    if (g_rtu)
+    {
+        modbus_rtu_stop(&g_rtu->banks[g_active_bank ^ 1u]);
+        if (!g_initialized)
+        {
+            modbus_rtu_stop(&g_rtu->banks[g_active_bank]);
+            /* A failed restore can leave the old registry pointing into
+             * this bank. Keep it alive until all leases are released. */
+            if (g_rtu->banks[g_active_bank].count && channel_manager_reset())
+            {
+                g_active_count = 0;
+                g_rtu->banks[g_active_bank].count = 0;
+            }
+        }
+        if (!g_rtu->banks[g_active_bank].count)
+        {
+            /* A transaction removing the bus can still roll back. */
+            if (!g_initialized || !config_service_transaction_active() || !result)
+                release_rtu_storage();
+        }
+        else if (result)
+        {
+            g_rtu->preserve_diagnostics = restoring && g_rtu->diagnostic_revision == candidate_revision;
+            retain_active_metadata();
+        }
+    }
+}
+#endif
+
 /* Candidate startup can reconfigure a peripheral before its later lifecycle
  * step fails.  Reapply the entire known-good configuration in that case; the
  * active registry alone is not sufficient to restore hardware settings. */
 static bool sensor_manager_activate_config_impl(const device_profile_config_t *config,
+#if FIRMWARE_ENABLE_MODBUS_RTU
+                                                 const modbus_rtu_config_t *mapping, bool restoring,
+#endif
                                                  uint32_t candidate_revision)
 {
     const uint8_t candidate_bank = (uint8_t)(g_active_bank ^ 1u);
@@ -629,6 +823,10 @@ static bool sensor_manager_activate_config_impl(const device_profile_config_t *c
     {
         return false;
     }
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (!prepare_rtu_bank(candidate_bank, prepared, mapping, restoring))
+        return false;
+#endif
     /* Shared/exclusive claims may use the same peripheral as the old runtime.
      * Quiesce it before candidate lifecycle work, then restore it on every
      * failure path.  The registry itself remains published until replacement
@@ -664,27 +862,10 @@ static bool sensor_manager_activate_config_impl(const device_profile_config_t *c
         }
         return false;
     }
-    if (channel_manager_register_from_config(g_runtime_channel_configs[candidate_bank], prepared) != prepared)
-    {
-        sensor_manager_stop_candidates(candidate_bank, prepared);
-        /* Registration failure is deterministic (capacity/metadata).  Recover
-         * the old catalog and hardware rather than leaving an empty runtime. */
-        const bool registry_restored = channel_manager_reset() &&
-            channel_manager_register_from_config(g_runtime_channel_configs[g_active_bank], g_active_count) ==
-                g_active_count;
-        if (!registry_restored || !sensor_manager_restart_active())
-        {
-            g_initialized = false;
-        }
-        return false;
-    }
-    /* v0.5.0 T4 verify gate, run against the just-published-but-not-yet-
-     * committed candidate registry, before the bank flip below -- a failure
-     * here is handled exactly like the registration failure just above
-     * (restore the old registry, restart the old drivers), since at this
-     * point in the function that is still what "the previous configuration"
-     * means. */
-    if (!sensor_manager_verify_candidate_channels(candidate_bank, prepared, hardware_absent))
+    /* Verify only a fully registered candidate. Both failure paths have
+     * already discarded the active registry, including its runtime values. */
+    if (channel_manager_register_from_config(g_runtime_channel_configs[candidate_bank], prepared) != prepared ||
+        !sensor_manager_verify_candidate_channels(candidate_bank, prepared, hardware_absent))
     {
         sensor_manager_stop_candidates(candidate_bank, prepared);
         const bool registry_restored = channel_manager_reset() &&
@@ -694,6 +875,14 @@ static bool sensor_manager_activate_config_impl(const device_profile_config_t *c
         {
             g_initialized = false;
         }
+#if FIRMWARE_ENABLE_MODBUS_RTU
+        /* Only a forward transaction saved this bank's samples. During
+         * Flash rollback the scratch belongs to the opposite bank. */
+        else if (!restoring && config_service_transaction_active() && !transfer_rtu_samples(true))
+        {
+            g_initialized = false;
+        }
+#endif
         return false;
     }
     g_active_bank = candidate_bank;
@@ -706,13 +895,35 @@ static bool sensor_manager_activate_config_impl(const device_profile_config_t *c
 bool sensor_manager_activate_config(const device_profile_config_t *config,
                                     uint32_t candidate_revision)
 {
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    return sensor_manager_activate_mapped_config(config, candidate_revision,
+        config && config_profile_schema(config) == CONFIG_STORE_SCHEMA_VERSION_RTU ? &config->modbus_rtu : NULL);
+}
+
+bool sensor_manager_activate_mapped_config(const device_profile_config_t *config,
+                                           uint32_t candidate_revision, const modbus_rtu_config_t *mapping)
+{
+#endif
     bool result;
 
     if (!sensor_manager_lock())
     {
         return false;
     }
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    const bool restoring = config_service_transaction_active() &&
+                           candidate_revision == config_service_get_acquisition_revision() &&
+                           candidate_revision != g_applied_config_revision;
+    result = (restoring || !config_service_transaction_active() || transfer_rtu_samples(false)) &&
+             sensor_manager_activate_config_impl(config, mapping, restoring, candidate_revision);
+    if (result && restoring)
+        result = transfer_rtu_samples(true);
+    finish_rtu_activation(result, restoring, candidate_revision);
+    if (g_sensor_task && result)
+        xTaskNotifyGiveIndexed(g_sensor_task, 1);
+#else
     result = sensor_manager_activate_config_impl(config, candidate_revision);
+#endif
     sensor_manager_unlock();
     return result;
 }
@@ -721,7 +932,7 @@ bool sensor_manager_activate_config(const device_profile_config_t *config,
 static bool sensor_manager_activate_running_config(void)
 {
     return sensor_manager_activate_config(config_service_get(),
-                                          config_service_get_running_revision());
+                                          config_service_get_acquisition_revision());
 }
 
 /**
@@ -761,37 +972,94 @@ static uint32_t sensor_manager_resolve_poll_period_ms(void)
  * the source timestamp is valid. Called once per "SensorTask" iteration
  * after polling.
  */
+static void record_sample(size_t index, const telemetry_channel_t *channel)
+{
+    (void)index;
+    history_service_value_t value;
+    if ((channel->metadata.flags & TELEMETRY_CHANNEL_FLAG_HISTORIZED) == 0u ||
+        channel->metadata.value_type == TELEMETRY_CHANNEL_VALUE_STRING ||
+        channel->runtime.quality != SERVICE_QUALITY_GOOD ||
+        channel->runtime.source_timestamp_unix_us == TELEMETRY_CHANNEL_SOURCE_TIMESTAMP_INVALID)
+        return;
+    memcpy(&value, &channel->runtime.value, sizeof(value));
+    (void)history_service_record_channel_sample(channel->metadata.id, channel->metadata.value_type, &value,
+                                                channel->runtime.quality,
+                                                channel->runtime.source_timestamp_unix_us,
+                                                channel->settings.history_interval_ms);
+}
+
 static void sensor_manager_record_channel_history(void)
 {
     for (size_t index = 0u; index < PLATFORM_CHANNEL_LIMIT; ++index)
     {
         telemetry_channel_snapshot_t snapshot;
         const telemetry_channel_t *channel;
-        history_service_value_t value;
 
         if (!channel_manager_copy_snapshot_by_index(index, &snapshot))
         {
             continue;
         }
         channel = &snapshot.channel;
-        /* Every historizing-enabled channel of any supported type except
-         * STRING is recorded (v0.4.3): string channels are never historized
-         * regardless of the flag, matching how history_service itself
-         * rejects TELEMETRY_CHANNEL_VALUE_STRING writes. */
-        if ((channel->metadata.flags & TELEMETRY_CHANNEL_FLAG_HISTORIZED) == 0u ||
-            channel->metadata.value_type == TELEMETRY_CHANNEL_VALUE_STRING ||
-            channel->runtime.quality != SERVICE_QUALITY_GOOD ||
-            channel->runtime.source_timestamp_unix_us == TELEMETRY_CHANNEL_SOURCE_TIMESTAMP_INVALID)
-        {
+#if FIRMWARE_ENABLE_MODBUS_RTU
+        if (channel->driver && channel->driver->asynchronous)
             continue;
-        }
-        memcpy(&value, &channel->runtime.value, sizeof(value));
-        (void)history_service_record_channel_sample(channel->metadata.id, channel->metadata.value_type, &value,
-                                                    channel->runtime.quality,
-                                                    channel->runtime.source_timestamp_unix_us,
-                                                    channel->settings.history_interval_ms);
+#endif
+        record_sample(index, channel);
     }
 }
+
+#if FIRMWARE_ENABLE_MODBUS_RTU
+/* Keep the absolute local pass deadline. An activation notification wakes
+ * the task without granting extra acquisition/history supervision credit. */
+static void wait_with_rtu(TickType_t *last, TickType_t period)
+{
+    const TickType_t deadline = *last + period;
+    for (;;)
+    {
+        bool fast = true;
+        if (xSemaphoreTake(g_activate_mutex, 0) == pdTRUE)
+        {
+            if (g_rtu && !g_rtu->banks[g_active_bank].count && !config_service_transaction_active())
+                release_rtu_storage();
+            fast = g_rtu && g_initialized && g_rtu->banks[g_active_bank].count != 0;
+            if (fast && !config_service_transaction_active() &&
+                g_applied_config_revision == config_service_get_acquisition_revision())
+            {
+                modbus_rtu_schedule_t *s = &g_rtu->banks[g_active_bank];
+                const uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;
+                if (!s->diagnostics)
+                {
+                    modbus_rtu_diagnostics_t *d = &g_rtu->diagnostics;
+                    if (!g_rtu->preserve_diagnostics)
+                    {
+                        memset(d, 0, sizeof(*d));
+                        g_rtu->diagnostic_revision = g_applied_config_revision;
+                        d->first_ms = d->previous_ms = now;
+                        for (unsigned i = 0; i < s->peer_count; ++i)
+                            d->status[i].slave = s->peers[i].slave;
+                    }
+                    s->diagnostics = d;
+                }
+                if (modbus_rtu_pump(s, now))
+                {
+                    (void)channel_manager_poll_async(s, now, record_sample);
+                    /* A busy slot misses this sample. Never re-date it on
+                     * a later tick or block the next slave behind its lease. */
+                    s->ready = 0;
+                }
+                set_rtu_degraded(modbus_rtu_finish_tick(s, now));
+            }
+            sensor_manager_unlock();
+        }
+        const TickType_t left = deadline - xTaskGetTickCount();
+        if (!left || left > period)
+            break;
+        const TickType_t step = pdMS_TO_TICKS(5u);
+        (void)ulTaskNotifyTakeIndexed(1, pdTRUE, fast && step < left ? step : left);
+    }
+    *last = deadline;
+}
+#endif
 
 bool sensor_manager_init(void)
 {
@@ -832,6 +1100,9 @@ bool sensor_manager_init(void)
 void sensor_manager_task(void *argument)
 {
     TickType_t last_wake_time = xTaskGetTickCount();
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    g_sensor_task = xTaskGetCurrentTaskHandle();
+#endif
 
     (void)argument;
 #ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
@@ -851,7 +1122,11 @@ void sensor_manager_task(void *argument)
             sensor_manager_unlock();
         }
 #endif
-        if (config_service_get_running_revision() != g_applied_config_revision)
+        if (config_service_get_acquisition_revision() != g_applied_config_revision
+#if FIRMWARE_ENABLE_MODBUS_RTU
+            && !config_service_transaction_active()
+#endif
+        )
         {
             (void)sensor_manager_activate_running_config();
         }
@@ -887,7 +1162,11 @@ void sensor_manager_task(void *argument)
             (void)supervision_report(SUPERVISION_ACQUISITION, true);
             (void)supervision_report(SUPERVISION_HISTORY, true);
         }
+#if FIRMWARE_ENABLE_MODBUS_RTU
+        wait_with_rtu(&last_wake_time, pdMS_TO_TICKS(sensor_manager_resolve_poll_period_ms()));
+#else
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(sensor_manager_resolve_poll_period_ms()));
+#endif
     }
 }
 

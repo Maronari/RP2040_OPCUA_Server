@@ -56,6 +56,16 @@ def main() -> int:
     require("channel_manager_write_value" in configuration, "Value callback bypasses service write API")
     require("BADSECURITYMODEINSUFFICIENT" in configuration, "generic write does not require secure session")
     access = (ROOT / "opcua_model/src/model_access.c").read_text(encoding="utf-8")
+    for path in ("opcua_model/src/model_channels.c", "opcua_model/src/model_history.c",
+                 "services/src/history_service.c", "services/src/alarm_service.c"):
+        implementation = (ROOT / path).read_text(encoding="utf-8").lower()
+        require("modbus_rtu" not in implementation, f"protocol-specific branch in {path}")
+    require("model_set_channel_runtime_value(value, channel, model_quality_to_status(channel->runtime.quality))"
+            in history, "live Value bypasses the common quality mapping")
+    mapping = access.split("UA_StatusCode model_quality_to_status(", 1)[1].split("}", 1)[0]
+    for quality, status in (("GOOD", "GOOD"), ("UNCERTAIN", "UNCERTAIN"), ("BAD", "BADNOTCONNECTED")):
+        branch = mapping.split(f"case SERVICE_QUALITY_{quality}:", 1)[-1].split("case ", 1)[0]
+        require(f"return UA_STATUSCODE_{status};" in branch, f"wrong status for {quality}")
     for field in (
         "lhs->kind != rhs->kind", "lhs->driver_id != rhs->driver_id",
         "lhs->source_index != rhs->source_index", "lhs->source_flags != rhs->source_flags",

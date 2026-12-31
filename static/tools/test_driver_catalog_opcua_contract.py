@@ -2,11 +2,8 @@
 """Fail-closed check that every services/driver_catalog.h resource type has
 a corresponding JSON wire-name mapping in opcua_model/src/model_configuration.c.
 
-opcua_model/'s existing convention for this class of invariant is static
-source-text scanning (see test_v050_opcua_adapter_sources.py), not a
-compiled unit test -- compiling opcua_model/ standalone for host tests
-would require the full open62541 stack. This test follows that same
-convention for a gap the v0.5.1 T13 driver-catalog/OPC UA review found:
+Check the enum against the wire names, then compile the two bounded
+formatters with the descriptor catalog. The original issue was that
 model_driver_resource_type_to_string() silently fell behind
 driver_catalog_resource_type_t as v0.5.1 added six new resource types
 (SPI_CHIP_SELECT/SPI_PERIPHERAL/AD5422_CHANNEL/MAX22190_CHANNEL/
@@ -19,7 +16,10 @@ the same way.
 
 from __future__ import annotations
 
+import json
 import pathlib
+import subprocess
+import tempfile
 import re
 import sys
 
@@ -32,6 +32,77 @@ MODEL_CONFIGURATION_SOURCE = ROOT / "opcua_model" / "src" / "model_configuration
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise SystemExit(f"driver-catalog-opcua-contract: FAIL: {message}")
+
+
+def check_buffers(source: str) -> None:
+    # Exercise the actual OPC UA formatters with every installed descriptor.
+    descriptors = json.loads((ROOT / "static/host_descriptors/driver_descriptors.json").read_text(
+        encoding="utf-8"))["drivers"]
+    rows = []
+    for item in descriptors:
+        template = item["defaultChannelTemplate"]
+        rows.append('{.driver_id=%d, .name=%s, .default_unit=%s, .analog=%s}' % (
+            item["driverId"], json.dumps(item["name"]), json.dumps(template["unit"]),
+            "true" if template["kind"] == "analog" else "false"))
+    functions = source[source.index("bool model_format_channel_config_json("):
+                       source.index("UA_StatusCode model_get_channel_config(")]
+    export = (ROOT / "services/src/config_export_service.c").read_text(encoding="utf-8")
+    functions = export[export.index("typedef struct"):export.index("static void append_profile_channels(")] + functions
+    with tempfile.TemporaryDirectory(prefix="catalog-format-") as directory:
+        path = pathlib.Path(directory)
+        harness = path / "format.c"
+        harness.write_text('''
+#include "services/config_service.h"
+#include <assert.h>
+#include <float.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+static const driver_catalog_entry_t entries[] = {
+''' + ",\n".join(rows) + '''
+};
+size_t driver_catalog_count(void) { return sizeof(entries) / sizeof(entries[0]); }
+const driver_catalog_entry_t *driver_catalog_get_by_index(size_t i) { return entries + i; }
+const driver_catalog_entry_t *driver_catalog_get_by_id(uint8_t id)
+{
+    for (size_t i = 0; i < driver_catalog_count(); i++)
+        if (entries[i].driver_id == id) return &entries[i];
+    return NULL;
+}
+''' + functions + '''
+int main(void)
+{
+    char catalog[768], slot[512];
+    assert(model_format_driver_catalog_json(catalog, sizeof(catalog)));
+    puts(catalog);
+    assert(!model_format_driver_catalog_json(catalog, strlen(catalog)));
+    config_channel_definition_t c = {.in_use=1, .driver_id=11, .source_index=7};
+    c.name[0] = 34;
+    c.name[1] = 92;
+    c.settings.scale = 1e-7;
+    c.settings.offset = DBL_MAX;
+    assert(model_format_channel_config_json(15, &c, slot, sizeof(slot)));
+    puts(slot);
+    size_t n = strlen(slot);
+    assert(model_format_channel_config_json(15, &c, slot, n + 1));
+    assert(!model_format_channel_config_json(15, &c, slot, n));
+    return 0;
+}
+''', encoding="utf-8")
+        exe = path / "format.exe"
+        subprocess.run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                        "-I" + str(ROOT / "services/include"), str(harness), "-o", str(exe)], check=True)
+        catalog, slot = subprocess.check_output([str(exe)], text=True).splitlines()
+        require([entry["id"] for entry in json.loads(catalog)] == [entry["driverId"] for entry in descriptors],
+                "catalog truncated")
+        fields = json.loads(slot)
+        require(set(fields) == {"slot", "inUse", "enabled", "driverId", "driver", "sourceIndex",
+                                "sourceFlags", "id", "name", "unit", "samplePeriodMs", "publishPeriodMs",
+                                "historyIntervalMs", "scale", "offset", "warningThreshold", "criticalThreshold"},
+                "slot field contract changed")
+        require(fields["name"] == chr(34) + chr(92) and fields["scale"] == 1e-7, "slot JSON lost data")
+        require(fields["driver"] == "modbus_rtu", "bad RTU slot descriptor")
 
 
 def main() -> int:
@@ -58,6 +129,7 @@ def main() -> int:
         "value must map to a JSON wire name or SupportedDrivers silently reports \"none\"",
     )
 
+    check_buffers(source_text)
     print(f"driver-catalog-opcua-contract: PASS ({len(resource_types)} resource types mapped)")
     return 0
 

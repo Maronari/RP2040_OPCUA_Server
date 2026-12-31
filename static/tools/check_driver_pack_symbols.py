@@ -24,6 +24,14 @@ import subprocess
 import sys
 
 
+RTU_ONLY_PREFIXES = (
+    "modbus_rtu_",
+    "sensor_manager_rtu_",
+    "sensor_manager_activate_mapped_config",
+    "g_rtu",
+    "industrial_rs485_",
+)
+
 # Symbol-name prefixes of code that exists only for RP2350_INDUSTRIAL_MVP_V1.
 INDUSTRIAL_ONLY_PREFIXES = (
     "native_ads8688_",
@@ -35,6 +43,7 @@ INDUSTRIAL_ONLY_PREFIXES = (
     "board_fault_inputs_",
     "rp2350_pio_edge_counter_",
     "rp2350_rs485_",
+    *RTU_ONLY_PREFIXES,
     "board_diagnostics_",
     "g_industrial_profile",
 )
@@ -61,12 +70,26 @@ def fail(message: str) -> None:
 
 
 def parse_nm(text: str) -> set[str]:
+    # An undefined reference (e.g. "U symbol") cannot prove linkage.
     symbols: set[str] = set()
     for line in text.splitlines():
-        match = re.match(r"^\s*(?:[0-9A-Fa-f]+\s+)?[A-Za-z?]\s+(\S+)$", line)
+        match = re.match(r"^\s*[0-9A-Fa-f]+\s+[A-Za-z]\s+(\S+)$", line)
         if match:
             symbols.add(match.group(1))
     return symbols
+
+
+def check_rtu(enabled: bool, symbols: set[str]) -> None:
+    if enabled:
+        missing = {
+            "modbus_rtu_channel_driver", "modbus_rtu_pump", "modbus_rtu_poll",
+            "modbus_rtu_finish_tick", "sensor_manager_rtu_degraded",
+            "industrial_rs485_open", "industrial_rs485_close",
+        } - symbols
+        if missing:
+            fail(f"missing RTU symbols: {sorted(missing)}")
+    elif any(name.startswith(RTU_ONLY_PREFIXES) for name in symbols):
+        fail("disabled RTU linked into ELF")
 
 
 def check(pack: str, symbols: set[str]) -> str:
@@ -87,6 +110,9 @@ def check(pack: str, symbols: set[str]) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--driver-pack", required=True)
+    parser.add_argument("--cmake-cache", type=pathlib.Path)
+    parser.add_argument("--expect-rtu", choices=("ON", "OFF"),
+                        help="Require a matching CMake option and linked image")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--elf", type=pathlib.Path, help="ELF to read with --nm")
     source.add_argument("--nm-output", type=pathlib.Path, help="Pre-captured nm output (host tests)")
@@ -102,6 +128,16 @@ def main() -> int:
     symbols = parse_nm(text)
     if not symbols:
         fail("no symbols read")
+    if args.expect_rtu and not args.cmake_cache:
+        fail("--expect-rtu requires --cmake-cache")
+    if args.cmake_cache:
+        cache = args.cmake_cache.read_text(encoding="utf-8")
+        option = re.search(r"^FIRMWARE_ENABLE_MODBUS_RTU:BOOL=(ON|OFF)$", cache, re.M)
+        if not option:
+            fail("expected ON or OFF for FIRMWARE_ENABLE_MODBUS_RTU")
+        if args.expect_rtu and option[1] != args.expect_rtu:
+            fail(f"expected RTU {args.expect_rtu}, configured {option[1]}")
+        check_rtu(option[1] == "ON", symbols)
     print(check(args.driver_pack, symbols))
     return 0
 

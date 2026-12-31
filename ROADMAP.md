@@ -2,13 +2,21 @@
 
 > **Status:** authoritative implementation plan for Codex and human contributors.
 >
-> **Current baseline:** released `v0.6.1` at
-> `0a395caae59e86d803e74a7f98911be2da294cdb`. Retain `v0.5.2` source commit
+> **Development baseline:** merged v0.6.2 work (PR #27) at
+> `ba7c71e02ef464607290eb554edbbee7f83a310b`. The latest verified tag is
+> `v0.6.1` at `0a395caae59e86d803e74a7f98911be2da294cdb`. Retain `v0.5.2` source commit
 > `2a0bcd8027b37e176e3264f739ee70cfb105e64b` for historical compatibility
 > and benchmark comparisons.
 >
-> **First unreleased version:** `v0.6.2` — Reliability, Supervision and Fault Injection.
-> Implementation plan: [docs/releases/v0.6.2.md](docs/releases/v0.6.2.md).
+> **Current development target:** `v0.7.0` — Modbus RTU Channel Adapter.
+> Implementation plan: [docs/releases/v0.7.0.md](docs/releases/v0.7.0.md).
+>
+> **Transition (2026-12-28):** the owner authorized v0.7.0 development
+> from the merge above. No `v0.6.2` tag was found locally or on origin.
+> Publication and outstanding acceptance checks remain unconfirmed.
+> Preserve the v0.6.2 checklist and evidence in [T7](docs/releases/v0.6.2-t7-verification.md)
+> and [T7.1](docs/releases/v0.6.2-t7.1-verification.md), including the pending
+> hardware, soak and client checks. Section 5.2 still governs PCB qualification.
 >
 > **Release-status maintenance (2026-12-27):** the owner authorized the
 > transition to v0.6.2. The preceding tag `v0.6.0` resolves to
@@ -72,7 +80,7 @@ OPC UA remains the primary northbound interface. It must be an adapter over serv
 
 ## 2. Rules Codex must follow
 
-1. **Work on one version only.** Implement the first unreleased version in this file. Do not start later-version features.
+1. **Work on one version only.** Implement the development target named at the top of this file. Do not start later-version features.
 2. **Inspect before editing.** Before changing code, inspect the current implementation, public headers, configuration schema, NodeIds and verification scripts.
 3. **Do not duplicate existing functionality.** The repository already contains channel scaffolding, security roles, Events/A&C, OPC UA Methods, HistoryRead support, OPC UA PubSub over MQTT, persistent configuration, OTA staging, certificate/trust management, PSRAM allocation, FULL Namespace 0, DI and AMB.
 4. **Services own state.** OPC UA callbacks call service APIs. They must not implement maintenance, configuration, alarm, security or OTA state machines directly.
@@ -1110,26 +1118,8 @@ Codex must not implement the following before a roadmap revision assigns an exac
 
 ## 8. Immediate next action
 
-The next implementation target is
-**`v0.5.1 — Driver SDK and Industrial Board Driver Integration`**.
-
-Before coding, Codex must:
-
-1. use merged `v0.5.0` (`c6da6c4`, PR #19) as the implementation and
-   compatibility baseline;
-2. inspect the current driver vtable (`telemetry_driver_vtbl_t`), driver
-   catalog/resource-claim API, and native reference drivers before changing
-   code — `write`/`configure`/`self_test` are declared but have no shipped
-   implementation yet, and no SPI/I²C/UART bus abstraction exists;
-3. create and then follow a file-level execution plan in
-   `docs/releases/v0.5.1.md`;
-4. treat the pre-1.0 driver API "freeze" this version requires as the
-   *outcome* of a pilot phase (a native GPIO output driver, then the
-   `ADS8688` industrial ADC driver plus a new SPI transport abstraction), not
-   its starting assumption; do not begin implementing any other industrial
-   driver until that pilot phase's review gate closes;
-5. keep this release explicitly pre-hardware: `RP2350_INDUSTRIAL_MVP_V1`
-   does not physically exist yet, so industrial drivers must be
-   source-complete and host/mock-validated, never claimed as hardware
-   qualified;
-6. only then start implementation limited to `v0.5.1`.
+Start [v0.7.0 T0](docs/releases/v0.7.0.md#t0--freeze-the-contract-and-budgets)
+from the development baseline above. Inspect the UART binding, channel
+polling, persisted configuration and resource limits before implementation.
+Exercise RTU with a deterministic host transport. Keep electrical qualification
+under section 5.2 and Modbus TCP in v0.7.1.

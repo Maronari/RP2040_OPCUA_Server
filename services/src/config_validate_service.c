@@ -32,6 +32,10 @@
  * `config_import_service` session).
  */
 #include <services/config_validate_service.h>
+#if FIRMWARE_ENABLE_MODBUS_RTU
+#include "drivers/modbus_rtu_channel_driver.h"
+#include "services/config_export_service.h"
+#endif
 
 #include <ctype.h>
 #include <float.h>
@@ -66,6 +70,7 @@ typedef struct
     const char *end;
     char *message;
     size_t message_size;
+    bool require_full_profile;
 } config_json_reader_t;
 
 /**
@@ -289,6 +294,8 @@ static config_validate_service_result_t config_json_reader_parse_string(config_j
     while (reader->cursor < reader->end)
     {
         char ch = *reader->cursor++;
+        if ((unsigned char)ch < 0x20)
+            return config_json_reader_fail(reader, CONFIG_VALIDATE_RESULT_INVALID_JSON, "raw control in string");
 
         if (ch == '"')
         {
@@ -427,7 +434,10 @@ static config_validate_service_result_t config_json_reader_parse_u32(config_json
     unsigned long long parsed = 0u;
 
     config_json_reader_skip_whitespace(reader);
-    if (reader == NULL || out_value == NULL || reader->cursor >= reader->end || *reader->cursor == '-')
+    if (reader == NULL || out_value == NULL || reader->cursor >= reader->end ||
+        !isdigit((unsigned char)*reader->cursor) ||
+        (*reader->cursor == '0' && reader->cursor + 1 < reader->end &&
+         isdigit((unsigned char)reader->cursor[1])))
     {
         return config_json_reader_fail(reader, CONFIG_VALIDATE_RESULT_INVALID_JSON, "expected uint32 value");
     }
@@ -880,6 +890,8 @@ static config_validate_service_result_t config_json_parse_device_object(config_j
                                                  sizeof(candidate->operational_location_path));
         if (result != CONFIG_VALIDATE_RESULT_OK) return result;
     }
+    else if (reader->require_full_profile)
+        return config_json_reader_fail(reader, CONFIG_VALIDATE_RESULT_MISSING_FIELD, "device location paths required");
     return config_json_reader_expect_char(reader, '}', "device object");
 }
 
@@ -1009,6 +1021,100 @@ static config_validate_service_result_t config_json_parse_opcua_object(config_js
     return config_json_reader_expect_char(reader, '}', "opcua object");
 }
 
+static config_validate_service_result_t parse_channel_byte(config_json_reader_t *reader,
+                                                            const char *key, const char *path, uint8_t *out)
+{
+    uint32_t value = 0u;
+    config_validate_service_result_t result = config_json_expect_named_u32(reader, false, key, path, &value);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    if (value > UINT8_MAX)
+        return config_json_reader_fail(reader, CONFIG_VALIDATE_RESULT_INVALID_JSON, "%s is out of range", path);
+    *out = (uint8_t)value;
+    return CONFIG_VALIDATE_RESULT_OK;
+}
+
+static config_validate_service_result_t parse_channel_metadata(config_json_reader_t *reader,
+    config_channel_definition_t *channel)
+{
+    config_validate_service_result_t result;
+    bool parsed_bool = false;
+    result = config_json_expect_named_string(reader, false, "id", "channels[].id", channel->id, sizeof(channel->id));
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_expect_named_string(reader, false, "name", "channels[].name", channel->name, sizeof(channel->name));
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_expect_named_string(reader, false, "description", "channels[].description", channel->description, sizeof(channel->description));
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_expect_named_string(reader, false, "unit", "channels[].unit", channel->unit, sizeof(channel->unit));
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_expect_named_u32(reader, false, "flags", "channels[].flags", &channel->flags);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_expect_named_double(reader, false, "minimum", "channels[].minimum", &channel->minimum);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_expect_named_double(reader, false, "maximum", "channels[].maximum", &channel->maximum);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_expect_named_bool(reader, false, "hasMinimum", "channels[].hasMinimum", &parsed_bool);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    channel->has_minimum = parsed_bool ? 1u : 0u;
+    result = config_json_expect_named_bool(reader, false, "hasMaximum", "channels[].hasMaximum", &parsed_bool);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    channel->has_maximum = parsed_bool ? 1u : 0u;
+    return CONFIG_VALIDATE_RESULT_OK;
+}
+
+static config_validate_service_result_t parse_channel_settings(config_json_reader_t *reader,
+    config_channel_definition_t *channel)
+{
+    config_validate_service_result_t result;
+    result = config_json_expect_named_bool(reader, false, "enabled", "channels[].enabled", &channel->settings.enabled);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_expect_named_u32(reader, false, "samplePeriodMs", "channels[].samplePeriodMs", &channel->settings.sample_period_ms);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_expect_named_u32(reader, false, "publishPeriodMs", "channels[].publishPeriodMs", &channel->settings.publish_period_ms);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_expect_named_u32(reader, false, "historyIntervalMs", "channels[].historyIntervalMs", &channel->settings.history_interval_ms);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_expect_named_double(reader, false, "scale", "channels[].scale", &channel->settings.scale);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_expect_named_double(reader, false, "offset", "channels[].offset", &channel->settings.offset);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_expect_named_double(reader, false, "warningThreshold", "channels[].warningThreshold", &channel->settings.warning_threshold);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_expect_named_double(reader, false, "criticalThreshold", "channels[].criticalThreshold", &channel->settings.critical_threshold);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    return CONFIG_VALIDATE_RESULT_OK;
+}
+
+static config_validate_service_result_t parse_channel_alarm_fields(config_json_reader_t *reader,
+    config_channel_definition_t *channel)
+{
+    config_validate_service_result_t result;
+    /* v0.4.0-v0.4.2 JSON export has no lower alarm tuning suffix.  Preserve
+     * high-only behavior for that public schema by mapping its omission to
+     * the same finite sentinel used by the binary compatibility decoder.
+     * Once a suffix begins, all four v0.4.3 fields are mandatory and ordered
+     * exactly as the exporter writes them. */
+    config_json_reader_skip_whitespace(reader);
+    if (reader->cursor < reader->end && *reader->cursor != '}')
+    {
+        result = config_json_expect_named_double(reader, false, "lowThreshold", "channels[].lowThreshold", &channel->settings.low_threshold);
+        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+        result = config_json_expect_named_double(reader, false, "lowLowThreshold", "channels[].lowLowThreshold", &channel->settings.low_low_threshold);
+        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+        result = config_json_expect_named_double(reader, false, "alarmHysteresis", "channels[].alarmHysteresis", &channel->settings.alarm_hysteresis);
+        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+        result = config_json_expect_named_u32(reader, false, "alarmDebounceMs", "channels[].alarmDebounceMs", &channel->settings.alarm_debounce_ms);
+        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    }
+    else
+    {
+        if (reader->require_full_profile)
+            return config_json_reader_fail(reader, CONFIG_VALIDATE_RESULT_MISSING_FIELD, "channel alarm fields required");
+        channel->settings.low_threshold = DBL_MAX;
+        channel->settings.low_low_threshold = DBL_MAX;
+    }
+    return CONFIG_VALIDATE_RESULT_OK;
+}
+
 /**
  * @brief Parses one element of the `"channels": [ ... ]` array into
  * @p out_channel.
@@ -1046,7 +1152,6 @@ static config_validate_service_result_t config_json_parse_channel_object(config_
     config_channel_definition_t channel = {0};
     config_validate_service_result_t result;
     uint32_t slot = 0u;
-    uint32_t parsed = 0u;
     bool parsed_bool = false;
 
     result = config_json_reader_expect_char(reader, '{', "channel object");
@@ -1064,88 +1169,157 @@ static config_validate_service_result_t config_json_parse_channel_object(config_
     result = config_json_expect_named_bool(reader, false, "inUse", "channels[].inUse", &parsed_bool);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
     channel.in_use = parsed_bool ? 1u : 0u;
-    result = config_json_expect_named_u32(reader, false, "kind", "channels[].kind", &parsed);
+    result = parse_channel_byte(reader, "kind", "channels[].kind", &channel.kind);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    if (parsed > UINT8_MAX) return config_json_reader_fail(reader, CONFIG_VALIDATE_RESULT_INVALID_JSON, "channels[].kind is out of range");
-    channel.kind = (uint8_t)parsed;
-    result = config_json_expect_named_u32(reader, false, "valueType", "channels[].valueType", &parsed);
+    result = parse_channel_byte(reader, "valueType", "channels[].valueType", &channel.value_type);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    if (parsed > UINT8_MAX) return config_json_reader_fail(reader, CONFIG_VALIDATE_RESULT_INVALID_JSON, "channels[].valueType is out of range");
-    channel.value_type = (uint8_t)parsed;
-    result = config_json_expect_named_u32(reader, false, "driverId", "channels[].driverId", &parsed);
+    result = parse_channel_byte(reader, "driverId", "channels[].driverId", &channel.driver_id);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    if (parsed > UINT8_MAX) return config_json_reader_fail(reader, CONFIG_VALIDATE_RESULT_INVALID_JSON, "channels[].driverId is out of range");
-    channel.driver_id = (uint8_t)parsed;
-    result = config_json_expect_named_u32(reader, false, "sourceIndex", "channels[].sourceIndex", &parsed);
+    result = parse_channel_byte(reader, "sourceIndex", "channels[].sourceIndex", &channel.source_index);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    if (parsed > UINT8_MAX) return config_json_reader_fail(reader, CONFIG_VALIDATE_RESULT_INVALID_JSON, "channels[].sourceIndex is out of range");
-    channel.source_index = (uint8_t)parsed;
-    result = config_json_expect_named_u32(reader, false, "sourceFlags", "channels[].sourceFlags", &parsed);
+    result = parse_channel_byte(reader, "sourceFlags", "channels[].sourceFlags", &channel.source_flags);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    if (parsed > UINT8_MAX) return config_json_reader_fail(reader, CONFIG_VALIDATE_RESULT_INVALID_JSON, "channels[].sourceFlags is out of range");
-    channel.source_flags = (uint8_t)parsed;
-    result = config_json_expect_named_string(reader, false, "id", "channels[].id", channel.id, sizeof(channel.id));
+    result = parse_channel_metadata(reader, &channel);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_expect_named_string(reader, false, "name", "channels[].name", channel.name, sizeof(channel.name));
+    result = parse_channel_settings(reader, &channel);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_expect_named_string(reader, false, "description", "channels[].description", channel.description, sizeof(channel.description));
+    result = parse_channel_alarm_fields(reader, &channel);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_expect_named_string(reader, false, "unit", "channels[].unit", channel.unit, sizeof(channel.unit));
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_expect_named_u32(reader, false, "flags", "channels[].flags", &channel.flags);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_expect_named_double(reader, false, "minimum", "channels[].minimum", &channel.minimum);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_expect_named_double(reader, false, "maximum", "channels[].maximum", &channel.maximum);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_expect_named_bool(reader, false, "hasMinimum", "channels[].hasMinimum", &parsed_bool);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    channel.has_minimum = parsed_bool ? 1u : 0u;
-    result = config_json_expect_named_bool(reader, false, "hasMaximum", "channels[].hasMaximum", &parsed_bool);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    channel.has_maximum = parsed_bool ? 1u : 0u;
-    result = config_json_expect_named_bool(reader, false, "enabled", "channels[].enabled", &channel.settings.enabled);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_expect_named_u32(reader, false, "samplePeriodMs", "channels[].samplePeriodMs", &channel.settings.sample_period_ms);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_expect_named_u32(reader, false, "publishPeriodMs", "channels[].publishPeriodMs", &channel.settings.publish_period_ms);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_expect_named_u32(reader, false, "historyIntervalMs", "channels[].historyIntervalMs", &channel.settings.history_interval_ms);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_expect_named_double(reader, false, "scale", "channels[].scale", &channel.settings.scale);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_expect_named_double(reader, false, "offset", "channels[].offset", &channel.settings.offset);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_expect_named_double(reader, false, "warningThreshold", "channels[].warningThreshold", &channel.settings.warning_threshold);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_expect_named_double(reader, false, "criticalThreshold", "channels[].criticalThreshold", &channel.settings.critical_threshold);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    /* v0.4.0-v0.4.2 JSON export has no lower alarm tuning suffix.  Preserve
-     * high-only behavior for that public schema by mapping its omission to
-     * the same finite sentinel used by the binary compatibility decoder.
-     * Once a suffix begins, all four v0.4.3 fields are mandatory and ordered
-     * exactly as the exporter writes them. */
-    config_json_reader_skip_whitespace(reader);
-    if (reader->cursor < reader->end && *reader->cursor != '}')
-    {
-        result = config_json_expect_named_double(reader, false, "lowThreshold", "channels[].lowThreshold", &channel.settings.low_threshold);
-        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-        result = config_json_expect_named_double(reader, false, "lowLowThreshold", "channels[].lowLowThreshold", &channel.settings.low_low_threshold);
-        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-        result = config_json_expect_named_double(reader, false, "alarmHysteresis", "channels[].alarmHysteresis", &channel.settings.alarm_hysteresis);
-        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-        result = config_json_expect_named_u32(reader, false, "alarmDebounceMs", "channels[].alarmDebounceMs", &channel.settings.alarm_debounce_ms);
-        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    }
-    else
-    {
-        channel.settings.low_threshold = DBL_MAX;
-        channel.settings.low_low_threshold = DBL_MAX;
-    }
     result = config_json_reader_expect_char(reader, '}', "channel object");
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
 
     *out_channel = channel;
+    return CONFIG_VALIDATE_RESULT_OK;
+}
+
+#if FIRMWARE_ENABLE_MODBUS_RTU
+static config_validate_service_result_t parse_rtu(config_json_reader_t *r, modbus_rtu_config_t *bus)
+{
+    static const char *const keys[] = {"index", "slave", "function", "address", "type",
+                                       "width", "byteOrder", "wordOrder"};
+    uint32_t values[8];
+    unsigned next = 0;
+    config_validate_service_result_t result;
+#define REQUIRE_JSON(call) do { result = (call); if (result != CONFIG_VALIDATE_RESULT_OK) return result; } while (0)
+    if (!config_json_reader_consume_char(r, ','))
+        return config_json_reader_fail(r, CONFIG_VALIDATE_RESULT_MISSING_FIELD, "modbusRtu required");
+    REQUIRE_JSON(config_json_reader_expect_key(r, "modbusRtu", "modbusRtu"));
+    REQUIRE_JSON(config_json_reader_expect_char(r, '{', "modbusRtu"));
+    REQUIRE_JSON(config_json_expect_named_u32(r, true, "baud", "baud", &bus->baud));
+    REQUIRE_JSON(config_json_expect_named_u32(r, false, "parity", "parity", &values[0]));
+    REQUIRE_JSON(config_json_expect_named_u32(r, false, "stopBits", "stopBits", &values[1]));
+    if (values[0] > 2 || values[1] > 2 || !bus->baud)
+        return config_json_reader_fail(r, CONFIG_VALIDATE_RESULT_INVALID_CHANNEL, "invalid modbusRtu serial parameters");
+    bus->parity = (uint8_t)values[0];
+    bus->stops = (uint8_t)values[1];
+    REQUIRE_JSON(config_json_expect_separator_and_key(r, false, "mappings", "mappings"));
+    REQUIRE_JSON(config_json_reader_expect_char(r, '[', "mappings"));
+    do
+    {
+        REQUIRE_JSON(config_json_reader_expect_char(r, '{', "mapping"));
+        for (unsigned j = 0; j < 8; ++j)
+        {
+            REQUIRE_JSON(config_json_expect_named_u32(r, j == 0, keys[j], keys[j], &values[j]));
+            if (values[j] > (j == 3 ? UINT16_MAX : UINT8_MAX))
+                return config_json_reader_fail(r, CONFIG_VALIDATE_RESULT_INVALID_CHANNEL, "mapping %s overflow", keys[j]);
+        }
+        REQUIRE_JSON(config_json_reader_expect_char(r, '}', "mapping"));
+        const unsigned i = values[0];
+        if (i < next || i >= MODBUS_RTU_POINTS)
+            return config_json_reader_fail(r, CONFIG_VALIDATE_RESULT_RESOURCE_CONFLICT, "invalid mapping index %u", i);
+        if (!values[1])
+            return config_json_reader_fail(r, CONFIG_VALIDATE_RESULT_INVALID_CHANNEL, "mapping %u has slave zero", i);
+        bus->points[i] = (modbus_rtu_mapping_t){
+            .slave = values[1], .function = values[2], .address = values[3], .type = values[4],
+            .width = values[5], .byte_order = values[6], .word_order = values[7]};
+        next = i + 1;
+    } while (config_json_reader_consume_char(r, ','));
+    REQUIRE_JSON(config_json_reader_expect_char(r, ']', "mappings"));
+#undef REQUIRE_JSON
+    return config_json_reader_expect_char(r, '}', "modbusRtu");
+}
+#endif
+
+static config_validate_service_result_t parse_profile_sections(config_json_reader_t *reader,
+                                                                device_profile_config_t *candidate)
+{
+    static const struct {
+        const char *key;
+        config_validate_service_result_t (*parse)(config_json_reader_t *, device_profile_config_t *);
+    } sections[] = {
+        {"device", config_json_parse_device_object},
+        {"network", config_json_parse_network_object},
+        {"time", config_json_parse_time_object},
+        {"mqtt", config_json_parse_mqtt_object},
+        {"diagnostics", config_json_parse_diagnostics_object},
+        {"opcua", config_json_parse_opcua_object},
+    };
+    for (size_t i = 0; i < sizeof(sections) / sizeof(sections[0]); ++i)
+    {
+        config_validate_service_result_t result = config_json_reader_expect_char(reader, ',', "root object");
+        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+        result = config_json_reader_expect_key(reader, sections[i].key, sections[i].key);
+        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+        result = sections[i].parse(reader, candidate);
+        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    }
+    return CONFIG_VALIDATE_RESULT_OK;
+}
+
+static config_validate_service_result_t parse_profile_channels(config_json_reader_t *reader,
+                                                                device_profile_config_t *candidate)
+{
+    config_validate_service_result_t result;
+    result = config_json_reader_expect_char(reader, ',', "root object");
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_reader_expect_key(reader, "channels", "channels");
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    result = config_json_reader_expect_char(reader, '[', "channels array");
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    size_t channel_count = 0u;
+    for (;;)
+    {
+        config_channel_definition_t overflow_channel = {0};
+        config_channel_definition_t *channel = NULL;
+
+        config_json_reader_skip_whitespace(reader);
+        if (reader->cursor < reader->end && *reader->cursor == ']')
+        {
+            break;
+        }
+        if (channel_count >= PLATFORM_CHANNEL_LIMIT &&
+            channel_count >= CONFIG_COMPAT_V040_CHANNEL_LIMIT)
+        {
+            return config_json_reader_fail(reader,
+                                           CONFIG_VALIDATE_RESULT_INVALID_JSON,
+                                           "channels array exceeds the supported channel capacity");
+        }
+        if (channel_count > 0u)
+        {
+            result = config_json_reader_expect_char(reader, ',', "channels array");
+            if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+        }
+        channel = channel_count < PLATFORM_CHANNEL_LIMIT ?
+                      &candidate->channels[channel_count] : &overflow_channel;
+        result = config_json_parse_channel_object(reader, channel_count, channel);
+        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+        if (channel_count >= PLATFORM_CHANNEL_LIMIT && overflow_channel.in_use != 0u)
+        {
+            return config_json_reader_fail(reader,
+                                           CONFIG_VALIDATE_RESULT_INVALID_CHANNEL,
+                                           "legacy channel configuration exceeds the platform channel capacity");
+        }
+        ++channel_count;
+    }
+    if (channel_count != PLATFORM_CHANNEL_LIMIT &&
+        (reader->require_full_profile || channel_count != CONFIG_COMPAT_V040_CHANNEL_LIMIT))
+    {
+        return config_json_reader_fail(reader,
+                                       CONFIG_VALIDATE_RESULT_INVALID_JSON,
+                                       "channels array must contain the current or v0.4.0 slot count");
+    }
+    result = config_json_reader_expect_char(reader, ']', "channels array");
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
     return CONFIG_VALIDATE_RESULT_OK;
 }
 
@@ -1206,6 +1380,13 @@ static config_validate_service_result_t config_validate_service_parse_json_paylo
         message[0] = '\0';
     }
 
+    /* The numeric readers use strto* with JSON punctuation as delimiter.
+     * Enforce a closing delimiter within the supplied span before parsing. */
+    const char *end = reader.end;
+    while (end > reader.cursor && isspace((unsigned char)end[-1]))
+        --end;
+    if (end == reader.cursor || end[-1] != '}')
+        return config_json_reader_fail(&reader, CONFIG_VALIDATE_RESULT_INVALID_JSON, "incomplete JSON object");
     result = config_json_reader_expect_char(&reader, '{', "root object");
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
     result = config_json_expect_named_u32(&reader, true, "schemaVersion", "schemaVersion", &document_schema_version);
@@ -1217,6 +1398,7 @@ static config_validate_service_result_t config_validate_service_parse_json_paylo
                                        "json schemaVersion %lu is not supported",
                                        (unsigned long)document_schema_version);
     }
+    reader.require_full_profile = document_schema_version == CONFIG_STORE_SCHEMA_VERSION_RTU;
     if (import_schema_version != 0u && import_schema_version != document_schema_version)
     {
         return config_json_reader_fail(&reader,
@@ -1225,92 +1407,17 @@ static config_validate_service_result_t config_validate_service_parse_json_paylo
                                        (unsigned long)import_schema_version,
                                        (unsigned long)document_schema_version);
     }
-    result = config_json_reader_expect_char(&reader, ',', "root object");
+    result = parse_profile_sections(&reader, &candidate);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_reader_expect_key(&reader, "device", "device");
+    result = parse_profile_channels(&reader, &candidate);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_parse_device_object(&reader, &candidate);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_reader_expect_char(&reader, ',', "root object");
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_reader_expect_key(&reader, "network", "network");
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_parse_network_object(&reader, &candidate);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_reader_expect_char(&reader, ',', "root object");
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_reader_expect_key(&reader, "time", "time");
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_parse_time_object(&reader, &candidate);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_reader_expect_char(&reader, ',', "root object");
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_reader_expect_key(&reader, "mqtt", "mqtt");
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_parse_mqtt_object(&reader, &candidate);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_reader_expect_char(&reader, ',', "root object");
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_reader_expect_key(&reader, "diagnostics", "diagnostics");
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_parse_diagnostics_object(&reader, &candidate);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_reader_expect_char(&reader, ',', "root object");
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_reader_expect_key(&reader, "opcua", "opcua");
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_parse_opcua_object(&reader, &candidate);
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_reader_expect_char(&reader, ',', "root object");
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_reader_expect_key(&reader, "channels", "channels");
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    result = config_json_reader_expect_char(&reader, '[', "channels array");
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    size_t channel_count = 0u;
-    for (;;)
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (reader.require_full_profile)
     {
-        config_channel_definition_t overflow_channel = {0};
-        config_channel_definition_t *channel = NULL;
-
-        config_json_reader_skip_whitespace(&reader);
-        if (reader.cursor < reader.end && *reader.cursor == ']')
-        {
-            break;
-        }
-        if (channel_count >= PLATFORM_CHANNEL_LIMIT &&
-            channel_count >= CONFIG_COMPAT_V040_CHANNEL_LIMIT)
-        {
-            return config_json_reader_fail(&reader,
-                                           CONFIG_VALIDATE_RESULT_INVALID_JSON,
-                                           "channels array exceeds the supported channel capacity");
-        }
-        if (channel_count > 0u)
-        {
-            result = config_json_reader_expect_char(&reader, ',', "channels array");
-            if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-        }
-        channel = channel_count < PLATFORM_CHANNEL_LIMIT ?
-                      &candidate.channels[channel_count] : &overflow_channel;
-        result = config_json_parse_channel_object(&reader, channel_count, channel);
+        result = parse_rtu(&reader, &candidate.modbus_rtu);
         if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-        if (channel_count >= PLATFORM_CHANNEL_LIMIT && overflow_channel.in_use != 0u)
-        {
-            return config_json_reader_fail(&reader,
-                                           CONFIG_VALIDATE_RESULT_INVALID_CHANNEL,
-                                           "legacy channel configuration exceeds the platform channel capacity");
-        }
-        ++channel_count;
     }
-    if (channel_count != PLATFORM_CHANNEL_LIMIT &&
-        channel_count != CONFIG_COMPAT_V040_CHANNEL_LIMIT)
-    {
-        return config_json_reader_fail(&reader,
-                                       CONFIG_VALIDATE_RESULT_INVALID_JSON,
-                                       "channels array must contain the current or v0.4.0 slot count");
-    }
-    result = config_json_reader_expect_char(&reader, ']', "channels array");
-    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+#endif
     result = config_json_reader_expect_char(&reader, '}', "root object");
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
     config_json_reader_skip_whitespace(&reader);
@@ -1332,29 +1439,9 @@ static config_validate_service_result_t config_validate_service_parse_json_paylo
     return CONFIG_VALIDATE_RESULT_OK;
 }
 
-/* Checks run in a fixed order and short-circuit on the first failure:
- * timezone -> location paths -> port -> watchdog -> network mode/static
- * completeness -> per-channel unknown-driver/kind/value-type/writable-
- * capability/resource-claim validity plus pairwise duplicate-ID check ->
- * aggregate cross-channel hardware resource-claim compatibility
- * (`driver_catalog_claims_are_compatible()`). Unknown-driver_id is the one
- * exception: when @p out_missing_drivers is non-NULL, it is collected for
- * every channel instead of stopping the whole function at the first one
- * (see `config_validate_service_validate_candidate_collect_missing_drivers()`);
- * every other condition here still stops the whole function immediately. */
-static config_validate_service_result_t config_validate_service_validate_candidate_impl(
-    const device_profile_config_t *candidate,
-    char *message,
-    size_t message_size,
-    config_validate_service_missing_driver_report_t *out_missing_drivers)
+static config_validate_service_result_t validate_device_fields(
+    const device_profile_config_t *candidate, char *message, size_t message_size)
 {
-    driver_catalog_resource_claim_t claims[PLATFORM_CHANNEL_LIMIT * DRIVER_CATALOG_MAX_RESOURCE_CLAIMS_PER_CHANNEL];
-    size_t claim_count = 0u;
-    if (out_missing_drivers != NULL)
-    {
-        out_missing_drivers->count = 0u;
-        out_missing_drivers->resource_conflict = false;
-    }
     if (candidate == NULL)
     {
         config_validate_service_set_message(message, message_size, "configuration candidate is unavailable");
@@ -1410,109 +1497,86 @@ static config_validate_service_result_t config_validate_service_validate_candida
         return CONFIG_VALIDATE_RESULT_INVALID_NETWORK;
     }
 
-    for (size_t index = 0u; index < PLATFORM_CHANNEL_LIMIT; ++index)
+    return CONFIG_VALIDATE_RESULT_OK;
+}
+
+static config_validate_service_result_t validate_channel_driver(
+    const device_profile_config_t *candidate, size_t index, const driver_catalog_entry_t *driver,
+    unsigned *mapped, char *message, size_t message_size)
+{
+    const config_channel_definition_t *channel = &candidate->channels[index];
+    if ((driver->validate_source != NULL && !driver->validate_source(channel->source_index, channel->source_flags)) ||
+        channel->kind > (uint8_t)TELEMETRY_CHANNEL_KIND_COMPUTED ||
+        channel->value_type > (uint8_t)TELEMETRY_CHANNEL_VALUE_STRING)
     {
-        const config_channel_definition_t *channel = &candidate->channels[index];
-        const driver_catalog_entry_t *driver = NULL;
-        driver_catalog_resource_claim_t channel_claims[DRIVER_CATALOG_MAX_RESOURCE_CLAIMS_PER_CHANNEL];
-        size_t channel_claim_count = 0u;
-
-        if (channel->in_use == 0u)
-        {
-            continue;
-        }
-
-        driver = driver_catalog_get_by_id(channel->driver_id);
-        if (driver == NULL)
-        {
-            if (out_missing_drivers != NULL)
-            {
-                if (out_missing_drivers->count < PLATFORM_CHANNEL_LIMIT)
-                {
-                    out_missing_drivers->entries[out_missing_drivers->count].channel_index = (uint8_t)index;
-                    out_missing_drivers->entries[out_missing_drivers->count].driver_id = channel->driver_id;
-                    ++out_missing_drivers->count;
-                }
-                continue;
-            }
-            config_validate_service_set_message(message,
-                                                message_size,
-                                                "channel %u references unknown driver_id %u",
-                                                (unsigned)index,
-                                                (unsigned)channel->driver_id);
-            return CONFIG_VALIDATE_RESULT_UNKNOWN_DRIVER;
-        }
-        if ((driver->validate_source != NULL && !driver->validate_source(channel->source_index, channel->source_flags)) ||
-            channel->kind > (uint8_t)TELEMETRY_CHANNEL_KIND_COMPUTED ||
-            channel->value_type > (uint8_t)TELEMETRY_CHANNEL_VALUE_STRING)
-        {
-            config_validate_service_set_message(message,
-                                                message_size,
-                                                "channel %u configuration is invalid",
-                                                (unsigned)index);
-            return CONFIG_VALIDATE_RESULT_INVALID_CHANNEL;
-        }
-        if (!driver_catalog_supports_value_type(
-                driver, (telemetry_channel_value_type_t)channel->value_type))
-        {
-            config_validate_service_set_message(message,
-                                                message_size,
-                                                "channel %u value type is unsupported by driver %u",
-                                                (unsigned)index,
-                                                (unsigned)channel->driver_id);
-            return CONFIG_VALIDATE_RESULT_UNSUPPORTED_VALUE_TYPE;
-        }
-        /* Preserve v0.4.1 opaque reserved-flag payloads.  An otherwise-valid
-         * v0.4.2 writable declaration must be backed by the catalog/vtable
-         * before it can reach activation. */
-        if ((channel->flags & TELEMETRY_CHANNEL_FLAG_WRITABLE) != 0u &&
-            (channel->flags & ~(TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_HISTORIZED |
-                                TELEMETRY_CHANNEL_FLAG_ALARM_ENABLED | TELEMETRY_CHANNEL_FLAG_WRITABLE)) == 0u &&
-            ((driver->capabilities & TELEMETRY_DRIVER_CAPABILITY_WRITE) == 0u || driver->driver == NULL ||
-             driver->driver->write == NULL))
-        {
-            config_validate_service_set_message(message,
-                                                message_size,
-                                                "channel %u is writable but driver %u has no write operation",
-                                                (unsigned)index,
-                                                (unsigned)channel->driver_id);
-            return CONFIG_VALIDATE_RESULT_INVALID_CHANNEL;
-        }
-        /* v0.4.3 history owns typed samples. Driver capability validation above
-         * is the only value-type restriction needed for historized channels. */
-        if (!driver_catalog_get_resource_claims(channel->driver_id,
-                                                channel->source_index,
-                                                channel->source_flags,
-                                                channel_claims,
-                                                DRIVER_CATALOG_MAX_RESOURCE_CLAIMS_PER_CHANNEL,
-                                                &channel_claim_count) ||
-            channel_claim_count > DRIVER_CATALOG_MAX_RESOURCE_CLAIMS_PER_CHANNEL ||
-            claim_count > (sizeof(claims) / sizeof(claims[0])) - channel_claim_count)
-        {
-            config_validate_service_set_message(message,
-                                                message_size,
-                                                "channel %u resource claim is invalid",
-                                                (unsigned)index);
-            return CONFIG_VALIDATE_RESULT_INVALID_CHANNEL;
-        }
-        memcpy(&claims[claim_count], channel_claims, channel_claim_count * sizeof(channel_claims[0]));
-        claim_count += channel_claim_count;
-
-        for (size_t other = index + 1u; other < PLATFORM_CHANNEL_LIMIT; ++other)
-        {
-            if (candidate->channels[other].in_use != 0u &&
-                config_validate_service_channel_ids_equal(channel, &candidate->channels[other]))
-            {
-                config_validate_service_set_message(message,
-                                                    message_size,
-                                                    "channel ids must be unique (slots %u and %u)",
-                                                    (unsigned)index,
-                                                    (unsigned)other);
-                return CONFIG_VALIDATE_RESULT_DUPLICATE_CHANNEL_ID;
-            }
-        }
+        config_validate_service_set_message(message,
+                                            message_size,
+                                            "channel %u configuration is invalid",
+                                            (unsigned)index);
+        return CONFIG_VALIDATE_RESULT_INVALID_CHANNEL;
     }
+    if (!driver_catalog_supports_value_type(
+            driver, (telemetry_channel_value_type_t)channel->value_type))
+    {
+        config_validate_service_set_message(message,
+                                            message_size,
+                                            "channel %u value type is unsupported by driver %u",
+                                            (unsigned)index,
+                                            (unsigned)channel->driver_id);
+        return CONFIG_VALIDATE_RESULT_UNSUPPORTED_VALUE_TYPE;
+    }
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (channel->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU)
+    {
+        const unsigned k = channel->source_index;
+        if (k >= MODBUS_RTU_POINTS || !modbus_rtu_valid_point(&candidate->modbus_rtu.points[k],
+            &channel->settings, channel->kind, channel->value_type, channel->flags, channel->source_flags))
+        {
+            config_validate_service_set_message(message, message_size, "invalid RTU channel %u mapping %u",
+                                                (unsigned)index, k);
+            return CONFIG_VALIDATE_RESULT_INVALID_CHANNEL;
+        }
+        if (*mapped & (1u << k))
+        {
+            config_validate_service_set_message(message, message_size, "duplicate RTU mapping %u", k);
+            return CONFIG_VALIDATE_RESULT_RESOURCE_CONFLICT;
+        }
+        *mapped |= 1u << k;
+    }
+#else
+    (void)mapped;
+#endif
+    return CONFIG_VALIDATE_RESULT_OK;
+}
 
+static config_validate_service_result_t validate_channel_write(
+    const config_channel_definition_t *channel, size_t index, const driver_catalog_entry_t *driver,
+    char *message, size_t message_size)
+{
+    /* Preserve v0.4.1 opaque reserved-flag payloads.  An otherwise-valid
+     * v0.4.2 writable declaration must be backed by the catalog/vtable
+     * before it can reach activation. */
+    if ((channel->flags & TELEMETRY_CHANNEL_FLAG_WRITABLE) != 0u &&
+        (channel->flags & ~(TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_HISTORIZED |
+                            TELEMETRY_CHANNEL_FLAG_ALARM_ENABLED | TELEMETRY_CHANNEL_FLAG_WRITABLE)) == 0u &&
+        ((driver->capabilities & TELEMETRY_DRIVER_CAPABILITY_WRITE) == 0u || driver->driver == NULL ||
+         driver->driver->write == NULL))
+    {
+        config_validate_service_set_message(message,
+                                            message_size,
+                                            "channel %u is writable but driver %u has no write operation",
+                                            (unsigned)index,
+                                            (unsigned)channel->driver_id);
+        return CONFIG_VALIDATE_RESULT_INVALID_CHANNEL;
+    }
+    return CONFIG_VALIDATE_RESULT_OK;
+}
+
+static config_validate_service_result_t validate_claims(
+    const driver_catalog_resource_claim_t *claims, size_t claim_count,
+    config_validate_service_missing_driver_report_t *out_missing_drivers,
+    char *message, size_t message_size)
+{
     if (out_missing_drivers != NULL && out_missing_drivers->count > 0u)
     {
         /* Resource-claim compatibility only covers channels whose driver was
@@ -1564,6 +1628,143 @@ static config_validate_service_result_t config_validate_service_validate_candida
                                             "channel hardware resource claims conflict");
         return CONFIG_VALIDATE_RESULT_RESOURCE_CONFLICT;
     }
+    return CONFIG_VALIDATE_RESULT_OK;
+}
+
+#if FIRMWARE_ENABLE_MODBUS_RTU
+static config_validate_service_result_t validate_rtu_table(
+    const device_profile_config_t *candidate, unsigned mapped, char *message, size_t message_size)
+{
+    const modbus_rtu_config_t *bus = &candidate->modbus_rtu;
+    const modbus_rtu_mapping_t empty = {0};
+    for (unsigned k = 0; k < MODBUS_RTU_POINTS; ++k)
+    {
+        if (!(mapped & (1u << k)) && memcmp(&bus->points[k], &empty, sizeof(empty)))
+        {
+            config_validate_service_set_message(message, message_size, "orphan RTU mapping %u", k);
+            return CONFIG_VALIDATE_RESULT_RESOURCE_CONFLICT;
+        }
+    }
+    if (mapped ? (!modbus_rtu_valid_bus(bus) ||
+                  strncmp(candidate->hw_revision, CONFIG_RTU_HW_REVISION, sizeof(candidate->hw_revision))) :
+                 (bus->baud || bus->parity || bus->stops || bus->reserved[0] || bus->reserved[1]))
+    {
+        config_validate_service_set_message(message, message_size, "invalid RTU serial settings or hardware revision");
+        return CONFIG_VALIDATE_RESULT_INVALID_CHANNEL;
+    }
+    if (mapped && !config_export_service_profile_fits(candidate))
+    {
+        config_validate_service_set_message(message, message_size, "RTU profile exceeds export limits");
+        return CONFIG_VALIDATE_RESULT_INVALID_SIZE;
+    }
+    return CONFIG_VALIDATE_RESULT_OK;
+}
+#endif
+
+/* Checks run in a fixed order and short-circuit on the first failure:
+ * timezone -> location paths -> port -> watchdog -> network mode/static
+ * completeness -> per-channel unknown-driver/kind/value-type/writable-
+ * capability/resource-claim validity plus pairwise duplicate-ID check ->
+ * aggregate cross-channel hardware resource-claim compatibility
+ * (`driver_catalog_claims_are_compatible()`). Unknown-driver_id is the one
+ * exception: when @p out_missing_drivers is non-NULL, it is collected for
+ * every channel instead of stopping the whole function at the first one
+ * (see `config_validate_service_validate_candidate_collect_missing_drivers()`);
+ * every other condition here still stops the whole function immediately. */
+static config_validate_service_result_t config_validate_service_validate_candidate_impl(
+    const device_profile_config_t *candidate,
+    char *message,
+    size_t message_size,
+    config_validate_service_missing_driver_report_t *out_missing_drivers)
+{
+    driver_catalog_resource_claim_t claims[PLATFORM_CHANNEL_LIMIT * DRIVER_CATALOG_MAX_RESOURCE_CLAIMS_PER_CHANNEL];
+    size_t claim_count = 0u;
+    unsigned mapped = 0;
+    if (out_missing_drivers != NULL)
+    {
+        out_missing_drivers->count = 0u;
+        out_missing_drivers->resource_conflict = false;
+    }
+    config_validate_service_result_t result = validate_device_fields(candidate, message, message_size);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+
+    for (size_t index = 0u; index < PLATFORM_CHANNEL_LIMIT; ++index)
+    {
+        const config_channel_definition_t *channel = &candidate->channels[index];
+        const driver_catalog_entry_t *driver = NULL;
+        driver_catalog_resource_claim_t channel_claims[DRIVER_CATALOG_MAX_RESOURCE_CLAIMS_PER_CHANNEL];
+        size_t channel_claim_count = 0u;
+
+        if (channel->in_use == 0u)
+        {
+            continue;
+        }
+
+        driver = driver_catalog_get_by_id(channel->driver_id);
+        if (driver == NULL)
+        {
+            if (out_missing_drivers != NULL)
+            {
+                if (out_missing_drivers->count < PLATFORM_CHANNEL_LIMIT)
+                {
+                    out_missing_drivers->entries[out_missing_drivers->count].channel_index = (uint8_t)index;
+                    out_missing_drivers->entries[out_missing_drivers->count].driver_id = channel->driver_id;
+                    ++out_missing_drivers->count;
+                }
+                continue;
+            }
+            config_validate_service_set_message(message,
+                                                message_size,
+                                                "channel %u references unknown driver_id %u",
+                                                (unsigned)index,
+                                                (unsigned)channel->driver_id);
+            return CONFIG_VALIDATE_RESULT_UNKNOWN_DRIVER;
+        }
+        result = validate_channel_driver(candidate, index, driver, &mapped, message, message_size);
+        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+        result = validate_channel_write(channel, index, driver, message, message_size);
+        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+        /* v0.4.3 history owns typed samples. Driver capability validation above
+         * is the only value-type restriction needed for historized channels. */
+        if (!driver_catalog_get_resource_claims(channel->driver_id,
+                                                channel->source_index,
+                                                channel->source_flags,
+                                                channel_claims,
+                                                DRIVER_CATALOG_MAX_RESOURCE_CLAIMS_PER_CHANNEL,
+                                                &channel_claim_count) ||
+            channel_claim_count > DRIVER_CATALOG_MAX_RESOURCE_CLAIMS_PER_CHANNEL ||
+            claim_count > (sizeof(claims) / sizeof(claims[0])) - channel_claim_count)
+        {
+            config_validate_service_set_message(message,
+                                                message_size,
+                                                "channel %u resource claim is invalid",
+                                                (unsigned)index);
+            return CONFIG_VALIDATE_RESULT_INVALID_CHANNEL;
+        }
+        memcpy(&claims[claim_count], channel_claims, channel_claim_count * sizeof(channel_claims[0]));
+        claim_count += channel_claim_count;
+
+        for (size_t other = index + 1u; other < PLATFORM_CHANNEL_LIMIT; ++other)
+        {
+            if (candidate->channels[other].in_use != 0u &&
+                config_validate_service_channel_ids_equal(channel, &candidate->channels[other]))
+            {
+                config_validate_service_set_message(message,
+                                                    message_size,
+                                                    "channel ids must be unique (slots %u and %u)",
+                                                    (unsigned)index,
+                                                    (unsigned)other);
+                return CONFIG_VALIDATE_RESULT_DUPLICATE_CHANNEL_ID;
+            }
+        }
+    }
+
+    result = validate_claims(claims, claim_count, out_missing_drivers, message, message_size);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    result = validate_rtu_table(candidate, mapped, message, message_size);
+    if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+#endif
     config_validate_service_set_message(message, message_size, "configuration payload is valid");
     return CONFIG_VALIDATE_RESULT_OK;
 }

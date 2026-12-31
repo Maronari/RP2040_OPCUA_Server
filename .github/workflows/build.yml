@@ -60,6 +60,7 @@ jobs:
             --allow-v052-additions \
             --allow-v060-ota \
             --allow-v061-authorization \
+            --allow-v070-rtu \
             --output build/reports/opcua_public_contract.json
 
       - name: Verify public OPC UA contract against v0.5.2 source baseline
@@ -68,7 +69,16 @@ jobs:
             --baseline 2a0bcd8027b37e176e3264f739ee70cfb105e64b \
             --allow-v060-ota \
             --allow-v061-authorization \
+            --allow-v070-rtu \
             --output build/reports/opcua_v052_public_contract.json
+
+      - name: Compare public inventory with v0.6.1 and merged v0.6.2
+        run: |
+          for ref in 0a395caae59e86d803e74a7f98911be2da294cdb ba7c71e02ef464607290eb554edbbee7f83a310b; do
+            python3 static/tools/verify_opcua_public_contract.py \
+              --baseline "$ref" --allow-v060-ota --allow-v061-authorization --allow-v070-rtu \
+              --output "build/reports/opcua_${ref}_public_contract.json"
+          done
 
       - name: Prove host-test failures propagate
         run: |
@@ -115,7 +125,7 @@ jobs:
           name: host-contract-evidence
           path: |
             build/reports/opcua_public_contract.json
-            build/reports/opcua_v052_public_contract.json
+            build/reports/opcua_*_public_contract.json
             build/reports/v0.5.2-baseline.md
             static/benchmarks/v0.5.2/baseline.json
             static/benchmarks/v0.5.2/thresholds.json
@@ -137,10 +147,11 @@ jobs:
         # Keep the protected Debug check names. Only base-release supplies
         # binaries to the existing protected signing job.
         include:
-          - {label: base, driver_pack: base, build_type: Debug, artifact: firmware-debug-base}
-          - {label: industrial, driver_pack: industrial, build_type: Debug, artifact: firmware-debug-industrial}
-          - {label: base-release, driver_pack: base, build_type: Release, artifact: firmware-release-base}
-          - {label: industrial-release, driver_pack: industrial, build_type: Release, artifact: firmware-release-industrial}
+          - {label: base, driver_pack: base, rtu: "OFF", build_type: Debug, artifact: firmware-debug-base}
+          - {label: industrial, driver_pack: industrial, rtu: "ON", build_type: Debug, artifact: firmware-debug-industrial}
+          - {label: industrial-rtu-off, driver_pack: industrial, rtu: "OFF", build_type: Debug, artifact: firmware-debug-industrial-rtu-off}
+          - {label: base-release, driver_pack: base, rtu: "OFF", build_type: Release, artifact: firmware-release-base}
+          - {label: industrial-release, driver_pack: industrial, rtu: "ON", build_type: Release, artifact: firmware-release-industrial}
 
     steps:
       - name: Checkout repository
@@ -179,6 +190,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
             -DWIZNET_CHIP=W5500 \
             -DFIRMWARE_DRIVER_PACK=${{ matrix.driver_pack }} \
+            -DFIRMWARE_ENABLE_MODBUS_RTU:BOOL=${{ matrix.rtu }} \
             -DOTA_ROM_PRIMARY_APP=ON \
             -DOTA_BUILD_BOOTLOADER=ON \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "${policy[@]}"
@@ -202,12 +214,17 @@ jobs:
         run: python3 static/tools/test_ota_boot_handoff_probe.py --archive build/port/libOPEN62541_FILES.a
 
       - name: Verify linked driver set
+        shell: bash
         run: |
-          python3 static/tools/check_driver_pack_symbols.py \
-            --driver-pack ${{ matrix.driver_pack }} \
-            --elf build/app/basic_profile/device_profile_basic.elf | tee -a "$GITHUB_STEP_SUMMARY"
+          for image in device_profile_basic device_profile_basic_bank_a; do
+            python3 static/tools/check_driver_pack_symbols.py \
+              --cmake-cache build/CMakeCache.txt --expect-rtu ${{ matrix.rtu }} \
+              --driver-pack ${{ matrix.driver_pack }} \
+              --elf "build/app/basic_profile/${image}.elf" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Generate size reports
+        shell: bash
         run: |
           mkdir -p build/reports
           arm-none-eabi-size build/app/basic_profile/device_profile_basic.elf | tee build/reports/size.txt
@@ -225,6 +242,7 @@ jobs:
             --static-report build/reports/static_size_report.json
 
       - name: Label industrial driver hardware-qualification status
+        shell: bash
         if: matrix.driver_pack == 'industrial'
         run: |
           python3 static/tools/label_driver_qualification_status.py \

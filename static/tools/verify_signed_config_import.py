@@ -169,7 +169,7 @@ DEVICE = AsyncuaConfigDevice  # replaced by the host test with a fake device
 
 
 def canonical(document):
-    return stage_config.serialize_canonical_document(stage_config.canonicalize_config_document(document)).encode('ascii')
+    return stage_config.serialize_canonical_document(stage_config.canonicalize_config_document(document)).encode('utf-8')
 
 
 def secret_scan(raw, document, password):

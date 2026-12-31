@@ -9,6 +9,66 @@
 
 #include <stddef.h>
 
+#if FIRMWARE_ENABLE_MODBUS_RTU
+#include "drivers/modbus_rtu_channel_driver.h"
+#include "FreeRTOS.h"
+
+bool modbus_rtu_port_open(uart_bus_t *bus, uint32_t baud, uint8_t parity, uint8_t stops)
+{
+    rp2350_rs485_uart_state_t *storage = pvPortMalloc(sizeof(*storage));
+    if (!storage)
+        return false;
+    HeapStats_t heap;
+    vPortGetHeapStats(&heap);
+    if (heap.xAvailableHeapSpaceInBytes < 32768u || heap.xSizeOfLargestFreeBlockInBytes < 16384u ||
+        !industrial_rs485_open(bus, storage, baud, (rp2350_rs485_parity_t)parity, stops))
+    {
+        vPortFree(storage);
+        return false;
+    }
+    return true;
+}
+
+void modbus_rtu_port_close(uart_bus_t *bus)
+{
+    if (bus && bus->vtbl == &rp2350_rs485_uart_vtbl)
+    {
+        void *storage = bus->context;
+        industrial_rs485_close(bus);
+        vPortFree(storage);
+    }
+}
+#endif
+
+#if defined(FIRMWARE_INDUSTRIAL_SUPERVISION) && FIRMWARE_ENABLE_NATIVE_RS485_TRANSPORT
+bool industrial_rs485_open(uart_bus_t *bus, rp2350_rs485_uart_state_t *storage,
+                           uint32_t baud, rp2350_rs485_parity_t parity, uint8_t stops)
+{
+    const rp2350_rs485_uart_config_t config = {
+        .uart_instance = INDUSTRIAL_RS485_UART,
+        .tx_gpio = INDUSTRIAL_RS485_TX_GPIO,
+        .rx_gpio = INDUSTRIAL_RS485_RX_GPIO,
+        .de_re_gpio = INDUSTRIAL_RS485_DE_RE_GPIO,
+        .baudrate_hz = baud,
+        .parity = parity,
+        .stop_bits = stops,
+    };
+    if (!bus || !stops || !rp2350_rs485_uart_init(storage, &config))
+        return false;
+    *bus = (uart_bus_t){.vtbl = &rp2350_rs485_uart_vtbl, .context = storage};
+    return true;
+}
+
+void industrial_rs485_close(uart_bus_t *bus)
+{
+    if (bus && bus->vtbl == &rp2350_rs485_uart_vtbl)
+    {
+        rp2350_rs485_uart_deinit(bus->context);
+        *bus = (uart_bus_t){0};
+    }
+}
+#endif
+
 /* FIRMWARE_DRIVERS exports these as PUBLIC compile definitions, so in a real
  * build they are always defined; they are defaulted to 0 here anyway, because
  * this file must never reference a driver that was not linked in. Spelled out
