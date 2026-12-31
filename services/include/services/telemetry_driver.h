@@ -90,7 +90,7 @@ typedef struct telemetry_driver_vtbl
     telemetry_driver_result_t (*configure)(telemetry_channel_t *channel, const void *config);
     /** @brief Runs a driver-specific self-test on the channel, per this header's three-way result convention. Implemented by `gpio_output`, `ADS8688`, `AD5422`, `MAX22190` and `IPS2050`. */
     telemetry_driver_result_t (*self_test)(telemetry_channel_t *channel);
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     bool asynchronous; /* completions are dispatched separately from local reads */
 #endif
 } telemetry_driver_vtbl_t;

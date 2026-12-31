@@ -92,12 +92,9 @@ static void connect_peer(mb_client_t *c, const mb_io_t *io, void *ctx, uint32_t 
         mb_client_fail(c, error, now);
 }
 
-void mb_client_step(mb_client_t *c, const mb_io_t *io, void *ctx,
-                    const modbus_tcp_request_t *read, uint32_t posted, uint32_t now)
+static void advance_phase(mb_client_t *c, const mb_io_t *io, void *ctx,
+                          const modbus_tcp_request_t *read, uint32_t posted, uint32_t now)
 {
-    if (c->event != MB_NONE)
-        return;
-    const bool busy = read && c->phase != MB_READY;
     switch (c->phase)
     {
         case MB_BACKOFF:
@@ -126,6 +123,15 @@ void mb_client_step(mb_client_t *c, const mb_io_t *io, void *ctx,
                 transmit(c, io, ctx, now);
             break;
     }
+}
+
+void mb_client_step(mb_client_t *c, const mb_io_t *io, void *ctx,
+                    const modbus_tcp_request_t *read, uint32_t posted, uint32_t now)
+{
+    if (c->event != MB_NONE)
+        return;
+    const bool busy = read && c->phase != MB_READY;
+    advance_phase(c, io, ctx, read, posted, now);
     if (c->event != MB_NONE)
         io->close(ctx);
     else if (busy)

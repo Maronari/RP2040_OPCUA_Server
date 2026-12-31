@@ -57,7 +57,7 @@ if(FIRMWARE_ENABLE_MODBUS_RTU OR FIRMWARE_ENABLE_MODBUS_TCP)
     list(APPEND FIRMWARE_NATIVE_CHANNEL_DRIVER_SOURCES src/modbus_registers.c)
 endif()
 if(FIRMWARE_ENABLE_MODBUS_TCP)
-    list(APPEND FIRMWARE_NATIVE_CHANNEL_DRIVER_SOURCES src/modbus_tcp.c src/modbus_tcp_client.c
+    list(APPEND FIRMWARE_NATIVE_CHANNEL_DRIVER_SOURCES src/modbus_tcp.c src/modbus_tcp_client.c src/modbus_tcp_channel_driver.c
          ${PORT_DIR}/lwip/modbus_tcp_transport.c)
 endif()
 if(FIRMWARE_ENABLE_MODBUS_RTU)

@@ -32,8 +32,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 #include "drivers/modbus_rtu_config.h"
+#if FIRMWARE_ENABLE_MODBUS_TCP
+#include "drivers/modbus_tcp_config.h"
+#endif
 #endif
 #include "services/config_wire.h"
 #include "services/driver_catalog.h"
@@ -172,12 +175,15 @@ typedef struct
     char asset_class[CONFIG_SERVICE_ASSET_CLASS_MAX_LEN];
     char hierarchical_location_path[CONFIG_SERVICE_LOCATION_PATH_MAX_LEN];
     char operational_location_path[CONFIG_SERVICE_LOCATION_PATH_MAX_LEN];
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     modbus_rtu_config_t modbus_rtu;
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    mb_config_t modbus_tcp;
+#endif
 #endif
 } device_profile_config_t;
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 #define CONFIG_PROFILE_V1_BYTES offsetof(device_profile_config_t, modbus_rtu)
 #else
 #define CONFIG_PROFILE_V1_BYTES sizeof(device_profile_config_t)
@@ -196,7 +202,7 @@ static inline uint32_t config_profile_schema(const device_profile_config_t *prof
 
 static inline size_t config_profile_size(const device_profile_config_t *profile)
 {
-    return config_profile_schema(profile) == CONFIG_STORE_SCHEMA_VERSION_CURRENT ? CONFIG_PROFILE_V1_BYTES : sizeof(*profile);
+    return config_profile_schema(profile) == CONFIG_STORE_SCHEMA_VERSION_CURRENT ? CONFIG_PROFILE_V1_BYTES : CONFIG_PROFILE_V1_BYTES + 72u;
 }
 
 /**
@@ -556,7 +562,7 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
  * was loaded from Flash.
  */
 uint32_t config_service_get_running_revision(void);
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 /* Do not pump a candidate or reactivate its predecessor before commit. */
 bool config_service_transaction_active(void);
 /** Temporary MODBUS_RTU_POINTS entries, exclusively for the serialized runtime apply callback. */

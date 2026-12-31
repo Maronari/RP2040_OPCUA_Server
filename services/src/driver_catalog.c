@@ -37,6 +37,14 @@
 #include "drivers/native_channel_driver.h"
 #include "drivers/synthetic_driver.h"
 #include "drivers/uic_driver.h"
+#if FIRMWARE_ENABLE_MODBUS_TCP
+#include "drivers/modbus_tcp_channel_driver.h"
+
+static bool validate_tcp(uint8_t index, uint8_t flags)
+{
+    return index < MB_POINTS && flags == 0u;
+}
+#endif
 #if FIRMWARE_ENABLE_MODBUS_RTU
 #include "drivers/modbus_rtu_channel_driver.h"
 
@@ -413,6 +421,22 @@ static const driver_catalog_entry_t g_driver_catalog[] = {
                         TELEMETRY_DRIVER_CAPABILITY_READ | TELEMETRY_DRIVER_CAPABILITY_WRITE,
         .validate_source = validate_synthetic,
         .driver = &g_synthetic_driver,
+    },
+#endif
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    {
+        .driver_id = CONFIG_CHANNEL_DRIVER_MODBUS_TCP,
+        .name = "modbus_tcp",
+        .default_unit = "",
+        .default_kind = TELEMETRY_CHANNEL_KIND_ANALOG,
+        .default_value_type = TELEMETRY_CHANNEL_VALUE_DOUBLE,
+        .default_flags = TELEMETRY_CHANNEL_FLAG_ENABLED,
+        .analog = true,
+        .supported_value_types = TELEMETRY_CHANNEL_VALUE_TYPE_BIT(TELEMETRY_CHANNEL_VALUE_DOUBLE),
+        .capabilities = TELEMETRY_DRIVER_CAPABILITY_START | TELEMETRY_DRIVER_CAPABILITY_STOP |
+                        TELEMETRY_DRIVER_CAPABILITY_READ,
+        .validate_source = validate_tcp,
+        .driver = &modbus_tcp_channel_driver,
     },
 #endif
 #if FIRMWARE_ENABLE_MODBUS_RTU

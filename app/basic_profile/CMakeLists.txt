@@ -165,7 +165,7 @@ function(add_device_profile_target target_name use_ota_linker)
 
     # Keep full DWARF in both industrial RTU application ELFs within the
     # artifact budget. GNU ld compresses only non-loadable debug sections.
-    if(FIRMWARE_ENABLE_MODBUS_RTU AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    if((FIRMWARE_ENABLE_MODBUS_RTU OR FIRMWARE_ENABLE_MODBUS_TCP) AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
         target_link_options(${target_name} PRIVATE "LINKER:--compress-debug-sections=zlib")
     endif()
 

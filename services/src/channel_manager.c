@@ -373,7 +373,7 @@ bool channel_manager_register(const telemetry_channel_t *channel,
     g_slots[free_index].channel.metadata.unit = g_slots[free_index].unit;
     g_slots[free_index].channel.runtime.source_timestamp_unix_us = TELEMETRY_CHANNEL_SOURCE_TIMESTAMP_INVALID;
     g_slots[free_index].channel.runtime.quality = SERVICE_QUALITY_UNCERTAIN;
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     if (channel->driver && channel->driver->asynchronous)
         g_slots[free_index].channel.runtime.quality = SERVICE_QUALITY_BAD;
 #endif
@@ -441,7 +441,7 @@ bool channel_manager_update_settings(const char *id, const telemetry_channel_set
     }
     taskENTER_CRITICAL();
     found = find_slot_by_id_locked(id, &index);
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     /* A changed schedule must go through bank preparation and handover. */
     if (found && g_slots[index].channel.driver && g_slots[index].channel.driver->asynchronous)
         found = false;
@@ -653,7 +653,7 @@ static bool matches_poll(const telemetry_channel_t *channel, const void *async_c
 {
     if (!channel->settings.enabled || !channel->driver || !channel->driver->read)
         return false;
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     return channel->driver->asynchronous == (async_context != NULL) &&
            (!async_context || channel->driver_context == async_context);
 #else
@@ -710,7 +710,7 @@ static bool poll_matching(uint32_t now_ms, channel_manager_sample_observer_t obs
             channel_manager_release_driver_operation(&operation);
             continue;
         }
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
         if (result == TELEMETRY_DRIVER_RESULT_STALE)
         {
             operation.snapshot.channel.runtime.quality = SERVICE_QUALITY_UNCERTAIN;
@@ -747,7 +747,7 @@ bool channel_manager_poll_all_observed(uint32_t now_ms, channel_manager_sample_o
     return poll_matching(now_ms, observer, NULL);
 }
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 bool channel_manager_poll_async(void *context, uint32_t now_ms, channel_manager_sample_observer_t observer)
 {
     return context && poll_matching(now_ms, observer, context);

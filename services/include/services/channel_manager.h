@@ -270,7 +270,7 @@ typedef void (*channel_manager_sample_observer_t)(size_t channel_index,
 bool channel_manager_poll_all_observed(uint32_t now_ms,
                                        channel_manager_sample_observer_t observer);
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 /* Only the activation owner may consume completions for this live bank. */
 bool channel_manager_poll_async(void *context, uint32_t now_ms, channel_manager_sample_observer_t observer);
 #endif
