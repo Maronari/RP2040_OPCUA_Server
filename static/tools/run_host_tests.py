@@ -50,6 +50,7 @@ SUITES = (
     "test_i2c_transport.py",
     "test_uart_transport.py",
     "test_modbus_rtu.py",
+    "test_modbus_tcp.py",
     "test_modbus_schedule.py",
     "test_tps3851_watchdog_driver.py",
     "test_board_diagnostics_service.py",

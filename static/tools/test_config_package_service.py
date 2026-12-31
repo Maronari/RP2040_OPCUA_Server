@@ -80,7 +80,7 @@ def build(work: pathlib.Path) -> pathlib.Path:
            "MAX22190", "IPS2050", "UIC", "SYNTHETIC")),
         str(services / "driver_catalog.c"),
         *(str(ROOT / "drivers" / "src" / name) for name in
-          ("modbus_rtu_channel_driver.c", "modbus_rtu.c", "uart_transport.c")),
+          ("modbus_rtu_channel_driver.c", "modbus_rtu.c", "modbus_registers.c", "uart_transport.c")),
         str(services / "config_package_service.c"), str(services / "config_package_format.c"),
         str(services / "config_validate_service.c"), str(services / "config_export_service.c"),
         str(services / "config_import_service.c"), str(services / "config_compat.c"),

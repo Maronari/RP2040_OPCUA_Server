@@ -19,6 +19,7 @@ def main() -> int:
             args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", *flags,
             f"-I{root / 'drivers' / 'include'}",
             str(root / "drivers/src/uart_transport.c"),
+            str(root / "drivers/src/modbus_registers.c"),
             str(root / "drivers/src/modbus_rtu.c"),
             str(root / "static/tests/modbus_rtu/modbus_rtu_test.c"),
             "-o", str(exe),

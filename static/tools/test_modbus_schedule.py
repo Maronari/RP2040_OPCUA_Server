@@ -24,6 +24,7 @@ def main():
             "-Idrivers/include", "-Iport/psram",
             "services/src/channel_manager.c", "services/src/sensor_manager.c",
             "services/src/driver_catalog.c", "drivers/src/uart_transport.c",
+            "drivers/src/modbus_registers.c",
             "drivers/src/modbus_rtu.c", "drivers/src/modbus_rtu_channel_driver.c",
         ]
         transaction = [
