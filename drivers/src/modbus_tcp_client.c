@@ -8,8 +8,26 @@ void mb_client_fail(mb_client_t *c, mb_event_t reason, uint32_t now)
     c->phase = MB_BACKOFF;
     c->event = reason;
     c->started = now;
-    c->delay = !c->delay ? 500u : c->delay < 8000u ? 2u * c->delay : 8000u;
+    if (!c->delay)
+        c->delay = 500u;
+    else if (reason != MB_NO_RESOURCE) /* A local shortage says nothing about the peer. */
+        c->delay = c->delay < 8000u ? 2u * c->delay : 8000u;
     c->codec = (modbus_tcp_t){0};
+}
+
+void mb_client_closed(mb_client_t *c, bool orderly, uint32_t now)
+{
+    const mb_event_t event = c->event;
+    const modbus_tcp_t codec = c->codec;
+    const bool replied = event == MB_READ || event == MB_EXCEPTION;
+    /* Only a valid read leaves delay at zero. */
+    const bool finished = orderly && c->phase == MB_READY && !c->delay;
+    mb_client_fail(c, MB_RESET, now);
+    if (replied || finished)
+    {
+        c->event = event;
+        c->codec = codec;
+    }
 }
 
 void mb_client_connected(mb_client_t *c, uint32_t generation, uint32_t now)
@@ -51,6 +69,9 @@ static void transmit(mb_client_t *c, const mb_io_t *io, void *ctx, uint32_t now)
 {
     const size_t left = sizeof(c->codec.tx) - c->sent;
     const int n = io->write(ctx, c->codec.tx + c->sent, left);
+    c->starved = n == MB_WRITE_STARVED;
+    if (c->starved)
+        return;
     if (n < 0 || (size_t)n > left)
     {
         mb_client_fail(c, MB_RESET, now);
@@ -73,6 +94,7 @@ static void start_read(mb_client_t *c, const modbus_tcp_request_t *r, uint32_t n
     }
     ++c->next_id;
     c->sent = 0;
+    c->starved = true;
     c->started = now;
     c->phase = MB_SENDING;
 }
@@ -81,7 +103,8 @@ static void connect_peer(mb_client_t *c, const mb_io_t *io, void *ctx, uint32_t 
 {
     if (now - posted >= MB_CONNECT_MS)
     {
-        mb_client_fail(c, MB_TIMEOUT, now);
+        /* Only a refused mailbox delays the first attempt this long. */
+        mb_client_fail(c, MB_NO_RESOURCE, now);
         return;
     }
     ++c->generation;
@@ -90,6 +113,20 @@ static void connect_peer(mb_client_t *c, const mb_io_t *io, void *ctx, uint32_t 
     const mb_event_t error = io->open(ctx, &c->endpoint);
     if (error != MB_NONE)
         mb_client_fail(c, error, now);
+}
+
+static void expire_request(mb_client_t *c, uint32_t now)
+{
+    if (c->phase != MB_SENDING || c->sent || !c->starved)
+    {
+        mb_client_fail(c, MB_TIMEOUT, now);
+        return;
+    }
+    /* Nothing reached the peer. Keep the stream and reuse the ID. */
+    --c->next_id;
+    c->codec = (modbus_tcp_t){0};
+    c->phase = MB_READY;
+    c->event = MB_NO_RESOURCE;
 }
 
 static void advance_phase(mb_client_t *c, const mb_io_t *io, void *ctx,
@@ -118,7 +155,7 @@ static void advance_phase(mb_client_t *c, const mb_io_t *io, void *ctx,
         case MB_SENDING:
         case MB_WAITING:
             if (now - c->started >= MB_REPLY_MS)
-                mb_client_fail(c, MB_TIMEOUT, now);
+                expire_request(c, now);
             else if (c->phase == MB_SENDING)
                 transmit(c, io, ctx, now);
             break;
@@ -132,6 +169,8 @@ void mb_client_step(mb_client_t *c, const mb_io_t *io, void *ctx,
         return;
     const bool busy = read && c->phase != MB_READY;
     advance_phase(c, io, ctx, read, posted, now);
+    if (c->event == MB_NO_RESOURCE && c->phase == MB_READY)
+        return;
     if (c->event != MB_NONE)
         io->close(ctx);
     else if (busy)

@@ -54,11 +54,10 @@ static void lost(void *arg, err_t err)
 {
     (void)err;
     mb_lwip_peer_t *p = arg;
-    /* lwIP already freed the PCB. */
-    atomic_fetch_add(&p->invalidations, 1u);
+    /* lwIP already freed the PCB. A completed reply stays valid. */
     p->pcb = NULL;
     p->unacked = 0;
-    mb_client_fail(&p->client, MB_RESET, sys_now());
+    mb_client_closed(&p->client, false, sys_now());
 }
 
 static err_t connected(void *arg, struct tcp_pcb *pcb, err_t err)
@@ -90,7 +89,12 @@ static err_t received(void *arg, struct tcp_pcb *pcb, struct pbuf *buf, err_t er
         return ERR_OK;
     }
     if (!buf)
-        return abort_peer(p, MB_RESET);
+    {
+        /* Do not invalidate: a reply may await take or the next grant. */
+        mb_client_closed(&p->client, true, sys_now());
+        detach(p);
+        return ERR_ABRT;
+    }
     const uint32_t now = sys_now();
     uint8_t bytes[MODBUS_TCP_REPLY_BYTES];
     const u16_t n = buf->tot_len;
@@ -152,11 +156,13 @@ static mb_event_t open_peer(void *arg, const mb_endpoint_t *endpoint)
 static int write_peer(void *arg, const uint8_t *bytes, size_t count)
 {
     mb_lwip_peer_t *p = arg;
-    if (p->unacked || !capacity())
+    if (p->unacked)
         return 0;
+    if (!capacity())
+        return MB_WRITE_STARVED;
     const err_t err = tcp_write(p->pcb, bytes, (u16_t)count, TCP_WRITE_FLAG_COPY);
     if (err != ERR_OK)
-        return err == ERR_MEM ? 0 : -1;
+        return err == ERR_MEM ? MB_WRITE_STARVED : -1;
     p->unacked = (uint16_t)count;
     /* An output delay does not undo an accepted COPY. */
     (void)tcp_output(p->pcb);
@@ -264,6 +270,13 @@ static void service(void *arg)
     atomic_store(&t->state, SLOT_DONE);
 }
 
+/* The netif becomes default only after lwIP starts. Its mailbox asserts
+ * when posted to earlier, or after a failed Ethernet initialization. */
+static bool lwip_started(void)
+{
+    return netif_default != NULL;
+}
+
 static bool enqueue(mb_transport_t *t)
 {
     atomic_store(&t->state, SLOT_POSTED);
@@ -276,7 +289,7 @@ static bool enqueue(mb_transport_t *t)
 bool mb_transport_post(mb_transport_t *t, const mb_grant_t *g)
 {
     if (!t || !g || g->index >= MB_PEERS || atomic_load(&t->stopping) ||
-        atomic_load(&t->state) != SLOT_FREE)
+        atomic_load(&t->state) != SLOT_FREE || !lwip_started())
         return false;
     t->grant = *g;
     const unsigned i = g->index;
@@ -318,7 +331,13 @@ mb_stop_t mb_transport_stop(mb_transport_t *t)
     const unsigned state = atomic_load(&t->state);
     if (state == SLOT_CLOSED)
         return MB_STOPPED;
-    if (state != SLOT_POSTED)
+    if (!lwip_started() && state == SLOT_FREE && !t->active)
+    {
+        /* The core never saw this pair. */
+        atomic_store(&t->state, SLOT_CLOSED);
+        return MB_STOPPED;
+    }
+    if (state != SLOT_POSTED && lwip_started())
         (void)enqueue(t);
     return now - t->stop_started >= MB_CLOSE_MS ? MB_STALLED : MB_STOPPING;
 }

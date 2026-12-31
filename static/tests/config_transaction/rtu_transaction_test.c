@@ -318,6 +318,49 @@ static void failed_restore(void)
     assert(!migrated && !memcmp(&candidate.modbus_rtu, &profile.modbus_rtu, sizeof(map)));
 }
 
+static void accept_saved_slot(void)
+{
+    /* v0.7.0 bounded only the whole export. Such a record must boot. */
+    configure(1);
+    profile.opcua_port = 4840;
+    profile.network_mode = NETWORK_MODE_DHCP;
+    strcpy(profile.hw_revision, CONFIG_RTU_HW_REVISION);
+    candidate = profile;
+    candidate.modbus_rtu = map;
+    memset(&profile.channels[0], 0, sizeof(profile.channels[0]));
+    assert(sensor_manager_activate_config(&profile, 1) && !busy);
+    init_media(&medium);
+    assert(boot(&medium) && sensor_manager_init());
+    config_channel_definition_t *c = &candidate.channels[0];
+    memset(c->name, '"', sizeof(c->name) - 1);
+    memset(c->unit, '"', sizeof(c->unit) - 1);
+    memset(c->id, '"', sizeof(c->id) - 1);
+    c->settings.scale = c->settings.offset = c->settings.warning_threshold = -1.2345678901234567e-100;
+    c->settings.critical_threshold = 1.2345678901234567e-100;
+    c->settings.publish_period_ms = c->settings.history_interval_ms = UINT32_MAX;
+    char text[512];
+    assert(!config_export_service_write_slot_json(0, c, "modbus_rtu", text, sizeof(text)));
+    assert(!config_service_replace_and_save(&candidate, true));
+    check_record(1);
+    const size_t bytes = CONFIG_PROFILE_V1_BYTES + sizeof(candidate.modbus_rtu);
+    assert(config_store_save_payload(&candidate, bytes, CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY, 2, NULL));
+    assert(boot(&medium));
+    check_record(2);
+    assert(!memcmp(config_service_get()->channels[0].id, c->id, sizeof(c->id)));
+    assert(config_service_set_asset_id("saved-slot"));
+    /* An edited candidate has to meet the new limit. */
+    assert(!config_service_stage_set_channel(0, c));
+    device_profile_config_t shorter = *config_service_get();
+    strcpy(shorter.channels[0].id, "point0");
+    strcpy(shorter.channels[0].name, "point0");
+    strcpy(shorter.channels[0].unit, "u");
+    assert(config_service_replace_and_save(&shorter, true));
+    assert(config_service_rollback_running_to_last_known_good() == CONFIG_SERVICE_ROLLBACK_OK);
+    assert(!memcmp(config_service_get()->channels[0].id, c->id, sizeof(c->id)));
+    assert(sensor_manager_activate_config(&profile, 1) && !busy);
+    puts("Saved v0.7.0 slot survives boot and rollback: PASS");
+}
+
 #if FIRMWARE_ENABLE_MODBUS_TCP
 #include "../modbus_tcp/schedule_transport.h"
 
@@ -413,5 +456,6 @@ int main(void)
     tcp_transaction();
     full_rollback();
 #endif
+    accept_saved_slot();
     return 0;
 }

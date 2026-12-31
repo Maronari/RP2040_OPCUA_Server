@@ -24,6 +24,11 @@ config_validate_service_result_t config_validate_service_validate_candidate(
                                CONFIG_VALIDATE_RESULT_INTERNAL_ERROR;
 }
 
+config_validate_service_result_t config_validate_service_validate_saved(const device_profile_config_t *profile)
+{
+    return config_validate_service_validate_candidate(profile, NULL, 0u);
+}
+
 bool config_store_load_active(void *buffer,
                               size_t buffer_size,
                               size_t *out_payload_size,

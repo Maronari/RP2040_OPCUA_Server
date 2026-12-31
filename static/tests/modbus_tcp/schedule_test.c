@@ -55,6 +55,50 @@ static void busy_recovery(void)
     assert(mb_transport_stop(&bus) == MB_STOPPED);
 }
 
+static void local_shortage(void)
+{
+    mb_schedule_t s = {.count=1, .enabled=1, .good=1, .members={1}, .periods={2000},
+                       .groups={{.period=2000,.members=1}}};
+    mb_transport_t bus = {0};
+    offline = 1;
+    fault = MB_NO_RESOURCE;
+    assert(!mb_pump(&s, &bus, 1, 0) && !mb_pump(&s, &bus, 1, 5));
+    assert(s.pending[0]);
+    assert(!mb_pump(&s, &bus, 1, 10));
+    assert(!s.failed && !s.notify && s.status[0].admissions == 1);
+    assert(s.pending[0] && s.status[0].requests == 2 && !mb_finish(&s));
+    /* Points nobody could read still age into Uncertain. */
+    for (unsigned t = 15; t < 4000; t += 5)
+        assert(!mb_pump(&s, &bus, 1, t));
+    assert(mb_pump(&s, &bus, 1, 4000) && s.stale == 1 && !s.failed && mb_finish(&s));
+    assert(mb_transport_stop(&bus) == MB_STOPPED);
+}
+
+static void late_clock(void)
+{
+    mb_schedule_t s = {.count=1, .enabled=1, .members={1}, .groups={{.period=2000,.count=2,.function=3,.members=1}}};
+    mb_transport_t bus = {0};
+    offline = 0;
+    freeze = false;
+    assert(!mb_pump(&s, &bus, 1, 1000) && !mb_pump(&s, &bus, 1, 1005));
+    ms = 1010 + 3 + 4; /* The mock receives at ms - 4, after this pass began. */
+    assert(mb_pump(&s, &bus, 1, 1010));
+    assert(s.ready == 1 && s.reply.received == 1010 && s.status[0].replies == 1);
+    assert(mb_transport_stop(&bus) == MB_STOPPED);
+}
+
+static void orderly_reconnect(void)
+{
+    mb_schedule_t s = {.count=2, .enabled=3, .good=1, .members={3}, .started=true, .last_post=100, .previous=100,
+                       .first=100, .status={{.phase=MB_CONNECTING}}, .periods={2000,2000},
+                       .groups={{.period=2000,.members=1,.due=2000},{.period=2000,.members=2,.due=2000}}};
+    mb_transport_t bus = {.grant={.bank=1}};
+    pending = true;
+    assert(!mb_pump(&s, &bus, 1, 100));
+    assert(s.groups[0].due == 2000 && s.groups[1].due == 100);
+    assert(mb_transport_stop(&bus) == MB_STOPPED);
+}
+
 static void mixed(void)
 {
     configure(0);
@@ -107,6 +151,9 @@ int main(void)
     mixed();
     saturated_status();
     busy_recovery();
+    local_shortage();
+    late_clock();
+    orderly_reconnect();
     puts("Mixed Modbus TCP, RTU, local polling and Device Health: PASS");
     return 0;
 }

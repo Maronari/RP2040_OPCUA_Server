@@ -52,7 +52,7 @@ typedef struct
 
 typedef enum { MB_STOPPING, MB_STALLED, MB_STOPPED } mb_stop_t;
 
-/* Call after lwIP initialization. Retry refused posts on a later grant.
+/* Posts are refused until lwIP runs. Retry refused posts on a later grant.
  * Use the same bank for both endpoints. Change bank for every rebind. */
 bool mb_transport_post(mb_transport_t *t, const mb_grant_t *grant);
 bool mb_transport_take(mb_transport_t *t, uint32_t bank, mb_completion_t *out);

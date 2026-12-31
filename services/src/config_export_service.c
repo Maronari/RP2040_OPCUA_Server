@@ -682,7 +682,7 @@ static bool config_export_service_write_profile_json(const device_profile_config
 }
 
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
-bool config_export_service_profile_fits(const device_profile_config_t *config)
+bool config_export_service_slots_fit(const device_profile_config_t *config)
 {
     if (!config)
         return false;
@@ -697,8 +697,13 @@ bool config_export_service_profile_fits(const device_profile_config_t *config)
         if (!driver || !format_slot_json(i, channel, driver->name, NULL, 512u))
             return false;
     }
+    return true;
+}
+
+bool config_export_service_profile_fits(const device_profile_config_t *config)
+{
     /* Same escaped output and NUL bound as the OPC UA export buffer. */
-    return config_export_service_write_profile_json(config, NULL, CONFIG_PROFILE_EXPORT_CAPACITY);
+    return config && config_export_service_write_profile_json(config, NULL, CONFIG_PROFILE_EXPORT_CAPACITY);
 }
 #endif
 

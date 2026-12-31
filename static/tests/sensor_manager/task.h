@@ -2,7 +2,7 @@
 #define SENSOR_MANAGER_TEST_TASK_H
 
 #include "FreeRTOS.h"
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 typedef void *TaskHandle_t;
 TaskHandle_t xTaskGetCurrentTaskHandle(void);
 void xTaskNotifyGiveIndexed(TaskHandle_t task, unsigned index);

@@ -28,6 +28,8 @@
 bool config_export_service_write_slot_json(size_t index, const config_channel_definition_t *channel,
                                            const char *driver, char *buffer, size_t capacity);
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+/* Every slot fits GetChannelConfig. Profiles saved by v0.7.0 may not. */
+bool config_export_service_slots_fit(const device_profile_config_t *config);
 bool config_export_service_profile_fits(const device_profile_config_t *config);
 #endif
 

@@ -332,7 +332,7 @@ static void queue_deadlines(void)
     assert(bus.post_failures[0] == UINT32_MAX);
     now += 400;
     full = false;
-    assert(tick(false).event == MB_TIMEOUT && !used[0]);
+    assert(tick(false).event == MB_NO_RESOURCE && !used[0]);
     stop();
 
     assert(tick(false).phase == MB_CONNECTING);
@@ -346,10 +346,86 @@ static void queue_deadlines(void)
     write_error = ERR_MEM;
     assert(tick(true).phase == MB_SENDING);
     ++now;
-    assert(tick(true).event == MB_TIMEOUT);
-    assert(writes == before+1 && !used[0]);
+    /* Nothing was sent. The healthy connection and its ID survive. */
+    mb_completion_t local = tick(true);
+    assert(local.event == MB_NO_RESOURCE && local.phase == MB_READY);
+    assert(writes == before+1 && used[0] && !bus.peers[0].client.next_id);
     write_error = ERR_OK;
+    segments.used = 37;
+    assert(tick(true).phase == MB_SENDING && writes == before+1);
+    now += MB_REPLY_MS;
+    assert(tick(false).event == MB_NO_RESOURCE && used[0]);
+    segments.used = 0;
+    assert(tick(true).phase == MB_WAITING);
+    reply(pool,0);
+    /* A peer that never acknowledges the last request is not local. */
+    assert(tick(true).phase == MB_SENDING);
+    now += MB_REPLY_MS;
+    assert(tick(false).event == MB_TIMEOUT && !used[0]);
     stop();
+}
+
+static void local_backoff(void)
+{
+    oom = true;
+    assert(tick(false).event == MB_NO_RESOURCE);
+    for (unsigned i=0;i<4;++i)
+    {
+        now += 499;
+        assert(tick(false).phase == MB_BACKOFF);
+        ++now;
+        assert(tick(false).event == MB_NO_RESOURCE);
+    }
+    oom = false;
+    stop();
+}
+
+static void close_after_reply(void)
+{
+    uint8_t bytes[] = {0,0,0,0,0,7,255,3,4,0x3f,0x80,0,0};
+    for (unsigned i=0;i<4;++i)
+    {
+        mb_completion_t out;
+        assert(tick(false).phase == MB_CONNECTING);
+        establish(pool);
+        assert(tick(true).phase == MB_WAITING);
+        assert(input(pool,bytes,sizeof(bytes)) == ERR_OK);
+        grant.read = false;
+        assert(mb_transport_post(&bus,&grant));
+        if (i & 1) /* Between the grant and take. */
+            run();
+        if (i & 2)
+        {
+            used[0] = false;
+            --pcbs.used;
+            pool->errf(pool->callback_arg,ERR_RST);
+        }
+        else
+            assert(pool->recv(pool->callback_arg,pool,NULL,ERR_OK) == ERR_ABRT);
+        if (!(i & 1))
+            run();
+        assert(!used[0] && mb_transport_take(&bus,grant.bank,&out));
+        assert(out.event == MB_READ && out.codec.used == sizeof(bytes));
+        /* Only a reset after the reply was handed over is a loss. */
+        assert(tick(false).event == (i == 3 ? MB_RESET : MB_NONE));
+        now += 500;
+        assert(tick(false).phase == MB_CONNECTING);
+        /* Accepting and closing without a reply is a failure. */
+        establish(pool);
+        assert(pool->recv(pool->callback_arg,pool,NULL,ERR_OK) == ERR_ABRT);
+        assert(tick(false).event == MB_RESET);
+        stop();
+    }
+}
+
+static void before_lwip(void)
+{
+    mb_transport_t idle = {0};
+    netif_default = NULL;
+    assert(!mb_transport_post(&idle,&grant) && !pending && !idle.retry[0]);
+    assert(mb_transport_stop(&idle) == MB_STOPPED && mb_transport_stop(&idle) == MB_STOPPED);
+    assert(!pending);
+    netif_default = &nic;
 }
 
 static void idle_pressure_before_read(void)
@@ -417,6 +493,9 @@ int main(void)
     link_changes();
     cancellation();
     queue_deadlines();
+    local_backoff();
+    close_after_reply();
+    before_lwip();
     idle_pressure_before_read();
     stale_completion();
     short_writes();

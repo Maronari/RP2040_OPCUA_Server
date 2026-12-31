@@ -1854,10 +1854,11 @@ static config_validate_service_result_t check_unique_id(const device_profile_con
 }
 
 static config_validate_service_result_t validate_adapter_tables(const device_profile_config_t *candidate,
-    unsigned mapped, char *message, size_t message_size)
+    unsigned mapped, bool saved, char *message, size_t message_size)
 {
     (void)candidate;
     (void)mapped;
+    (void)saved;
     config_validate_service_result_t result = CONFIG_VALIDATE_RESULT_OK;
 #if FIRMWARE_ENABLE_MODBUS_RTU
     result = validate_rtu_table(candidate, mapped & 255u, message, message_size);
@@ -1872,7 +1873,9 @@ static config_validate_service_result_t validate_adapter_tables(const device_pro
     }
 #endif
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
-    if (mapped && !config_export_service_profile_fits(candidate))
+    /* v0.7.0 accepted longer slots. Never refuse one already in Flash. */
+    if (mapped && ((!saved && !config_export_service_slots_fit(candidate)) ||
+                   !config_export_service_profile_fits(candidate)))
     {
         config_validate_service_set_message(message, message_size, "profile or channel exceeds export limits");
         return CONFIG_VALIDATE_RESULT_INVALID_SIZE;
@@ -1894,6 +1897,7 @@ static config_validate_service_result_t validate_adapter_tables(const device_pro
  * every other condition here still stops the whole function immediately. */
 static config_validate_service_result_t config_validate_service_validate_candidate_impl(
     const device_profile_config_t *candidate,
+    bool saved,
     char *message,
     size_t message_size,
     config_validate_service_missing_driver_report_t *out_missing_drivers)
@@ -1971,14 +1975,19 @@ static config_validate_service_result_t config_validate_service_validate_candida
 
     result = validate_claims(claims, claim_count, out_missing_drivers, message, message_size);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
-    return validate_adapter_tables(candidate, mapped, message, message_size);
+    return validate_adapter_tables(candidate, mapped, saved, message, message_size);
 }
 
 config_validate_service_result_t config_validate_service_validate_candidate(const device_profile_config_t *candidate,
                                                                              char *message,
                                                                              size_t message_size)
 {
-    return config_validate_service_validate_candidate_impl(candidate, message, message_size, NULL);
+    return config_validate_service_validate_candidate_impl(candidate, false, message, message_size, NULL);
+}
+
+config_validate_service_result_t config_validate_service_validate_saved(const device_profile_config_t *profile)
+{
+    return config_validate_service_validate_candidate_impl(profile, true, NULL, 0u, NULL);
 }
 
 config_validate_service_result_t config_validate_service_validate_candidate_collect_missing_drivers(
@@ -1993,7 +2002,7 @@ config_validate_service_result_t config_validate_service_validate_candidate_coll
     config_validate_service_missing_driver_report_t local_report = {0};
 
     return config_validate_service_validate_candidate_impl(
-        candidate, message, message_size, out_missing_drivers != NULL ? out_missing_drivers : &local_report);
+        candidate, false, message, message_size, out_missing_drivers != NULL ? out_missing_drivers : &local_report);
 }
 
 /**

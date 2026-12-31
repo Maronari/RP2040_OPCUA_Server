@@ -142,6 +142,11 @@ static device_profile_config_t profile(uint8_t source_index)
     return value;
 }
 
+config_validate_service_result_t config_validate_service_validate_saved(const device_profile_config_t *profile)
+{
+    return config_validate_service_validate_candidate(profile, NULL, 0u);
+}
+
 static void stage_source(uint8_t source_index)
 {
     config_channel_definition_t channel;

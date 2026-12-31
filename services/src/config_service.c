@@ -858,7 +858,7 @@ static bool load_validated_profile(config_store_record_info_t *info, bool *requi
            info->payload_format == CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY &&
            config_compat_decode_versioned(info->schema_version, g_persisted_payload, size,
                                           &g_running_config, requires_migration) &&
-           config_validate_service_validate_candidate(&g_running_config, NULL, 0u) ==
+           config_validate_service_validate_saved(&g_running_config) ==
                CONFIG_VALIDATE_RESULT_OK;
 }
 
@@ -928,7 +928,7 @@ bool config_service_init(const device_profile_config_t *defaults)
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     g_acquisition_revision = g_running_revision;
     if (config_profile_schema(&g_running_config) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
-        config_validate_service_validate_candidate(&g_running_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+        config_validate_service_validate_saved(&g_running_config) != CONFIG_VALIDATE_RESULT_OK)
         return false;
 #endif
     if (g_default_config_valid)
@@ -1123,7 +1123,7 @@ static bool validate_rollback_target(device_profile_config_t *target)
     return config_store_load_last_known_good(g_persisted_payload, sizeof(g_persisted_payload), &size, &info) &&
            info.payload_format == CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY &&
            config_compat_decode_versioned(info.schema_version, g_persisted_payload, size, target, NULL) &&
-           config_validate_service_validate_candidate(target, NULL, 0) == CONFIG_VALIDATE_RESULT_OK;
+           config_validate_service_validate_saved(target) == CONFIG_VALIDATE_RESULT_OK;
 }
 #endif
 
@@ -1174,7 +1174,7 @@ static config_service_rollback_result_t rollback_running(void)
                                         payload_size,
                                         &recovered_config,
                                         &unused_requires_migration) ||
-        config_validate_service_validate_candidate(&recovered_config, NULL, 0u) !=
+        config_validate_service_validate_saved(&recovered_config) !=
             CONFIG_VALIDATE_RESULT_OK)
     {
         return CONFIG_SERVICE_ROLLBACK_FLASH_CHANGED_INCOMPLETE;
@@ -1267,7 +1267,7 @@ bool config_service_set_asset_id(const char *value)
 
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     if (config_profile_schema(&persisted_config) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
-        config_validate_service_validate_candidate(&persisted_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+        config_validate_service_validate_saved(&persisted_config) != CONFIG_VALIDATE_RESULT_OK)
         return false;
 #endif
     if (!config_store_save_payload(&persisted_config,

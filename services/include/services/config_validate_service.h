@@ -212,6 +212,16 @@ config_validate_service_result_t config_validate_service_validate_candidate(
     size_t message_size);
 
 /**
+ * @brief Checks a profile read back from Flash or already running.
+ *
+ * Same as `config_validate_service_validate_candidate()` without the
+ * per-slot `GetChannelConfig` limit added in v0.7.1. A mapped profile that
+ * v0.7.0 accepted must still boot and roll back. New candidates must not
+ * use this entry point.
+ */
+config_validate_service_result_t config_validate_service_validate_saved(const device_profile_config_t *profile);
+
+/**
  * @brief One channel slot whose configured `driver_id` has no match in the
  * compiled driver catalog, as collected by
  * `config_validate_service_validate_candidate_collect_missing_drivers()`.

@@ -128,9 +128,10 @@ static void complete(mb_schedule_t *s, unsigned peer, uint32_t now)
 static void connection_state(mb_schedule_t *s, unsigned i, mb_phase_t phase, uint32_t now)
 {
     mb_status_t *d = &s->status[i];
+    /* Refresh lost groups at once. After an orderly close keep the period. */
     if (phase == MB_READY && d->phase == MB_CONNECTING)
         for (unsigned j=0;j<s->count;++j)
-            if (s->groups[j].endpoint == i)
+            if (s->groups[j].endpoint == i && (s->groups[j].members & (s->failed | ~s->good)))
                 s->groups[j].due = now;
     if (phase == MB_CONNECTING && d->phase != MB_CONNECTING)
     {
@@ -139,6 +140,14 @@ static void connection_state(mb_schedule_t *s, unsigned i, mb_phase_t phase, uin
         increment(&d->attempts);
     }
     d->phase = phase;
+}
+
+/* No request was sent. Let a later READY grant select the group again. */
+static void release(mb_schedule_t *s, unsigned peer, uint32_t now)
+{
+    if (s->pending[peer])
+        s->groups[s->pending[peer] - 1].due = now;
+    s->pending[peer] = 0;
 }
 
 static void account(mb_schedule_t *s, uint32_t now)
@@ -153,17 +162,16 @@ static void account(mb_schedule_t *s, uint32_t now)
         case MB_READ:
         case MB_EXCEPTION: complete(s,i,now); return;
         case MB_BUSY:
-            /* No request was accepted. Release this reservation so a
-             * subsequent READY grant can select the group again. */
-            if (s->pending[i])
-            {
-                s->groups[s->pending[i] - 1].due = now;
-                s->pending[i] = 0;
-            }
+            release(s,i,now);
             return;
         case MB_TIMEOUT: increment(&d->timeouts); break;
         case MB_BAD_FRAME: increment(&d->malformed); break;
-        case MB_NO_RESOURCE: increment(&d->admissions); break;
+        case MB_NO_RESOURCE:
+            /* A local shortage is no device failure. Unserved points age. */
+            increment(&d->admissions);
+            d->last_cause = MB_NO_RESOURCE;
+            release(s,i,now);
+            return;
         case MB_NETWORK_CHANGED:
             for (unsigned j=0;j<MB_PEERS;++j)
             {
@@ -262,7 +270,12 @@ bool mb_pump(mb_schedule_t *s, mb_transport_t *bus, uint32_t revision, uint32_t 
     }
     age_points(s,now);
     if (mb_transport_take(bus,revision,&s->reply))
+    {
+        /* The core can receive after this pass sampled its clock. */
+        if (s->reply.received - now < 0x80000000u)
+            s->reply.received = now;
         account(s,now);
+    }
     dispatch(s,bus,revision,now);
     return s->ready || s->notify || s->notified_stale;
 }

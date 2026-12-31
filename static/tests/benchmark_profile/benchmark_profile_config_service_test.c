@@ -49,6 +49,11 @@ config_validate_service_result_t config_validate_service_validate_candidate(
     return candidate == NULL ? CONFIG_VALIDATE_RESULT_INTERNAL_ERROR : CONFIG_VALIDATE_RESULT_OK;
 }
 
+config_validate_service_result_t config_validate_service_validate_saved(const device_profile_config_t *profile)
+{
+    return config_validate_service_validate_candidate(profile, NULL, 0u);
+}
+
 bool config_compat_decode_versioned(uint32_t schema_version, const uint8_t *payload,
                                     size_t payload_size, device_profile_config_t *out_config,
                                     bool *out_migrated)
