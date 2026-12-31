@@ -242,7 +242,17 @@ if(FIRMWARE_DRIVER_PACK STREQUAL "industrial")
 endif()
 option(FIRMWARE_ENABLE_MODBUS_RTU "Read-only industrial Modbus RTU master" ${_modbus_default})
 option(FIRMWARE_ENABLE_MODBUS_TCP "Read-only industrial Modbus TCP client" ${_modbus_default})
-if(FIRMWARE_ENABLE_MODBUS_TCP AND NOT FIRMWARE_DRIVER_PACK STREQUAL "industrial")
+option(MODBUS_TCP_REFERENCE_TEST "Build only the unsigned reference TCP lab application" OFF)
+set(PROFILE_HARDWARE_ID "${PICO_BOARD}/${WIZNET_CHIP}")
+if(MODBUS_TCP_REFERENCE_TEST)
+    if(NOT FIRMWARE_DRIVER_PACK STREQUAL "base" OR NOT WIZNET_CHIP STREQUAL "W5500"
+       OR NOT CMAKE_BUILD_TYPE STREQUAL "Debug" OR OTA_BUILD_BOOTLOADER OR FIRMWARE_ENABLE_MODBUS_RTU
+       OR NOT FIRMWARE_BENCHMARK_PROFILE STREQUAL "off" OR W5X00_DIAGNOSTIC_NO_OPCUA
+       OR FIRMWARE_ENABLE_NATIVE_RS485_TRANSPORT OR BUILD_LEGACY_EXAMPLES)
+        message(FATAL_ERROR "TCP lab firmware requires reference base Debug/W5500 without RS485 or bootloader")
+    endif()
+    set(PROFILE_HARDWARE_ID "rp2350_tcp_lab/W5500")
+elseif(FIRMWARE_ENABLE_MODBUS_TCP AND NOT FIRMWARE_DRIVER_PACK STREQUAL "industrial")
     message(FATAL_ERROR "Modbus TCP requires the industrial driver pack")
 endif()
 if(FIRMWARE_ENABLE_MODBUS_RTU AND NOT FIRMWARE_DRIVER_PACK STREQUAL "industrial")

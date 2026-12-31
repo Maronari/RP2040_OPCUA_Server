@@ -16,6 +16,13 @@ from verify_version_integrity import parse_authoritative_version
 
 CONTRACT = Path(__file__).resolve().parents[1] / "benchmarks/v0.5.2/measurement-contract.json"
 MAX_BYTES = 1024 * 1024
+TCP_CASES = ("off", "idle", "active", "one-silent", "all-silent", "restart", "link-loss")
+
+
+def tcp_matrix():
+    """Matched secure reference runs, independent of the frozen synthetic axes."""
+    return itertools.product((1, 4), range(1, 4), TCP_CASES)
+
 
 
 def read_json(path: Path) -> dict:
