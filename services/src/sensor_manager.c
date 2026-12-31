@@ -1041,7 +1041,7 @@ bool sensor_manager_activate_config(const device_profile_config_t *config,
 {
 #if FIRMWARE_ENABLE_MODBUS_RTU
     return sensor_manager_activate_mapped_config(config, candidate_revision,
-        config && config_profile_schema(config) == CONFIG_STORE_SCHEMA_VERSION_RTU ? &config->modbus_rtu : NULL);
+        config && config->modbus_rtu.baud ? &config->modbus_rtu : NULL);
 }
 
 bool sensor_manager_activate_mapped_config(const device_profile_config_t *config,

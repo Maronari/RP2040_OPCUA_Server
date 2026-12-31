@@ -47,7 +47,8 @@ def main():
         tcp = [*schedule[:-1], "-DFIRMWARE_ENABLE_MODBUS_TCP=1", "-Iport/lwip",
                "drivers/src/modbus_tcp.c", "drivers/src/modbus_tcp_channel_driver.c",
                "static/tests/modbus_tcp/schedule_test.c"]
-        for sources in (schedule, tcp, transaction):
+        combined = [*transaction, *tcp[len(schedule)-1:-1], "static/tests/modbus_tcp/no_io.c"]
+        for sources in (schedule, tcp, transaction, combined):
             subprocess.run([*common, *sources, "-o", str(exe)], cwd=root, check=True)
             subprocess.run([str(exe)], check=True, timeout=15)
 

@@ -494,7 +494,7 @@ static void append_profile_channels(config_json_writer_t *writer, const device_p
 #if FIRMWARE_ENABLE_MODBUS_RTU
 static void append_profile_rtu(config_json_writer_t *writer, const device_profile_config_t *config)
 {
-    if (config_profile_schema(config) == CONFIG_STORE_SCHEMA_VERSION_RTU)
+    if (config->modbus_rtu.baud)
     {
         const modbus_rtu_config_t *bus = &config->modbus_rtu;
         config_json_writer_append_format(writer,
@@ -515,6 +515,41 @@ static void append_profile_rtu(config_json_writer_t *writer, const device_profil
         }
         config_json_writer_append_raw(writer, "]}");
     }
+}
+#endif
+
+#if FIRMWARE_ENABLE_MODBUS_TCP
+static void append_profile_tcp(config_json_writer_t *writer, const device_profile_config_t *config)
+{
+    if (config_profile_schema(config) != CONFIG_STORE_SCHEMA_VERSION_TCP)
+        return;
+    const mb_config_t *tcp = &config->modbus_tcp;
+    config_json_writer_append_raw(writer, ",\"modbusTcp\":{\"endpoints\":[");
+    const char *separator = "";
+    for (unsigned i = 0; i < MB_PEERS; ++i)
+    {
+        const mb_device_t *e = &tcp->devices[i];
+        if (!e->port)
+            continue;
+        config_json_writer_append_format(writer,
+            "%s{\"index\":%u,\"ipv4\":\"%u.%u.%u.%u\",\"port\":%u,\"unit\":%u}",
+            separator, i, e->ip[0], e->ip[1], e->ip[2], e->ip[3], e->port, e->unit);
+        separator = ",";
+    }
+    config_json_writer_append_raw(writer, "],\"mappings\":[");
+    separator = "";
+    for (unsigned i = 0; i < MB_POINTS; ++i)
+    {
+        const mb_mapping_t *m = &tcp->points[i];
+        if (!m->function)
+            continue;
+        config_json_writer_append_format(writer,
+            "%s{\"index\":%u,\"endpoint\":%u,\"function\":%u,\"address\":%u,\"type\":%u,"
+            "\"width\":%u,\"byteOrder\":%u,\"wordOrder\":%u}",
+            separator, i, m->endpoint, m->function, m->address, m->type, m->width, m->byte_order, m->word_order);
+        separator = ",";
+    }
+    config_json_writer_append_raw(writer, "]}");
 }
 #endif
 
@@ -626,12 +661,15 @@ static bool config_export_service_write_profile_json(const device_profile_config
 #if FIRMWARE_ENABLE_MODBUS_RTU
     append_profile_rtu(&writer, config);
 #endif
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    append_profile_tcp(&writer, config);
+#endif
     config_json_writer_append_char(&writer, '}');
 
     return !writer.overflow;
 }
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 bool config_export_service_profile_fits(const device_profile_config_t *config)
 {
     /* Same escaped output and NUL bound as the OPC UA export buffer. */

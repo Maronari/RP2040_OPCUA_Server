@@ -18,6 +18,7 @@
  * compatibility node advertises the highest installed decoder. */
 #define CONFIG_STORE_SCHEMA_VERSION_CURRENT 1u
 #define CONFIG_STORE_SCHEMA_VERSION_RTU 2u
+#define CONFIG_STORE_SCHEMA_VERSION_TCP 3u
 #define CONFIG_PROFILE_EXPORT_CAPACITY 24576u
 
 /** @deprecated Prior name for `CONFIG_STORE_SCHEMA_VERSION_CURRENT`; kept as

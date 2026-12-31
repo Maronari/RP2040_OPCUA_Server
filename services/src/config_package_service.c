@@ -237,7 +237,7 @@ config_validate_service_result_t config_package_service_validate_imported(config
 config_package_commit_result_t config_package_service_commit(const device_profile_config_t *candidate,
                                                              uint32_t sequence)
 {
-    if (candidate == NULL || (sequence == 0u && config_profile_schema(candidate) == CONFIG_STORE_SCHEMA_VERSION_RTU))
+    if (candidate == NULL || (sequence == 0u && config_profile_schema(candidate) != CONFIG_STORE_SCHEMA_VERSION_CURRENT))
     {
         return CONFIG_PACKAGE_COMMIT_INVALID_ARGUMENT;
     }

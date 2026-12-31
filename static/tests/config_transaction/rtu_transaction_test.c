@@ -58,7 +58,7 @@ static void check_record(unsigned schema)
     config_store_record_info_t info;
     assert(config_store_get_active_info(&info));
     assert(info.schema_version == schema);
-    assert(info.payload_size == CONFIG_PROFILE_V1_BYTES + (schema == 2 ? 72 : 0));
+    assert(info.payload_size == CONFIG_PROFILE_V1_BYTES + (schema == 3 ? 152 : schema == 2 ? 72 : 0));
 }
 
 static void metadata_edits(void)
@@ -134,7 +134,7 @@ static void slot_edits(void)
 }
 
 static device_profile_config_t candidate;
-static const unsigned pages = (sizeof(candidate) + CONFIG_TXN_PAGE_SIZE_BYTES - 1) / CONFIG_TXN_PAGE_SIZE_BYTES + 2;
+static const unsigned pages = (CONFIG_PROFILE_V1_BYTES + 72 + CONFIG_TXN_PAGE_SIZE_BYTES - 1) / CONFIG_TXN_PAGE_SIZE_BYTES + 2;
 static uint32_t first_source, second_source, scaled_source;
 
 static void first_activation(void)
@@ -318,6 +318,50 @@ static void failed_restore(void)
     assert(!migrated && !memcmp(&candidate.modbus_rtu, &profile.modbus_rtu, sizeof(map)));
 }
 
+#if FIRMWARE_ENABLE_MODBUS_TCP
+void vTaskDelayUntil(TickType_t *t, TickType_t p) { (void)t; (void)p; assert(false); }
+mb_stop_t mb_transport_stop(mb_transport_t *t) { (void)t; return MB_STOPPED; }
+
+static void tcp_transaction(void)
+{
+    init_media(&medium);
+    assert(boot(&medium));
+    assert(sensor_manager_init());
+    candidate.channels[0].driver_id = 12;
+    memset(&candidate.modbus_rtu, 0, sizeof(candidate.modbus_rtu));
+    candidate.modbus_tcp.devices[0] = (mb_device_t){{192,168,10,20},502,255,0};
+    candidate.modbus_tcp.points[0] = (mb_mapping_t){100,0,3,0,1,0,0};
+    assert(config_service_replace_and_save(&candidate, true));
+    check_record(3);
+    const uint32_t original = config_service_history_source("point0");
+    assert(original && original != first_source);
+    candidate.channels[0].settings.sample_period_ms = 4000;
+    assert(config_service_replace_and_save(&candidate, true));
+    assert(config_service_history_source("point0") == original);
+    candidate.modbus_tcp.devices[0].unit = 7;
+    captured = 0;
+    capture = true;
+    assert(config_service_replace_and_save(&candidate, true));
+    capture = false;
+    assert(config_service_history_source("point0") != original);
+    assert(sensor_manager_activate_config(&profile, 1));
+    assert(captured > 0);
+    for (unsigned i = 0; i < captured; ++i)
+    {
+        assert(boot(&cuts[i]));
+        check_record(3);
+        assert(config_service_history_source("point0") == original);
+    }
+    assert(boot(&medium));
+    assert(config_service_history_source("point0") != original);
+    assert(sensor_manager_init());
+    assert(config_service_stage_clear_channel(0));
+    assert(config_service_apply());
+    check_record(1);
+    printf("TCP source isolation, downgrade and %u power cuts: PASS\n", captured);
+}
+#endif
+
 int main(void)
 {
     first_activation();
@@ -325,5 +369,8 @@ int main(void)
     recover_profile();
     failed_restore();
     printf("RTU activation, rollback and %u power cuts: PASS\n", captured);
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    tcp_transaction();
+#endif
     return 0;
 }

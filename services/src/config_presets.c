@@ -361,7 +361,10 @@ bool config_presets_build(uint8_t preset_id,
     }
 
     *out_config = *base;
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    memset(&out_config->modbus_tcp, 0, sizeof(out_config->modbus_tcp));
+#endif
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     memset(&out_config->modbus_rtu, 0, sizeof(out_config->modbus_rtu));
 #endif
     entry->populate_channels(out_config->channels);

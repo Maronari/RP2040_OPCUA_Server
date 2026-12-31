@@ -436,7 +436,9 @@ UA_StatusCode model_build_compatibility_info(UA_Server *server, UA_NodeId device
 {
     const UA_String firmware_profile = UA_STRING((char *)MODEL_FIRMWARE_DRIVER_PACK_NAME);
     UA_String hardware_revision;
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    const UA_UInt32 schema_version = CONFIG_STORE_SCHEMA_VERSION_TCP;
+#elif FIRMWARE_ENABLE_MODBUS_RTU
     const UA_UInt32 schema_version = CONFIG_STORE_SCHEMA_VERSION_RTU;
 #else
     const UA_UInt32 schema_version = CONFIG_STORE_SCHEMA_VERSION_CURRENT;

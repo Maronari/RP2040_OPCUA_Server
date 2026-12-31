@@ -129,6 +129,41 @@ static uint32_t mix_source(uint32_t hash, const void *data, size_t length)
     return hash;
 }
 
+static bool mapped_driver(unsigned driver)
+{
+    return driver == CONFIG_CHANNEL_DRIVER_MODBUS_RTU || driver == CONFIG_CHANNEL_DRIVER_MODBUS_TCP;
+}
+
+static uint32_t mapping_hash(const device_profile_config_t *cfg, const config_channel_definition_t *c)
+{
+    const unsigned k = c->source_index;
+    if (k >= MODBUS_RTU_POINTS)
+        return 0;
+    uint32_t hash = 2166136261u;
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    if (c->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_TCP)
+    {
+        const mb_mapping_t *m = &cfg->modbus_tcp.points[k];
+        if (m->endpoint >= MB_PEERS)
+            return 0;
+        hash = mix_source(hash, "TCP", 3);
+        hash = mix_source(hash, &cfg->modbus_tcp.devices[m->endpoint], sizeof(mb_device_t));
+        hash = mix_source(hash, &c->source_index, sizeof(c->source_index));
+        hash = mix_source(hash, m, sizeof(*m));
+    }
+    else
+#endif
+    {
+        const modbus_rtu_config_t *bus = &cfg->modbus_rtu;
+        hash = mix_source(hash, bus, offsetof(modbus_rtu_config_t, points));
+        hash = mix_source(hash, &c->source_index, sizeof(c->source_index));
+        hash = mix_source(hash, &bus->points[k], sizeof(bus->points[0]));
+    }
+    hash = mix_source(hash, &c->settings.scale, sizeof(c->settings.scale));
+    hash = mix_source(hash, &c->settings.offset, sizeof(c->settings.offset));
+    return hash ? hash : 1u;
+}
+
 /* Reconstruct from the committed profile, including on the first boot
  * after promotion. Hash only source fields, never padding or periods. */
 static uint32_t history_source_locked(const char *id)
@@ -137,16 +172,8 @@ static uint32_t history_source_locked(const char *id)
     for (size_t i = 0; i < PLATFORM_CHANNEL_LIMIT; ++i)
     {
         const config_channel_definition_t *c = &cfg->channels[i];
-        if (!c->in_use || c->driver_id != CONFIG_CHANNEL_DRIVER_MODBUS_RTU ||
-            c->source_index >= MODBUS_RTU_POINTS || strncmp(id, c->id, sizeof(c->id)))
-            continue;
-        const modbus_rtu_config_t *bus = &cfg->modbus_rtu;
-        uint32_t hash = mix_source(2166136261u, bus, offsetof(modbus_rtu_config_t, points));
-        hash = mix_source(hash, &c->source_index, sizeof(c->source_index));
-        hash = mix_source(hash, &bus->points[c->source_index], sizeof(bus->points[0]));
-        hash = mix_source(hash, &c->settings.scale, sizeof(c->settings.scale));
-        hash = mix_source(hash, &c->settings.offset, sizeof(c->settings.offset));
-        return hash ? hash : 1u;
+        if (c->in_use && mapped_driver(c->driver_id) && !strncmp(id, c->id, sizeof(c->id)))
+            return mapping_hash(cfg, c);
     }
     return 0;
 }
@@ -246,15 +273,8 @@ static void config_service_clear_stale_channel_state(const device_profile_config
         if (matched == NULL || matched->driver_id != prev_channel->driver_id ||
             matched->value_type != prev_channel->value_type
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
-            || (matched->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU &&
-                (matched->source_index != prev_channel->source_index ||
-                 matched->settings.scale != prev_channel->settings.scale ||
-                 matched->settings.offset != prev_channel->settings.offset ||
-                 memcmp(&new_config->modbus_rtu, &previous_config->modbus_rtu,
-                        offsetof(modbus_rtu_config_t, points)) ||
-                 memcmp(&new_config->modbus_rtu.points[matched->source_index],
-                        &previous_config->modbus_rtu.points[prev_channel->source_index],
-                        sizeof(modbus_rtu_mapping_t))))
+            || (mapped_driver(matched->driver_id) &&
+                mapping_hash(new_config, matched) != mapping_hash(previous_config, prev_channel))
 #endif
         )
         {
@@ -896,7 +916,7 @@ bool config_service_init(const device_profile_config_t *defaults)
     config_service_normalize(&g_staged_config);
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     g_acquisition_revision = g_running_revision;
-    if (g_running_config.modbus_rtu.baud &&
+    if (config_profile_schema(&g_running_config) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
         config_validate_service_validate_candidate(&g_running_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
         return false;
 #endif
@@ -1229,7 +1249,7 @@ bool config_service_set_asset_id(const char *value)
     memcpy(persisted_config.asset_id, value, value_length + 1u);
 
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
-    if (persisted_config.modbus_rtu.baud &&
+    if (config_profile_schema(&persisted_config) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
         config_validate_service_validate_candidate(&persisted_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
         return false;
 #endif
@@ -1404,31 +1424,50 @@ bool config_service_stage_copy_channel(size_t index, config_channel_definition_t
 }
 
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+static bool release_binding(device_profile_config_t *config, const config_channel_definition_t *old)
+{
+    const unsigned k = old->source_index;
+    if (k >= MODBUS_RTU_POINTS)
+        return false;
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    if (old->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_TCP)
+    {
+        mb_config_t *tcp = &config->modbus_tcp;
+        unsigned endpoint = tcp->points[k].endpoint;
+        if (endpoint >= MB_PEERS)
+            return false;
+        tcp->points[k] = (mb_mapping_t){0};
+        for (unsigned i = 0; i < MB_POINTS; ++i)
+            if (tcp->points[i].function && tcp->points[i].endpoint == endpoint)
+                return true;
+        tcp->devices[endpoint] = (mb_device_t){0};
+        return true;
+    }
+#endif
+    modbus_rtu_config_t *bus = &config->modbus_rtu;
+    memset(&bus->points[k], 0, sizeof(bus->points[0]));
+    for (unsigned i = 0; i < MODBUS_RTU_POINTS; ++i)
+        if (bus->points[i].slave)
+            return true;
+    memset(bus, 0, sizeof(*bus));
+    return true;
+}
+
 static bool edit_channel_slot(device_profile_config_t *config, size_t index,
                               const config_channel_definition_t *channel)
 {
     const config_channel_definition_t *old = &config->channels[index];
     /* A slot edit cannot create/rebind a mapping. A clear releases it. */
-    if (channel->in_use && channel->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU &&
+    if (channel->in_use && mapped_driver(channel->driver_id) &&
         (!old->in_use || old->driver_id != channel->driver_id ||
          old->source_index != channel->source_index))
         return false;
-    if (old->in_use && old->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU &&
-        (!channel->in_use || channel->driver_id != old->driver_id))
-    {
-        if (old->source_index >= MODBUS_RTU_POINTS)
-            return false;
-        modbus_rtu_config_t *bus = &config->modbus_rtu;
-        memset(&bus->points[old->source_index], 0, sizeof(bus->points[0]));
-        unsigned i = 0;
-        while (i < MODBUS_RTU_POINTS && !bus->points[i].slave)
-            ++i;
-        if (i == MODBUS_RTU_POINTS)
-            memset(bus, 0, sizeof(*bus));
-    }
+    if (old->in_use && mapped_driver(old->driver_id) &&
+        (!channel->in_use || channel->driver_id != old->driver_id) && !release_binding(config, old))
+        return false;
     const uint32_t old_flags = old->flags;
     config->channels[index] = *channel;
-    if (!channel->in_use || channel->driver_id != CONFIG_CHANNEL_DRIVER_MODBUS_RTU)
+    if (!channel->in_use || !mapped_driver(channel->driver_id))
         return true;
     config_channel_definition_t *edit = &config->channels[index];
     /* The legacy slot editor omits the type and flags when disabled. */
@@ -1465,10 +1504,10 @@ bool config_service_stage_set_channel(size_t index, const config_channel_definit
         return false;
     /* SetChannelConfig cannot supply the catalog type for a new local
      * slot. Resolve those defaults before validating the mixed profile. */
-    const bool resolve_defaults = channel->in_use && channel->driver_id != CONFIG_CHANNEL_DRIVER_MODBUS_RTU && !channel->flags;
+    const bool resolve_defaults = channel->in_use && !mapped_driver(channel->driver_id) && !channel->flags;
     if (resolve_defaults)
         config_service_normalize_channel(&updated_config.channels[index], index);
-    if (updated_config.modbus_rtu.baud &&
+    if (config_profile_schema(&updated_config) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
         config_validate_service_validate_candidate(&updated_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
         return false;
     if (!resolve_defaults)
@@ -1510,7 +1549,7 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
     }
 
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
-    if (config->modbus_rtu.baud &&
+    if (config_profile_schema(config) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
         config_validate_service_validate_candidate(config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
     {
         config_service_end_transaction();

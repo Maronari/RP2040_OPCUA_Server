@@ -337,3 +337,30 @@ and RTU failure cause across recovery. Zero denotes no prior event.
 slave at the last service pass. It is unavailable unless `has_good` is true.
 `backoff_ms` reports remaining transport backoff, excluding the wait for
 the next scheduled poll. Check individual channels for point quality.
+
+## Modbus TCP client (v0.7.1)
+
+Check SupportedDrivers for driver 12 (`modbus_tcp`) and schema maximum 3.
+Only installed adapters are available. Driver 11 stays RTU. A TCP slot
+uses an analog Double, sourceFlags 0 and sourceIndex 0–7. A disabled
+in-use slot still owns its mapping. The signed full profile contains
+`modbusRtu` only if RTU is present, followed by `modbusTcp` as shown in
+[the schema 3 example](releases/v0.7.1-t0-design.md#4-configuration-and-history).
+Use explicit IPv4, port and unit. Only FC03/04 reads are allowed.
+
+For example, migrate a schema 2 profile by keeping its RTU section,
+adding a slot with driverId 12, sourceIndex 0 and samplePeriodMs 2000,
+setting schemaVersion to 3 and appending the following member.
+
+```json
+"modbusTcp":{"endpoints":[{"index":0,"ipv4":"192.168.10.20","port":502,"unit":255}],
+"mappings":[{"index":0,"endpoint":0,"function":3,"address":100,"type":4,"width":2,"byteOrder":0,"wordOrder":0}]}
+```
+
+Sign the complete document with sign_config.py and stage the RP2CFG01
+package with stage_config.py --package. Use a new sequence for every
+attempt. A slot edit cannot create or redirect a mapping. Clearing
+the final TCP slot removes the TCP extension and restores schema 2
+with RTU or schema 1 without it. Before firmware downgrade verify both
+RUNNING and LAST_KNOWN_GOOD with the target decoder. Period changes
+preserve history. Endpoint, mapping or scaling changes start a new source.

@@ -16,7 +16,7 @@
  * a migration" from "this was already current" without decoding twice.
  *
  * Schema 1 always dispatches by the frozen prefix and prior layout sizes.
- * Its expansion clears any RTU tail. Schema 2 requires the full extended
+ * Its expansion clears both adapter tails. Schema 2 requires the full extended
  * profile and an installed RTU decoder. Validate mappings before use.
  */
 #ifndef SERVICES_CONFIG_COMPAT_H
