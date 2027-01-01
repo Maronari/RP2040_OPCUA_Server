@@ -13,9 +13,10 @@ maintenance.
 ## Scope and release discipline
 
 - Work only on the development target named at the top of the roadmap.
-  Follow `docs/releases/v0.7.1.md` for **v0.7.1 — Modbus TCP Channel Adapter**.
-  Use the released v0.7.0 tag (PR #28) at
-  `77a3aa4c83868fb87737739b2f4f2d12528db357` as the development baseline.
+  Follow `docs/releases/v0.7.2.md` for **v0.7.2 — Computed Channels and Edge Functions**.
+  Use the v0.7.1 tag (PR #29) at
+  `0bf6a797a0dbeb83353639f1768797f0cd8699a4` as the development baseline.
+  Retain v0.7.0 at `77a3aa4c83868fb87737739b2f4f2d12528db357`.
   Retain merged v0.6.2 at `ba7c71e02ef464607290eb554edbbee7f83a310b`,
   v0.6.1 at `0a395caae59e86d803e74a7f98911be2da294cdb` and historical
   v0.5.2 compatibility and benchmark comparisons.
@@ -185,7 +186,7 @@ For every feature:
 - Confirm affected behavior with an automated open62541/asyncua client and
   UaExpert when public OPC UA behavior is touched.
   Compare the public contract and exported NodeSet/inventory against the
-  v0.7.0 tag, merged v0.6.2 source, the v0.6.1 tag and the historical
+  v0.7.1 and v0.7.0 tags, merged v0.6.2 source, the v0.6.1 tag and the historical
   v0.5.2 source baseline
   (`2a0bcd8027b37e176e3264f739ee70cfb105e64b`) and
   document every intended addition.
@@ -222,20 +223,38 @@ configuration and audit behavior. Retain the exceptions recorded in
 - Require deterministic host/mock coverage of framing, scheduling,
   mappings, failure and recovery. Section 5.2 governs electrical qualification.
 
-## v0.7.1 transition
+## Retained v0.7.1 constraints
 
-- Start with T0 in the release plan. Preserve the results and exceptions in
+- Preserve the results and exceptions in
   `docs/releases/v0.7.0-verification.md` and
   `docs/releases/v0.7.0-fixes-verification.md`. The tag and successful
   signing run leave live clients, runtime measurements, physical power
   cuts, protection settings and section 5.2 qualification open.
-- Implement read-only Modbus TCP acquisition in the driver layer over
+- Preserve read-only Modbus TCP acquisition in the driver layer over
   existing lwIP/W5500 networking. Keep socket ownership explicit. Bound
   connections, partial I/O, deadlines, transaction matching, retry/backoff
   and work per pass. Reserve capacity for OPC UA and other network users.
 - Reuse RTU register conversion and normal channel semantics. Preserve
-  driver 11, schema 1 and 2 profiles, history source isolation and signed
+  drivers 11 and 12, schema 1, 2 and 3 profiles, history source isolation and signed
   apply/rollback. Keep TCP independently removable from firmware.
 - Verify offline-peer isolation, link loss and server restart without
   reboot, stale quality, diagnostics and health, mixed RTU/TCP operation
-  and benchmark load. Keep writes, server mode and computed channels out.
+  and benchmark load. Keep Modbus writes and server mode out.
+
+## v0.7.2 transition
+
+The owner authorized preparation on 2027-01-01. Start with T0 in
+`docs/releases/v0.7.2.md`. Preserve the evidence and exceptions in
+`docs/releases/v0.7.1-verification.md` and `docs/releases/v0.7.1-review.md`.
+
+- Use statically compiled read-only numeric operations. Never execute
+  uploaded expressions, scripts, bytecode or driver code.
+- Bound dependencies, evaluation order, window storage and work per pass.
+  Reject missing sources and cycles before activation. Account for both
+  working and candidate state during rollback. Preserve mixed polling.
+- Use coherent snapshots and propagate the worst input quality. Define
+  source time and fresh-sample identity explicitly. Prevent duplicate
+  window updates, stale results and publication across profile generations.
+- Keep ordinary NodeIds, history, alarms and access control. Preserve signed
+  import, reboot recovery and history isolation across dependency changes.
+  Verify disabled builds, allocation failures and runtime resource limits.

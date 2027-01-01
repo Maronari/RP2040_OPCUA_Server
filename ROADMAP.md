@@ -2,13 +2,17 @@
 
 > **Status:** authoritative implementation plan for Codex and human contributors.
 >
-> **Development baseline:** released `v0.7.0` (PR #28) at
-> `77a3aa4c83868fb87737739b2f4f2d12528db357`. The local and origin tags
+> **Development baseline:** tagged `v0.7.1` (PR #29) at
+> `0bf6a797a0dbeb83353639f1768797f0cd8699a4`. The local and origin tags
 > resolve to this merge. Retain the earlier comparisons below, including
 > `v0.5.2` source `2a0bcd8027b37e176e3264f739ee70cfb105e64b` and benchmarks.
 >
-> **Current development target:** `v0.7.1` — Modbus TCP Channel Adapter.
-> Implementation plan: [docs/releases/v0.7.1.md](docs/releases/v0.7.1.md).
+> **Current development target:** `v0.7.2` — Computed Channels and Edge Functions.
+> Implementation plan: [docs/releases/v0.7.2.md](docs/releases/v0.7.2.md).
+>
+> **Transition (2027-01-01):** preserve v0.7.1 TCP, RTU, signed profile
+> compatibility and history isolation. Carry forward the open verification
+> items in the v0.7.1 section below.
 >
 > **Transition (2026-12-31):** preserve the v0.7.0 RTU and Flash history
 > behavior and the open checks recorded in the v0.7.0 section below.
@@ -868,19 +872,36 @@ The platform has a transport-independent Modbus RTU channel adapter. Real isolat
 
 Reuse the Modbus mapping model for Ethernet field devices.
 
+### Release evidence (2027-01-01)
+
+PR #29 merged at `0bf6a797a0dbeb83353639f1768797f0cd8699a4`, tagged
+`v0.7.1`. [PR CI](https://github.com/Maronari/RP2040_OPCUA_Server/actions/runs/53054226036)
+and [main CI](https://github.com/Maronari/RP2040_OPCUA_Server/actions/runs/53119140049)
+passed. The [tag run](https://github.com/Maronari/RP2040_OPCUA_Server/actions/runs/53119161486)
+passed all 12 build and test jobs and the protection and ancestry check.
+At transition, OTA signing awaited environment approval. The input archive
+and compiled public key were verified separately.
+
+Checked items below reflect [T6 evidence](docs/releases/v0.7.1-verification.md)
+and [two reviews](docs/releases/v0.7.1-review.md). Offline isolation and
+restart passed in mock and local loopback tests, including simulated link
+events. Physical W5500 link loss, loaded secure sessions, MQTT, the 42 live
+benchmark cases, runtime memory, stack margins, client/NodeSet comparisons,
+UaExpert, power cuts and section 5.2 qualification remain open.
+
 ### Required implementation
 
-- [ ] Add Modbus TCP client connections with bounded per-device state.
-- [ ] Reuse the RTU register/data-type mapping schema where protocol-independent.
-- [ ] Add connection timeout, retry/backoff, transaction-ID handling and stale-quality policy.
+- [x] Add Modbus TCP client connections with bounded per-device state.
+- [x] Reuse the RTU register/data-type mapping schema where protocol-independent.
+- [x] Add connection timeout, retry/backoff, transaction-ID handling and stale-quality policy.
 - [ ] Prevent Modbus TCP polling from starving OPC UA/lwIP traffic.
-- [ ] Add per-device diagnostics and health contribution.
+- [x] Add per-device diagnostics and health contribution.
 
 ### Tests and acceptance
 
-- [ ] Multiple slaves with one offline device do not block healthy devices.
-- [ ] Link flap and server restart recover without reboot.
-- [ ] Polling load is included in benchmark profiles.
+- [x] Multiple slaves with one offline device do not block healthy devices.
+- [x] Link flap and server restart recover without reboot.
+- [x] Polling load is included in benchmark profiles.
 
 ### Result after release
 
@@ -1135,7 +1156,7 @@ Codex must not implement the following before a roadmap revision assigns an exac
 
 ## 8. Immediate next action
 
-Start [v0.7.1 T0](docs/releases/v0.7.1.md#t0--freeze-the-contract-and-budgets)
-from the released v0.7.0 baseline. Establish lwIP and memory headroom,
-healthy-channel service bounds and signed profile compatibility before
-coding. Keep RTU operational and electrical qualification under section 5.2.
+Start [v0.7.2 T0](docs/releases/v0.7.2.md#t0--freeze-semantics-and-budgets)
+from the tagged v0.7.1 baseline. Establish graph, time, quality, window
+and rollback limits before coding. Preserve existing channel identities,
+signed profiles and mixed Modbus operation.
