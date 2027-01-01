@@ -1,4 +1,7 @@
 set(TARGET_NAME device_profile_basic)
+if(MODBUS_TCP_REFERENCE_TEST)
+    set(TARGET_NAME modbus_tcp_reference_test)
+endif()
 set(TARGET_NAME_DIAGNOSTIC device_profile_basic_w5x00_diag)
 set(DEVICE_PROFILE_FW_REVISION ${RP2_FIRMWARE_VERSION})
 string(TIMESTAMP DEVICE_PROFILE_BUILD_TIME "%Y-%m-%dT%H:%M:%SZ" UTC)
@@ -38,7 +41,7 @@ add_custom_target(${DEVICE_PROFILE_TARGET_NAME}_config_export
         -DFW_REVISION=${DEVICE_PROFILE_FW_REVISION}
         -DBUILD_TIME=${DEVICE_PROFILE_BUILD_TIME}
         -DGIT_HASH=${DEVICE_PROFILE_GIT_HASH}
-        -DHW_REVISION=${PICO_BOARD}/${WIZNET_CHIP}
+        -DHW_REVISION=${PROFILE_HARDWARE_ID}
         -DBENCHMARK_PROFILE=${FIRMWARE_BENCHMARK_PROFILE}
         -DBENCHMARK_CHANNELS=${FIRMWARE_BENCHMARK_CHANNELS}
         -DBENCHMARK_RATE_HZ=${FIRMWARE_BENCHMARK_RATE_HZ}
@@ -165,7 +168,7 @@ function(add_device_profile_target target_name use_ota_linker)
 
     # Keep full DWARF in both industrial RTU application ELFs within the
     # artifact budget. GNU ld compresses only non-loadable debug sections.
-    if(FIRMWARE_ENABLE_MODBUS_RTU AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    if((FIRMWARE_ENABLE_MODBUS_RTU OR FIRMWARE_ENABLE_MODBUS_TCP) AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
         target_link_options(${target_name} PRIVATE "LINKER:--compress-debug-sections=zlib")
     endif()
 
@@ -190,7 +193,7 @@ function(add_device_profile_target target_name use_ota_linker)
             PICO_STDIO_USB_STDOUT_TIMEOUT_US=500000
             PICO_STDIO_USB_ENABLE_RESET_VIA_VENDOR_INTERFACE=$<BOOL:${OTA_BOOT_POLICY_TEST_PROVIDER}>
             PICO_STDIO_USB_ENABLE_RESET_VIA_BAUD_RATE=0
-            DEVICE_PROFILE_HW_REVISION=\"${PICO_BOARD}/${WIZNET_CHIP}\"
+            DEVICE_PROFILE_HW_REVISION=\"${PROFILE_HARDWARE_ID}\"
             DEVICE_PROFILE_FW_REVISION=\"${DEVICE_PROFILE_FW_REVISION}\"
             DEVICE_PROFILE_BUILD_TIME=\"${DEVICE_PROFILE_BUILD_TIME}\"
             DEVICE_PROFILE_GIT_HASH=\"${DEVICE_PROFILE_GIT_HASH}\"

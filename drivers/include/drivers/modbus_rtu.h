@@ -1,9 +1,10 @@
 #ifndef DRIVERS_MODBUS_RTU_H
 #define DRIVERS_MODBUS_RTU_H
 
+#include "drivers/modbus_registers.h"
 #include "drivers/uart_transport.h"
 
-#define MODBUS_RTU_MAX_REGISTERS 16u
+#define MODBUS_RTU_MAX_REGISTERS MODBUS_MAX_REGISTERS
 #define MODBUS_RTU_REPLY_BYTES (5u + 2u * MODBUS_RTU_MAX_REGISTERS)
 
 typedef enum
@@ -15,7 +16,8 @@ typedef enum
 
 typedef enum
 {
-    RTU_U16 = 0, RTU_I16 = 1, RTU_U32 = 2, RTU_I32 = 3, RTU_F32 = 4
+    RTU_U16 = MODBUS_U16, RTU_I16 = MODBUS_I16, RTU_U32 = MODBUS_U32,
+    RTU_I32 = MODBUS_I32, RTU_F32 = MODBUS_F32
 } modbus_rtu_type_t;
 
 typedef struct
@@ -24,13 +26,7 @@ typedef struct
     uint16_t address, count;
 } modbus_rtu_request_t;
 
-/* Address is absolute. Order 0 is high first, 1 low first. */
-typedef struct
-{
-    uint16_t address;
-    uint8_t type, width, byte_order, word_order;
-    double scale, offset;
-} modbus_rtu_point_t;
+typedef modbus_register_point_t modbus_rtu_point_t;
 
 /* One instance per exclusively owned bus. Caller storage, no allocation.
  * The copied handle's vtable and context must outlive the master. Only

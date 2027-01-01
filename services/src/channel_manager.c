@@ -330,16 +330,27 @@ bool channel_manager_reset(void)
     return may_reset;
 }
 
+static bool copy_slot_metadata(channel_manager_slot_t *slot, const telemetry_channel_t *channel)
+{
+    return copy_string(slot->id, sizeof(slot->id), channel->metadata.id) &&
+        copy_string(slot->name, sizeof(slot->name), channel->metadata.name) &&
+        copy_optional_string(slot->description, sizeof(slot->description), channel->metadata.description) &&
+        copy_optional_string(slot->unit, sizeof(slot->unit), channel->metadata.unit);
+}
+
+static bool valid_registration(const telemetry_channel_t *channel)
+{
+    return channel && channel->metadata.id && channel->metadata.name &&
+           channel->metadata.id[0] && channel->metadata.name[0] && g_slots;
+}
+
 bool channel_manager_register(const telemetry_channel_t *channel,
                               channel_manager_handle_t *out_handle)
 {
     size_t free_index = PLATFORM_CHANNEL_LIMIT;
 
-    if (channel == NULL || channel->metadata.id == NULL || channel->metadata.name == NULL ||
-        channel->metadata.id[0] == '\0' || channel->metadata.name[0] == '\0' || g_slots == NULL)
-    {
+    if (!valid_registration(channel))
         return false;
-    }
 
     taskENTER_CRITICAL();
     if (g_count >= PLATFORM_CHANNEL_LIMIT || find_slot_by_id_locked(channel->metadata.id, NULL))
@@ -355,11 +366,12 @@ bool channel_manager_register(const telemetry_channel_t *channel,
             break;
         }
     }
-    if (free_index == PLATFORM_CHANNEL_LIMIT ||
-        !copy_string(g_slots[free_index].id, sizeof(g_slots[free_index].id), channel->metadata.id) ||
-        !copy_string(g_slots[free_index].name, sizeof(g_slots[free_index].name), channel->metadata.name) ||
-        !copy_optional_string(g_slots[free_index].description, sizeof(g_slots[free_index].description), channel->metadata.description) ||
-        !copy_optional_string(g_slots[free_index].unit, sizeof(g_slots[free_index].unit), channel->metadata.unit))
+    if (free_index == PLATFORM_CHANNEL_LIMIT)
+    {
+        taskEXIT_CRITICAL();
+        return false;
+    }
+    if (!copy_slot_metadata(&g_slots[free_index], channel))
     {
         memset(&g_slots[free_index], 0, sizeof(g_slots[free_index]));
         taskEXIT_CRITICAL();
@@ -373,7 +385,7 @@ bool channel_manager_register(const telemetry_channel_t *channel,
     g_slots[free_index].channel.metadata.unit = g_slots[free_index].unit;
     g_slots[free_index].channel.runtime.source_timestamp_unix_us = TELEMETRY_CHANNEL_SOURCE_TIMESTAMP_INVALID;
     g_slots[free_index].channel.runtime.quality = SERVICE_QUALITY_UNCERTAIN;
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     if (channel->driver && channel->driver->asynchronous)
         g_slots[free_index].channel.runtime.quality = SERVICE_QUALITY_BAD;
 #endif
@@ -441,7 +453,7 @@ bool channel_manager_update_settings(const char *id, const telemetry_channel_set
     }
     taskENTER_CRITICAL();
     found = find_slot_by_id_locked(id, &index);
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     /* A changed schedule must go through bank preparation and handover. */
     if (found && g_slots[index].channel.driver && g_slots[index].channel.driver->asynchronous)
         found = false;
@@ -457,6 +469,29 @@ bool channel_manager_update_settings(const char *id, const telemetry_channel_set
     }
     taskEXIT_CRITICAL();
     return found;
+}
+
+static channel_manager_write_result_t check_write_access(const telemetry_channel_t *channel,
+                                                         telemetry_channel_value_type_t type)
+{
+    if (!channel->settings.enabled ||
+        (channel->metadata.flags & TELEMETRY_CHANNEL_FLAG_ENABLED) == 0u)
+    {
+        return CHANNEL_MANAGER_WRITE_RESULT_DISABLED;
+    }
+    if ((channel->metadata.flags & TELEMETRY_CHANNEL_FLAG_WRITABLE) == 0u)
+    {
+        return CHANNEL_MANAGER_WRITE_RESULT_READ_ONLY;
+    }
+    if (channel->metadata.value_type != type)
+    {
+        return CHANNEL_MANAGER_WRITE_RESULT_TYPE_MISMATCH;
+    }
+    if (channel->driver == NULL || channel->driver->write == NULL)
+    {
+        return CHANNEL_MANAGER_WRITE_RESULT_UNSUPPORTED;
+    }
+    return CHANNEL_MANAGER_WRITE_RESULT_OK;
 }
 
 channel_manager_write_result_t channel_manager_write_value(const char *id,
@@ -487,28 +522,10 @@ channel_manager_write_result_t channel_manager_write_value(const char *id,
         taskEXIT_CRITICAL();
         return CHANNEL_MANAGER_WRITE_RESULT_NOT_FOUND;
     }
-    if (!g_slots[index].channel.settings.enabled ||
-        (g_slots[index].channel.metadata.flags & TELEMETRY_CHANNEL_FLAG_ENABLED) == 0u)
-    {
-        taskEXIT_CRITICAL();
-        return CHANNEL_MANAGER_WRITE_RESULT_DISABLED;
-    }
-    if ((g_slots[index].channel.metadata.flags & TELEMETRY_CHANNEL_FLAG_WRITABLE) == 0u)
-    {
-        taskEXIT_CRITICAL();
-        return CHANNEL_MANAGER_WRITE_RESULT_READ_ONLY;
-    }
-    if (g_slots[index].channel.metadata.value_type != type)
-    {
-        taskEXIT_CRITICAL();
-        return CHANNEL_MANAGER_WRITE_RESULT_TYPE_MISMATCH;
-    }
-    if (g_slots[index].channel.driver == NULL || g_slots[index].channel.driver->write == NULL)
-    {
-        taskEXIT_CRITICAL();
-        return CHANNEL_MANAGER_WRITE_RESULT_UNSUPPORTED;
-    }
+    result = check_write_access(&g_slots[index].channel, type);
     taskEXIT_CRITICAL();
+    if (result != CHANNEL_MANAGER_WRITE_RESULT_OK)
+        return result;
 
     if (!channel_manager_acquire_driver_operation(index, &operation))
     {
@@ -517,12 +534,7 @@ channel_manager_write_result_t channel_manager_write_value(const char *id,
     /* The settings/type checks above may have raced a reconfiguration.  Do
      * not invoke a driver with a lease that no longer describes this request. */
     if (!strings_equal(operation.snapshot.channel.metadata.id, id) ||
-        !operation.snapshot.channel.settings.enabled ||
-        (operation.snapshot.channel.metadata.flags &
-         (TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_WRITABLE)) !=
-            (TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_WRITABLE) ||
-        operation.snapshot.channel.metadata.value_type != type ||
-        operation.snapshot.channel.driver == NULL || operation.snapshot.channel.driver->write == NULL)
+        check_write_access(&operation.snapshot.channel, type) != CHANNEL_MANAGER_WRITE_RESULT_OK)
     {
         channel_manager_release_driver_operation(&operation);
         return CHANNEL_MANAGER_WRITE_RESULT_STALE;
@@ -653,7 +665,7 @@ static bool matches_poll(const telemetry_channel_t *channel, const void *async_c
 {
     if (!channel->settings.enabled || !channel->driver || !channel->driver->read)
         return false;
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     return channel->driver->asynchronous == (async_context != NULL) &&
            (!async_context || channel->driver_context == async_context);
 #else
@@ -710,7 +722,7 @@ static bool poll_matching(uint32_t now_ms, channel_manager_sample_observer_t obs
             channel_manager_release_driver_operation(&operation);
             continue;
         }
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
         if (result == TELEMETRY_DRIVER_RESULT_STALE)
         {
             operation.snapshot.channel.runtime.quality = SERVICE_QUALITY_UNCERTAIN;
@@ -747,7 +759,7 @@ bool channel_manager_poll_all_observed(uint32_t now_ms, channel_manager_sample_o
     return poll_matching(now_ms, observer, NULL);
 }
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 bool channel_manager_poll_async(void *context, uint32_t now_ms, channel_manager_sample_observer_t observer)
 {
     return context && poll_matching(now_ms, observer, context);

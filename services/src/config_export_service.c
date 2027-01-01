@@ -32,6 +32,7 @@
 #include "services/config_service.h"
 #include "services/config_store_service.h"
 #include "services/config_validate_service.h"
+#include "services/driver_catalog.h"
 
 /**
  * @brief Bounded, allocation-free streaming JSON writer state.
@@ -198,6 +199,41 @@ static void config_json_writer_append_format(config_json_writer_t *writer, const
     writer->length += (size_t)written;
 }
 
+static void append_escaped_char(config_json_writer_t *writer, char ch)
+{
+    switch (ch)
+    {
+    case '\\':
+        config_json_writer_append_raw(writer, "\\\\");
+        break;
+    case '\"':
+        config_json_writer_append_raw(writer, "\\\"");
+        break;
+    case '\b':
+        config_json_writer_append_raw(writer, "\\b");
+        break;
+    case '\f':
+        config_json_writer_append_raw(writer, "\\f");
+        break;
+    case '\n':
+        config_json_writer_append_raw(writer, "\\n");
+        break;
+    case '\r':
+        config_json_writer_append_raw(writer, "\\r");
+        break;
+    case '\t':
+        config_json_writer_append_raw(writer, "\\t");
+        break;
+    default:
+        if ((unsigned char)ch < 0x20)
+            writer->overflow = true;
+        else
+            config_json_writer_append_char(writer, ch);
+        break;
+    }
+
+}
+
 /**
  * @brief Appends @p text as a JSON string literal, escaping `\`, `"`, `\n`,
  * `\r`, `\t`.
@@ -230,37 +266,7 @@ static void config_json_writer_append_quoted(config_json_writer_t *writer,
     config_json_writer_append_char(writer, '\"');
     while (index < text_capacity && cursor[index] != '\0' && !writer->overflow)
     {
-        switch (cursor[index])
-        {
-        case '\\':
-            config_json_writer_append_raw(writer, "\\\\");
-            break;
-        case '\"':
-            config_json_writer_append_raw(writer, "\\\"");
-            break;
-        case '\b':
-            config_json_writer_append_raw(writer, "\\b");
-            break;
-        case '\f':
-            config_json_writer_append_raw(writer, "\\f");
-            break;
-        case '\n':
-            config_json_writer_append_raw(writer, "\\n");
-            break;
-        case '\r':
-            config_json_writer_append_raw(writer, "\\r");
-            break;
-        case '\t':
-            config_json_writer_append_raw(writer, "\\t");
-            break;
-        default:
-            if ((unsigned char)cursor[index] < 0x20)
-                writer->overflow = true;
-            else
-                config_json_writer_append_char(writer, cursor[index]);
-            break;
-        }
-
+        append_escaped_char(writer, cursor[index]);
         index++;
     }
     if (index == text_capacity)
@@ -377,10 +383,10 @@ static void config_json_writer_append_mac(config_json_writer_t *writer, const ui
                                      (unsigned)mac[5]);
 }
 
-bool config_export_service_write_slot_json(size_t index, const config_channel_definition_t *channel,
-                                           const char *driver, char *buffer, size_t capacity)
+static bool format_slot_json(size_t index, const config_channel_definition_t *channel,
+                             const char *driver, char *buffer, size_t capacity)
 {
-    if (!channel || !driver || !buffer || !capacity)
+    if (!channel || !driver || !capacity)
         return false;
     config_json_writer_t writer;
     config_json_writer_init(&writer, buffer, capacity);
@@ -407,6 +413,12 @@ bool config_export_service_write_slot_json(size_t index, const config_channel_de
     config_json_writer_append_double(&writer, channel->settings.critical_threshold);
     config_json_writer_append_char(&writer, '}');
     return !writer.overflow;
+}
+
+bool config_export_service_write_slot_json(size_t index, const config_channel_definition_t *channel,
+                                           const char *driver, char *buffer, size_t capacity)
+{
+    return buffer && format_slot_json(index, channel, driver, buffer, capacity);
 }
 
 static void append_profile_network(config_json_writer_t *writer, const device_profile_config_t *config)
@@ -494,7 +506,7 @@ static void append_profile_channels(config_json_writer_t *writer, const device_p
 #if FIRMWARE_ENABLE_MODBUS_RTU
 static void append_profile_rtu(config_json_writer_t *writer, const device_profile_config_t *config)
 {
-    if (config_profile_schema(config) == CONFIG_STORE_SCHEMA_VERSION_RTU)
+    if (config->modbus_rtu.baud)
     {
         const modbus_rtu_config_t *bus = &config->modbus_rtu;
         config_json_writer_append_format(writer,
@@ -515,6 +527,41 @@ static void append_profile_rtu(config_json_writer_t *writer, const device_profil
         }
         config_json_writer_append_raw(writer, "]}");
     }
+}
+#endif
+
+#if FIRMWARE_ENABLE_MODBUS_TCP
+static void append_profile_tcp(config_json_writer_t *writer, const device_profile_config_t *config)
+{
+    if (config_profile_schema(config) != CONFIG_STORE_SCHEMA_VERSION_TCP)
+        return;
+    const mb_config_t *tcp = &config->modbus_tcp;
+    config_json_writer_append_raw(writer, ",\"modbusTcp\":{\"endpoints\":[");
+    const char *separator = "";
+    for (unsigned i = 0; i < MB_PEERS; ++i)
+    {
+        const mb_device_t *e = &tcp->devices[i];
+        if (!e->port)
+            continue;
+        config_json_writer_append_format(writer,
+            "%s{\"index\":%u,\"ipv4\":\"%u.%u.%u.%u\",\"port\":%u,\"unit\":%u}",
+            separator, i, e->ip[0], e->ip[1], e->ip[2], e->ip[3], e->port, e->unit);
+        separator = ",";
+    }
+    config_json_writer_append_raw(writer, "],\"mappings\":[");
+    separator = "";
+    for (unsigned i = 0; i < MB_POINTS; ++i)
+    {
+        const mb_mapping_t *m = &tcp->points[i];
+        if (!m->function)
+            continue;
+        config_json_writer_append_format(writer,
+            "%s{\"index\":%u,\"endpoint\":%u,\"function\":%u,\"address\":%u,\"type\":%u,"
+            "\"width\":%u,\"byteOrder\":%u,\"wordOrder\":%u}",
+            separator, i, m->endpoint, m->function, m->address, m->type, m->width, m->byte_order, m->word_order);
+        separator = ",";
+    }
+    config_json_writer_append_raw(writer, "]}");
 }
 #endif
 
@@ -626,16 +673,37 @@ static bool config_export_service_write_profile_json(const device_profile_config
 #if FIRMWARE_ENABLE_MODBUS_RTU
     append_profile_rtu(&writer, config);
 #endif
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    append_profile_tcp(&writer, config);
+#endif
     config_json_writer_append_char(&writer, '}');
 
     return !writer.overflow;
 }
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+bool config_export_service_slots_fit(const device_profile_config_t *config)
+{
+    if (!config)
+        return false;
+    /* Count the exact escaped GetChannelConfig output, including its NUL.
+     * A profile can fit ExportConfig while one slot exceeds its own limit. */
+    for (size_t i = 0; i < PLATFORM_CHANNEL_LIMIT; ++i)
+    {
+        const config_channel_definition_t *channel = &config->channels[i];
+        if (!channel->in_use)
+            continue;
+        const driver_catalog_entry_t *driver = driver_catalog_get_by_id(channel->driver_id);
+        if (!driver || !format_slot_json(i, channel, driver->name, NULL, 512u))
+            return false;
+    }
+    return true;
+}
+
 bool config_export_service_profile_fits(const device_profile_config_t *config)
 {
     /* Same escaped output and NUL bound as the OPC UA export buffer. */
-    return config_export_service_write_profile_json(config, NULL, CONFIG_PROFILE_EXPORT_CAPACITY);
+    return config && config_export_service_write_profile_json(config, NULL, CONFIG_PROFILE_EXPORT_CAPACITY);
 }
 #endif
 
@@ -647,6 +715,11 @@ bool config_export_service_write_running_json(char *buffer, size_t buffer_size)
 bool config_export_service_write_staged_json(char *buffer, size_t buffer_size)
 {
     return buffer && config_export_service_write_profile_json(config_service_get_staged(), buffer, buffer_size);
+}
+
+static const char *json_boolean(bool value)
+{
+    return value ? "true" : "false";
 }
 
 bool config_export_service_write_state_json(char *buffer, size_t buffer_size, bool reboot_required)
@@ -671,16 +744,16 @@ bool config_export_service_write_state_json(char *buffer, size_t buffer_size, bo
                            "{\"runningRevision\":%u,\"stagedRevision\":%u,\"rebootRequired\":%s,\"stagedDiffers\":%s,\"persistedActive\":false,\"importSessionActive\":%s,\"importExpectedSize\":%u,\"importExpectedCrc32\":\"0x%08lx\",\"importSchemaVersion\":%u,\"importBytesWritten\":%u,\"importRemainingBytes\":%u,\"importPayloadComplete\":%s,\"importPayloadCrc32Matches\":%s,\"importLastResult\":\"%s\",\"importMaxChunkBytes\":%u}",
                            (unsigned)running_revision,
                            (unsigned)staged_revision,
-                           reboot_required ? "true" : "false",
-                           running_revision != staged_revision ? "true" : "false",
-                           import_status.session_active ? "true" : "false",
+                           json_boolean(reboot_required),
+                           json_boolean(running_revision != staged_revision),
+                           json_boolean(import_status.session_active),
                            (unsigned)import_status.expected_payload_size,
                            (unsigned long)import_status.expected_payload_crc32,
                            (unsigned)import_status.schema_version,
                            (unsigned)import_status.bytes_written,
                            (unsigned)import_status.remaining_bytes,
-                           import_status.payload_complete ? "true" : "false",
-                           import_status.payload_crc32_matches ? "true" : "false",
+                           json_boolean(import_status.payload_complete),
+                           json_boolean(import_status.payload_crc32_matches),
                            config_import_service_result_to_string(import_status.last_result),
                            (unsigned)CONFIG_IMPORT_SERVICE_MAX_CHUNK_BYTES);
         return written > 0 && (size_t)written < buffer_size;
@@ -691,22 +764,22 @@ bool config_export_service_write_state_json(char *buffer, size_t buffer_size, bo
                        "{\"runningRevision\":%u,\"stagedRevision\":%u,\"rebootRequired\":%s,\"stagedDiffers\":%s,\"persistedActive\":true,\"activeSlot\":%u,\"generation\":%u,\"payloadFormat\":%u,\"schemaVersion\":%u,\"payloadSize\":%u,\"payloadCrc32\":\"0x%08lx\",\"importSessionActive\":%s,\"importExpectedSize\":%u,\"importExpectedCrc32\":\"0x%08lx\",\"importSchemaVersion\":%u,\"importBytesWritten\":%u,\"importRemainingBytes\":%u,\"importPayloadComplete\":%s,\"importPayloadCrc32Matches\":%s,\"importLastResult\":\"%s\",\"importMaxChunkBytes\":%u}",
                        (unsigned)running_revision,
                        (unsigned)staged_revision,
-                       reboot_required ? "true" : "false",
-                       running_revision != staged_revision ? "true" : "false",
+                       json_boolean(reboot_required),
+                       json_boolean(running_revision != staged_revision),
                        (unsigned)info.slot_index,
                        (unsigned)info.generation,
                        (unsigned)info.payload_format,
                        (unsigned)info.schema_version,
                        (unsigned)info.payload_size,
                        (unsigned long)info.payload_crc32,
-                       import_status.session_active ? "true" : "false",
+                       json_boolean(import_status.session_active),
                        (unsigned)import_status.expected_payload_size,
                        (unsigned long)import_status.expected_payload_crc32,
                        (unsigned)import_status.schema_version,
                        (unsigned)import_status.bytes_written,
                        (unsigned)import_status.remaining_bytes,
-                       import_status.payload_complete ? "true" : "false",
-                       import_status.payload_crc32_matches ? "true" : "false",
+                       json_boolean(import_status.payload_complete),
+                       json_boolean(import_status.payload_crc32_matches),
                        config_import_service_result_to_string(import_status.last_result),
                        (unsigned)CONFIG_IMPORT_SERVICE_MAX_CHUNK_BYTES);
     return written > 0 && (size_t)written < buffer_size;

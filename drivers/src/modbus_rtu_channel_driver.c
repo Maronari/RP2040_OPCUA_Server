@@ -2,7 +2,6 @@
  * allocation, driver lease or registry pointer in the scheduler. */
 #include "drivers/modbus_rtu_channel_driver.h"
 #include "services/platform_limits.h"
-#include <math.h>
 #include <string.h>
 
 _Static_assert(sizeof(modbus_rtu_schedule_t) <= 512u, "RTU schedule budget");
@@ -20,24 +19,19 @@ bool modbus_rtu_valid_bus(const modbus_rtu_config_t *config)
            config->parity <= 2 && config->stops == (config->parity ? 1 : 2);
 }
 
-static bool valid_mapping(const modbus_rtu_mapping_t *p)
+static bool valid_mapping(const modbus_rtu_mapping_t *p, const telemetry_channel_settings_t *v)
 {
-    return p && p->slave && p->slave <= 247 && (p->function == 3 || p->function == 4) &&
-           p->type <= RTU_F32 && p->width == (p->type <= RTU_I16 ? 1 : 2) &&
-           (uint32_t)p->address + p->width <= 65536u && p->word_order < p->width &&
-           p->byte_order <= 1;
-}
-
-static bool valid_settings(const telemetry_channel_settings_t *v)
-{
-    return v && isfinite(v->scale) && v->scale != 0 && isfinite(v->offset) &&
-           v->sample_period_ms >= 2000 && v->sample_period_ms <= 60000 && v->sample_period_ms % 10 == 0;
+    if (!p || !v || !p->slave || p->slave > 247 || !modbus_period_valid(v->sample_period_ms))
+        return false;
+    const modbus_register_point_t point = {p->address, p->type, p->width, p->byte_order,
+                                           p->word_order, v->scale, v->offset};
+    return modbus_read_valid(p->function, p->address, p->width) && modbus_point_valid(&point);
 }
 
 bool modbus_rtu_valid_point(const modbus_rtu_mapping_t *p, const telemetry_channel_settings_t *v,
                             unsigned kind, unsigned value_type, uint32_t flags, unsigned source_flags)
 {
-    return valid_mapping(p) && valid_settings(v) &&
+    return valid_mapping(p, v) &&
            v->enabled == ((flags & TELEMETRY_CHANNEL_FLAG_ENABLED) != 0) &&
            kind == TELEMETRY_CHANNEL_KIND_ANALOG &&
            value_type == TELEMETRY_CHANNEL_VALUE_DOUBLE &&

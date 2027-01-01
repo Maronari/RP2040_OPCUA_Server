@@ -1,18 +1,12 @@
 /* Bounded FC03/FC04 master. Only the transport owns UART and direction. */
 #include "drivers/modbus_rtu.h"
 
-#include <float.h>
-#include <math.h>
-#include <string.h>
-
 #define IDLE_LIMIT_US 10000u
 #define TX_LIMIT_US 15000u
 #define RESPONSE_LIMIT_US 125000u
 #define QUARANTINE_US 30000u
 #define RX_BUDGET 64u
 
-_Static_assert(sizeof(float) == 4 && FLT_RADIX == 2 && FLT_MANT_DIG == 24 &&
-               FLT_MAX_EXP == 128, "Modbus float requires binary32");
 _Static_assert(sizeof(modbus_rtu_t) <= 128u, "RTU master storage budget");
 
 static uint16_t crc16(const uint8_t *bytes, size_t count)
@@ -51,8 +45,7 @@ bool modbus_rtu_init(modbus_rtu_t *m, const uart_bus_t *bus, uint32_t baud)
 modbus_rtu_result_t modbus_rtu_begin(modbus_rtu_t *m, const modbus_rtu_request_t *r)
 {
     if (!m || !uart_bus_has_timing(&m->bus) || !r || !r->slave || r->slave > 247u ||
-        (r->function != 3u && r->function != 4u) || !r->count ||
-        r->count > MODBUS_RTU_MAX_REGISTERS || (uint32_t)r->address + r->count > 65536u)
+        !modbus_read_valid(r->function, r->address, r->count))
         return RTU_INVALID;
 
     const uint64_t now = clock_us(m);
@@ -138,6 +131,15 @@ static modbus_rtu_result_t validate_reply(modbus_rtu_t *m)
     return finish(m, RTU_OK);
 }
 
+static modbus_rtu_result_t check_silence(modbus_rtu_t *m, uint64_t now)
+{
+    if (m->used && now - m->last_us >= m->silence_us)
+        return validate_reply(m);
+    if (now - m->phase_us >= RESPONSE_LIMIT_US)
+        return finish(m, RTU_TIMEOUT);
+    return RTU_PENDING;
+}
+
 static modbus_rtu_result_t collect(modbus_rtu_t *m)
 {
     /* A delayed poll can still consume a complete on-time frame. Only
@@ -148,13 +150,7 @@ static modbus_rtu_result_t collect(modbus_rtu_t *m)
         const uart_bus_rx_t rx = uart_bus_receive(&m->bus, &sample);
         const uint64_t now = clock_us(m);
         if (rx == UART_BUS_RX_EMPTY)
-        {
-            if (m->used && now - m->last_us >= m->silence_us)
-                return validate_reply(m);
-            if (now - m->phase_us >= RESPONSE_LIMIT_US)
-                return finish(m, RTU_TIMEOUT);
-            return RTU_PENDING;
-        }
+            return check_silence(m, now);
         if (rx != UART_BUS_RX_BYTE || sample.completed_us > now || sample.completed_us <= m->last_us)
             return finish(m, RTU_TRANSPORT_ERROR);
 
@@ -205,55 +201,13 @@ modbus_rtu_result_t modbus_rtu_poll(modbus_rtu_t *m)
     return collect(m);
 }
 
-static bool point_fits_reply(const modbus_rtu_t *m, const modbus_rtu_point_t *p)
-{
-    return p->type <= RTU_F32 && p->width == (p->type <= RTU_I16 ? 1u : 2u) &&
-           p->byte_order <= 1u && p->word_order < p->width &&
-           p->address >= m->request.address &&
-           (uint32_t)p->address + p->width <= (uint32_t)m->request.address + m->request.count &&
-           isfinite(p->scale) && p->scale != 0.0 && isfinite(p->offset);
-}
-
-static uint32_t point_bits(const modbus_rtu_t *m, const modbus_rtu_point_t *p)
-{
-    const uint8_t *data = m->frame + 3u + 2u * (p->address - m->request.address);
-    uint32_t bits = 0;
-    for (unsigned i = 0; i < p->width; ++i)
-    {
-        const uint8_t *word = data + 2u * (i ^ p->word_order);
-        bits = (bits << 16) | ((uint32_t)word[p->byte_order] << 8) | word[1u - p->byte_order];
-    }
-    return bits;
-}
-
 modbus_rtu_result_t modbus_rtu_decode(const modbus_rtu_t *m, const modbus_rtu_point_t *p, double *value)
 {
-    if (!m || !p || !value || m->result != RTU_OK ||
-        m->request.count > MODBUS_RTU_MAX_REGISTERS || m->used != 5u + 2u * m->request.count ||
-        !point_fits_reply(m, p))
+    if (!m || m->result != RTU_OK || m->used != 5u + 2u * m->request.count)
         return RTU_INVALID;
-
-    const uint32_t bits = point_bits(m, p);
-    double raw;
-    if (p->type == RTU_F32)
-    {
-        if ((bits & 0x7f800000u) == 0x7f800000u)
-            return RTU_NONFINITE;
-        float f;
-        memcpy(&f, &bits, sizeof(f));
-        raw = f;
-    }
-    else
-    {
-        raw = (double)bits;
-        if (p->type == RTU_I16 && bits >= 0x8000u)
-            raw -= 65536.0;
-        if (p->type == RTU_I32 && bits >= 0x80000000u)
-            raw -= 4294967296.0;
-    }
-    const double scaled = raw * p->scale + p->offset;
-    if (!isfinite(scaled))
+    const modbus_register_result_t result = modbus_register_decode(
+        m->frame + 3u, m->used - 5u, m->request.address, p, value);
+    if (result == MODBUS_REGISTER_NONFINITE)
         return RTU_NONFINITE;
-    *value = scaled;
-    return RTU_OK;
+    return result == MODBUS_REGISTER_OK ? RTU_OK : RTU_INVALID;
 }

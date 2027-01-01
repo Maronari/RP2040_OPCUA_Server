@@ -74,13 +74,15 @@ def build(work: pathlib.Path) -> pathlib.Path:
         f"-I{work}", f"-I{ROOT / 'static' / 'tests' / 'config_validate'}", f"-I{ROOT / 'services' / 'include'}",
         f"-I{services}", f"-I{ROOT / 'ota' / 'include'}", f"-I{ROOT / 'ota' / 'src'}",
         f"-I{ROOT / 'drivers' / 'include'}",
+        "-DFIRMWARE_ENABLE_MODBUS_TCP=1", f"-I{ROOT / 'port' / 'lwip'}",
+        str(ROOT / "static/tests/modbus_tcp/no_io.c"),
         "-DFIRMWARE_ENABLE_MODBUS_RTU=1", '-DCONFIG_RTU_HW_REVISION="rp2350_industrial_mvp_v1/W5500"',
         *(f"-DFIRMWARE_ENABLE_NATIVE_{driver}_DRIVER=0" for driver in
           ("INTERNAL_TEMP", "ADC_VOLTAGE", "GPIO_INPUT", "GPIO_OUTPUT", "ADS8688", "AD5422",
            "MAX22190", "IPS2050", "UIC", "SYNTHETIC")),
         str(services / "driver_catalog.c"),
         *(str(ROOT / "drivers" / "src" / name) for name in
-          ("modbus_rtu_channel_driver.c", "modbus_rtu.c", "uart_transport.c")),
+          ("modbus_tcp_channel_driver.c", "modbus_tcp.c", "modbus_rtu_channel_driver.c", "modbus_rtu.c", "modbus_registers.c", "uart_transport.c")),
         str(services / "config_package_service.c"), str(services / "config_package_format.c"),
         str(services / "config_validate_service.c"), str(services / "config_export_service.c"),
         str(services / "config_import_service.c"), str(services / "config_compat.c"),
@@ -271,6 +273,50 @@ def main() -> int:
             run(f"RTU {field} {value}", package(body=json.dumps(bad).encode(), payload_schema_version=2),
                 "validate=INVALID_CHANNEL floor=5 saved=0", apply=1)
         check_invalid_rtu_fields(raw, package, run)
+        for name, count in (("tcp", 8), ("mixed", 4)):
+            doc = json.loads(raw)
+            doc["schemaVersion"] = 3
+            mappings = doc["modbusRtu"]["mappings"]
+            tcp_points = mappings[:count]
+            del mappings[:count]
+            if not mappings:
+                del doc["modbusRtu"]
+            for m in tcp_points:
+                m["endpoint"] = m.pop("slave") % 2
+                doc["channels"][m["index"]]["driverId"] = 12
+            doc["channels"][0].update(enabled=False, flags=0)
+            doc["modbusTcp"] = dict(endpoints=[dict(index=i, ipv4=f"192.168.10.{20+i}", port=502, unit=255)
+                                                for i in range(2)], mappings=tcp_points)
+            source_json.write_text(json.dumps(doc), encoding="utf-8")
+            body, schema = signer.canonical_payload(source_json)
+            assert schema == 3
+            packet = package(body=body, payload_schema_version=schema)
+            run(name, packet, "validate=OK seq=6 commit=0 floor=6 saved=1", apply=1)
+            assert json.loads((work / f"{name}.bin.after.json").read_bytes()) == json.loads(body)
+            oversized = json.loads(body)
+            oversized["channels"][1].update(
+                id='"'*31, name='"'*31, unit='"'*15, scale=-1.7976931348623157e308,
+                offset=-1.7976931348623157e308, warningThreshold=-1.7976931348623157e308,
+                criticalThreshold=1.7976931348623157e308, publishPeriodMs=4294967295,
+                historyIntervalMs=4294967295)
+            run(name+" oversized slot", package(body=json.dumps(oversized).encode(), payload_schema_version=3),
+                "validate=INVALID_SIZE floor=5 saved=0", apply=1)
+            run(name+" unsigned", body, "validate=UNSIGNED_REJECTED floor=5 saved=0", schema=3, commissioning=1)
+            run(name+" replay", packet, "validate=REPLAYED floor=6 saved=0", floor=6)
+            run(name+" rollback", packet, "commit=3 floor=6 saved=0", apply=1, fail_config=1)
+            for field, value in (("unit", 248), ("port", 65536), ("ipv4", "127.0.0.1"), ("ipv4", "01.2.3.4"),
+                                 ("function", 6), ("address", 65535), ("endpoint", 2)):
+                bad = json.loads(body)
+                table = "endpoints" if field in ("unit", "port", "ipv4") else "mappings"
+                bad["modbusTcp"][table][0][field] = value
+                try:
+                    stage_config.canonicalize_config_document(bad)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError(field)
+                run(name+field+str(value), package(body=json.dumps(bad).encode(), payload_schema_version=3),
+                    "validate=INVALID_CHANNEL floor=5 saved=0", apply=1)
         packaged = work / "upload.rp2cfg"
         packaged.write_bytes(good)
         info = stage_config.load_signed_package(packaged)
@@ -287,7 +333,7 @@ def main() -> int:
         print(f"config package service: FAIL: {failure}", file=sys.stderr)
     if failures:
         return 1
-    print(f"config package service host suite: PASS ({len(cases)} legacy cases, signed RTU cases, export allow-list)")
+    print(f"config package service host suite: PASS ({len(cases)} legacy cases, signed RTU/TCP and mixed cases, export allow-list)")
     return 0
 
 

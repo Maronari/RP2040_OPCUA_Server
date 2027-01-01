@@ -357,8 +357,8 @@ bool config_compat_decode_binary(const uint8_t *payload,
         {
             memmove(out_config, payload, CONFIG_PROFILE_V1_BYTES);
         }
-#if FIRMWARE_ENABLE_MODBUS_RTU
-        memset(&out_config->modbus_rtu, 0, sizeof(out_config->modbus_rtu));
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+        memset((uint8_t *)out_config + CONFIG_PROFILE_V1_BYTES, 0, sizeof(*out_config)-CONFIG_PROFILE_V1_BYTES);
 #endif
         return true;
     }
@@ -414,23 +414,49 @@ typedef struct
 _Static_assert(CONFIG_PROFILE_V1_BYTES == 1520u + PLATFORM_CHANNEL_LIMIT * 256u, "schema 1 layout");
 _Static_assert(offsetof(device_profile_config_t, channels) == 808u, "channel prefix");
 #endif
-_Static_assert(sizeof(device_profile_config_t) == CONFIG_PROFILE_V1_BYTES + 72u, "schema 2 layout");
+_Static_assert(sizeof(modbus_rtu_config_t) == 72u, "schema 2 layout");
 _Static_assert(offsetof(modbus_rtu_config_t, points) == 8u && sizeof(modbus_rtu_mapping_t) == 8u,
                "RTU record layout");
 
 static bool decode_rtu(const uint8_t *payload, size_t size, device_profile_config_t *out, bool *migrated)
 {
-    if (!payload || !out || size != sizeof(*out) ||
+    if (!payload || !out || size != CONFIG_PROFILE_V1_BYTES + 72u ||
         !memcmp(payload + CONFIG_PROFILE_V1_BYTES, (const uint8_t[4]){0}, 4))
         return false;
     memmove(out, payload, size);
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    memset(&out->modbus_tcp, 0, sizeof(out->modbus_tcp));
+#endif
     if (migrated)
         *migrated = false;
     return true;
 }
 #endif
 
+#if FIRMWARE_ENABLE_MODBUS_TCP
+_Static_assert(sizeof(device_profile_config_t) == CONFIG_PROFILE_V1_BYTES + 152u &&
+               offsetof(device_profile_config_t, modbus_tcp) == CONFIG_PROFILE_V1_BYTES + 72u &&
+               offsetof(mb_config_t, points) == 16 && sizeof(mb_mapping_t) == 8, "schema 3 layout");
+
+static bool decode_tcp(const uint8_t *payload, size_t size, device_profile_config_t *out, bool *migrated)
+{
+    if (!payload || !out || size != sizeof(*out))
+        return false;
+#if !FIRMWARE_ENABLE_MODBUS_RTU
+    if (memcmp(payload + CONFIG_PROFILE_V1_BYTES, (const uint8_t[72]){0}, 72))
+        return false;
+#endif
+    memmove(out, payload, size);
+    if (migrated)
+        *migrated = false;
+    return config_profile_schema(out) == CONFIG_STORE_SCHEMA_VERSION_TCP;
+}
+#endif
+
 static const config_compat_migration_entry_t CONFIG_COMPAT_MIGRATIONS[] = {
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    {CONFIG_STORE_SCHEMA_VERSION_TCP, decode_tcp},
+#endif
     {CONFIG_STORE_SCHEMA_VERSION_CURRENT, config_compat_decode_binary},
 #if FIRMWARE_ENABLE_MODBUS_RTU
     {CONFIG_STORE_SCHEMA_VERSION_RTU, decode_rtu},

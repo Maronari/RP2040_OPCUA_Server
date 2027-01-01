@@ -43,7 +43,8 @@ typedef enum
     DEVICE_HEALTH_REASON_FRAGMENTED_PSRAM = 1u << 5,
     DEVICE_HEALTH_REASON_FIRMWARE_UPDATE = 1u << 6,
     DEVICE_HEALTH_REASON_CONFIG_IMPORT = 1u << 7,
-    DEVICE_HEALTH_REASON_RTU_DEGRADED = 1u << 26
+    DEVICE_HEALTH_REASON_RTU_DEGRADED = 1u << 26,
+    DEVICE_HEALTH_REASON_TCP_DEGRADED = 1u << 27
 } device_health_reason_t;
 
 /* Nine bits per group in board_diagnostics_service.h signal order. */

@@ -19,6 +19,11 @@
 #include "services/config_service.h"
 #include "services/service_types.h"
 
+#if FIRMWARE_ENABLE_MODBUS_TCP
+#include "drivers/modbus_tcp_channel_driver.h"
+bool sensor_manager_tcp_snapshot(size_t index, mb_status_t *out);
+bool sensor_manager_tcp_degraded(void);
+#endif
 #if FIRMWARE_ENABLE_MODBUS_RTU
 #include "drivers/modbus_rtu_channel_driver.h"
 

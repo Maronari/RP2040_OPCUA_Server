@@ -75,7 +75,7 @@ def catalog_flags(source: str) -> dict[str, str]:
     names: dict[str, str] = {}
     flag = None
     for line in body.splitlines():
-        guard = re.match(r"\s*#if\s+(FIRMWARE_ENABLE_(?:NATIVE_\w+|MODBUS_RTU))\s*$", line)
+        guard = re.match(r"\s*#if\s+(FIRMWARE_ENABLE_(?:NATIVE_\w+|MODBUS_RTU|MODBUS_TCP))\s*$", line)
         if guard:
             flag = guard.group(1)
             continue
@@ -124,7 +124,7 @@ def expected_from_build(build_dir: Path, catalog_source: str, descriptors: dict,
         "firmwareProfile": cache["FIRMWARE_DRIVER_PACK"],
         "hardwareRevision": export["hwRevision"],
         "softwareRevision": export["fwRevision"],
-        "configurationSchemaVersion": 2 if "modbus_rtu" in drivers else schema,
+        "configurationSchemaVersion": 3 if "modbus_tcp" in drivers else 2 if "modbus_rtu" in drivers else schema,
         "drivers": drivers,
     }
 

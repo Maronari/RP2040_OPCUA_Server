@@ -58,7 +58,7 @@ static void check_record(unsigned schema)
     config_store_record_info_t info;
     assert(config_store_get_active_info(&info));
     assert(info.schema_version == schema);
-    assert(info.payload_size == CONFIG_PROFILE_V1_BYTES + (schema == 2 ? 72 : 0));
+    assert(info.payload_size == CONFIG_PROFILE_V1_BYTES + (schema == 3 ? 152 : schema == 2 ? 72 : 0));
 }
 
 static void metadata_edits(void)
@@ -134,7 +134,7 @@ static void slot_edits(void)
 }
 
 static device_profile_config_t candidate;
-static const unsigned pages = (sizeof(candidate) + CONFIG_TXN_PAGE_SIZE_BYTES - 1) / CONFIG_TXN_PAGE_SIZE_BYTES + 2;
+static const unsigned pages = (CONFIG_PROFILE_V1_BYTES + 72 + CONFIG_TXN_PAGE_SIZE_BYTES - 1) / CONFIG_TXN_PAGE_SIZE_BYTES + 2;
 static uint32_t first_source, second_source, scaled_source;
 
 static void first_activation(void)
@@ -318,6 +318,133 @@ static void failed_restore(void)
     assert(!migrated && !memcmp(&candidate.modbus_rtu, &profile.modbus_rtu, sizeof(map)));
 }
 
+static void accept_saved_slot(void)
+{
+    /* v0.7.0 bounded only the whole export. Such a record must boot. */
+    configure(1);
+    profile.opcua_port = 4840;
+    profile.network_mode = NETWORK_MODE_DHCP;
+    strcpy(profile.hw_revision, CONFIG_RTU_HW_REVISION);
+    candidate = profile;
+    candidate.modbus_rtu = map;
+    memset(&profile.channels[0], 0, sizeof(profile.channels[0]));
+    assert(sensor_manager_activate_config(&profile, 1) && !busy);
+    init_media(&medium);
+    assert(boot(&medium) && sensor_manager_init());
+    config_channel_definition_t *c = &candidate.channels[0];
+    memset(c->name, '"', sizeof(c->name) - 1);
+    memset(c->unit, '"', sizeof(c->unit) - 1);
+    memset(c->id, '"', sizeof(c->id) - 1);
+    c->settings.scale = c->settings.offset = c->settings.warning_threshold = -1.2345678901234567e-100;
+    c->settings.critical_threshold = 1.2345678901234567e-100;
+    c->settings.publish_period_ms = c->settings.history_interval_ms = UINT32_MAX;
+    char text[512];
+    assert(!config_export_service_write_slot_json(0, c, "modbus_rtu", text, sizeof(text)));
+    assert(!config_service_replace_and_save(&candidate, true));
+    check_record(1);
+    const size_t bytes = CONFIG_PROFILE_V1_BYTES + sizeof(candidate.modbus_rtu);
+    assert(config_store_save_payload(&candidate, bytes, CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY, 2, NULL));
+    assert(boot(&medium));
+    check_record(2);
+    assert(!memcmp(config_service_get()->channels[0].id, c->id, sizeof(c->id)));
+    assert(config_service_set_asset_id("saved-slot"));
+    /* An edited candidate has to meet the new limit. */
+    assert(!config_service_stage_set_channel(0, c));
+    device_profile_config_t shorter = *config_service_get();
+    strcpy(shorter.channels[0].id, "point0");
+    strcpy(shorter.channels[0].name, "point0");
+    strcpy(shorter.channels[0].unit, "u");
+    assert(config_service_replace_and_save(&shorter, true));
+    assert(config_service_rollback_running_to_last_known_good() == CONFIG_SERVICE_ROLLBACK_OK);
+    assert(!memcmp(config_service_get()->channels[0].id, c->id, sizeof(c->id)));
+    assert(sensor_manager_activate_config(&profile, 1) && !busy);
+    puts("Saved v0.7.0 slot survives boot and rollback: PASS");
+}
+
+#if FIRMWARE_ENABLE_MODBUS_TCP
+#include "../modbus_tcp/schedule_transport.h"
+
+static void full_rollback(void)
+{
+    configure(8);
+    profile.opcua_port = 4840;
+    profile.network_mode = NETWORK_MODE_DHCP;
+    strcpy(profile.hw_revision, CONFIG_RTU_HW_REVISION);
+    profile.modbus_rtu = map;
+    profile.modbus_tcp.devices[0] = (mb_device_t){{192,168,10,20},502,255,0};
+    profile.modbus_tcp.devices[1] = (mb_device_t){{192,168,10,21},502,255,0};
+    for (unsigned i = 0; i < 8; ++i)
+    {
+        config_channel_definition_t *slot = &profile.channels[8+i];
+        *slot = profile.channels[i];
+        slot->driver_id = 12;
+        snprintf(slot->id, sizeof(slot->id), "tcp%u", i);
+        profile.modbus_tcp.points[i] = (mb_mapping_t){i%2,i/4,3,0,1,0,0};
+    }
+    offline = silent = 0;
+    assert(config_service_replace_and_save(&profile, true));
+    run(1000);
+    telemetry_channel_runtime_t before[16];
+    for (unsigned i = 0; i < 16; ++i)
+    {
+        before[i] = snapshot(i);
+        assert(before[i].sample_count && before[i].quality == SERVICE_QUALITY_GOOD);
+    }
+    candidate = profile;
+    candidate.modbus_tcp.devices[1].unit = 7;
+    medium.fail_program_number = medium.program_count + pages + 1;
+    assert(!config_service_replace_and_save(&candidate, true));
+    medium.fail_program_number = 0;
+    assert(config_service_get()->modbus_tcp.devices[1].unit == 255);
+    for (unsigned i = 0; i < 16; ++i)
+    {
+        telemetry_channel_runtime_t after = snapshot(i);
+        assert(after.last_update_ms == before[i].last_update_ms);
+        assert(after.sample_count == before[i].sample_count && after.value.f64 == before[i].value.f64);
+    }
+    puts("16-slot mixed Flash rollback retained samples and timestamps: PASS");
+}
+
+static void tcp_transaction(void)
+{
+    init_media(&medium);
+    assert(boot(&medium));
+    assert(sensor_manager_init());
+    candidate.channels[0].driver_id = 12;
+    memset(&candidate.modbus_rtu, 0, sizeof(candidate.modbus_rtu));
+    candidate.modbus_tcp.devices[0] = (mb_device_t){{192,168,10,20},502,255,0};
+    candidate.modbus_tcp.points[0] = (mb_mapping_t){100,0,3,0,1,0,0};
+    assert(config_service_replace_and_save(&candidate, true));
+    check_record(3);
+    const uint32_t original = config_service_history_source("point0");
+    assert(original && original != first_source);
+    candidate.channels[0].settings.sample_period_ms = 4000;
+    assert(config_service_replace_and_save(&candidate, true));
+    assert(config_service_history_source("point0") == original);
+    candidate.modbus_tcp.devices[0].unit = 7;
+    captured = 0;
+    capture = true;
+    assert(config_service_replace_and_save(&candidate, true));
+    capture = false;
+    assert(config_service_history_source("point0") != original);
+    assert(sensor_manager_activate_config(&profile, 1));
+    assert(captured > 0);
+    for (unsigned i = 0; i < captured; ++i)
+    {
+        assert(boot(&cuts[i]));
+        check_record(3);
+        assert(config_service_history_source("point0") == original);
+    }
+    assert(boot(&medium));
+    assert(config_service_history_source("point0") != original);
+    assert(sensor_manager_init());
+    assert(config_service_stage_clear_channel(0));
+    assert(config_service_apply());
+    check_record(1);
+    printf("TCP source isolation, downgrade and %u power cuts: PASS\n", captured);
+}
+#endif
+
 int main(void)
 {
     first_activation();
@@ -325,5 +452,10 @@ int main(void)
     recover_profile();
     failed_restore();
     printf("RTU activation, rollback and %u power cuts: PASS\n", captured);
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    tcp_transaction();
+    full_rollback();
+#endif
+    accept_saved_slot();
     return 0;
 }

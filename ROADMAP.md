@@ -2,14 +2,16 @@
 
 > **Status:** authoritative implementation plan for Codex and human contributors.
 >
-> **Development baseline:** merged v0.6.2 work (PR #27) at
-> `ba7c71e02ef464607290eb554edbbee7f83a310b`. The latest verified tag is
-> `v0.6.1` at `0a395caae59e86d803e74a7f98911be2da294cdb`. Retain `v0.5.2` source commit
-> `2a0bcd8027b37e176e3264f739ee70cfb105e64b` for historical compatibility
-> and benchmark comparisons.
+> **Development baseline:** released `v0.7.0` (PR #28) at
+> `77a3aa4c83868fb87737739b2f4f2d12528db357`. The local and origin tags
+> resolve to this merge. Retain the earlier comparisons below, including
+> `v0.5.2` source `2a0bcd8027b37e176e3264f739ee70cfb105e64b` and benchmarks.
 >
-> **Current development target:** `v0.7.0` — Modbus RTU Channel Adapter.
-> Implementation plan: [docs/releases/v0.7.0.md](docs/releases/v0.7.0.md).
+> **Current development target:** `v0.7.1` — Modbus TCP Channel Adapter.
+> Implementation plan: [docs/releases/v0.7.1.md](docs/releases/v0.7.1.md).
+>
+> **Transition (2026-12-31):** preserve the v0.7.0 RTU and Flash history
+> behavior and the open checks recorded in the v0.7.0 section below.
 >
 > **Transition (2026-12-28):** the owner authorized v0.7.0 development
 > from the merge above. No `v0.6.2` tag was found locally or on origin.
@@ -819,24 +821,39 @@ The device has a backend-independent supervision policy and predictable software
 
 Support retrofit acquisition from existing serial industrial equipment by implementing Modbus RTU above the raw half-duplex RS-485 transport introduced for the industrial board in `v0.5.1`.
 
+### Release evidence (2026-12-31)
+
+Released as `v0.7.0` at `77a3aa4c83868fb87737739b2f4f2d12528db357`.
+Checked items reflect the [T6 host and build results](docs/releases/v0.7.0-verification.md)
+and [follow-up regression tests](docs/releases/v0.7.0-fixes-verification.md)
+on development trees. Preserve the documented legacy media, manual
+downgrade and torn-write limitations. [CI run 52936479787](https://github.com/Maronari/RP2040_OPCUA_Server/actions/runs/52936479787)
+and [CI run 52955076505](https://github.com/Maronari/RP2040_OPCUA_Server/actions/runs/52955076505)
+passed on the merge. The second run also authorized and signed the OTA payload.
+Renode was skipped in both. Repository protection settings remain unverified.
+
+Section 3 still needs runtime memory and stack measurements, live firmware
+revision, secure client and NodeSet comparisons, and UaExpert. Physical
+power cuts and section 5.2 remain open. Retain earlier exceptions.
+
 ### Required implementation
 
-- [ ] Add a Modbus RTU master under the driver/field-protocol layer.
-- [ ] Consume a bounded raw serial/RS-485 transport interface; do not duplicate board-specific UART pin setup, `RS485_DE_RE` timing ownership or `ISOW1432` binding inside the Modbus protocol implementation.
-- [ ] Configure baud, parity, stop bits, slave ID, function code, address, width, data type, byte/word order, scale and polling period through the protocol/channel configuration.
-- [ ] Map each configured Modbus value to a normal telemetry channel.
-- [ ] Add grouped reads and a bounded polling scheduler.
-- [ ] Isolate slow/offline slaves from unrelated channels.
-- [ ] Propagate timeout, exception and stale-data state into channel quality and diagnostics.
-- [ ] Add per-slave counters and Device Health contribution.
-- [ ] Keep transport/protocol separation testable so Modbus RTU can be fully exercised with a host/mock transport when the custom isolated RS-485 hardware is unavailable.
+- [x] Add a Modbus RTU master under the driver/field-protocol layer.
+- [x] Consume a bounded raw serial/RS-485 transport interface; do not duplicate board-specific UART pin setup, `RS485_DE_RE` timing ownership or `ISOW1432` binding inside the Modbus protocol implementation.
+- [x] Configure baud, parity, stop bits, slave ID, function code, address, width, data type, byte/word order, scale and polling period through the protocol/channel configuration.
+- [x] Map each configured Modbus value to a normal telemetry channel.
+- [x] Add grouped reads and a bounded polling scheduler.
+- [x] Isolate slow/offline slaves from unrelated channels.
+- [x] Propagate timeout, exception and stale-data state into channel quality and diagnostics.
+- [x] Add per-slave counters and Device Health contribution.
+- [x] Keep transport/protocol separation testable so Modbus RTU can be fully exercised with a host/mock transport when the custom isolated RS-485 hardware is unavailable.
 
 ### Tests and acceptance
 
-- [ ] Test normal response, timeout, CRC error, exception response and reconnect through a deterministic mock/loopback transport.
-- [ ] Verify signed/unsigned 16/32-bit and float mappings with byte/word order variants.
-- [ ] Verify grouped-read scheduling and per-slave timeout isolation without requiring the industrial PCB.
-- [ ] Existing OPC UA channel, history and alarm code requires no Modbus-specific branch.
+- [x] Test normal response, timeout, CRC error, exception response and reconnect through a deterministic mock/loopback transport.
+- [x] Verify signed/unsigned 16/32-bit and float mappings with byte/word order variants.
+- [x] Verify grouped-read scheduling and per-slave timeout isolation without requiring the industrial PCB.
+- [x] Existing OPC UA channel, history and alarm code requires no Modbus-specific branch.
 - [ ] Once the industrial board is available, the hardware qualification gate verifies real `ISOW1432` direction turnaround, isolated-bus operation, termination/bus-fault behavior and Modbus operation without changing the Modbus channel abstraction.
 
 ### Result after release
@@ -1118,8 +1135,7 @@ Codex must not implement the following before a roadmap revision assigns an exac
 
 ## 8. Immediate next action
 
-Start [v0.7.0 T0](docs/releases/v0.7.0.md#t0--freeze-the-contract-and-budgets)
-from the development baseline above. Inspect the UART binding, channel
-polling, persisted configuration and resource limits before implementation.
-Exercise RTU with a deterministic host transport. Keep electrical qualification
-under section 5.2 and Modbus TCP in v0.7.1.
+Start [v0.7.1 T0](docs/releases/v0.7.1.md#t0--freeze-the-contract-and-budgets)
+from the released v0.7.0 baseline. Establish lwIP and memory headroom,
+healthy-channel service bounds and signed profile compatibility before
+coding. Keep RTU operational and electrical qualification under section 5.2.

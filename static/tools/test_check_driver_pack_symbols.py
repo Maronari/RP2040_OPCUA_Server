@@ -95,11 +95,21 @@ def main() -> int:
         else:
             raise AssertionError("RTU option and ELF disagree")
 
+    module.check_tcp(True, symbols | module.TCP_SYMBOLS)
+    for name in module.TCP_SYMBOLS:
+        for enabled, image in ((True, module.TCP_SYMBOLS - {name}), (False, {name})):
+            try:
+                module.check_tcp(enabled, image)
+            except SystemExit as error:
+                assert "TCP" in str(error)
+            else:
+                raise AssertionError("TCP option and ELF disagree")
+
     with tempfile.TemporaryDirectory() as work:
         cache = pathlib.Path(work) / "CMakeCache.txt"
         nm = pathlib.Path(work) / "nm.txt"
         nm.write_text(INDUSTRIAL, encoding="utf-8")
-        cache.write_text("FIRMWARE_ENABLE_MODBUS_RTU:BOOL=OFF\n", encoding="utf-8")
+        cache.write_text("FIRMWARE_ENABLE_MODBUS_RTU:BOOL=OFF\nFIRMWARE_ENABLE_MODBUS_TCP:BOOL=OFF\n", encoding="utf-8")
         command = [sys.executable, str(TOOLS / "check_driver_pack_symbols.py"),
                    "--driver-pack", "industrial", "--nm-output", str(nm),
                    "--cmake-cache", str(cache), "--expect-rtu"]

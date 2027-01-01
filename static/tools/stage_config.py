@@ -391,29 +391,29 @@ def canonicalize_channel(channel, slot):
     }
 
 
-def rtu_channel_indices(channels):
+def rtu_channel_indices(channels, driver=11):
     indices = set()
     for c in channels:
-        if not c['inUse'] or c['driverId'] != 11:
+        if not c['inUse'] or c['driverId'] != driver:
             continue
         i = c['sourceIndex']
         if (i >= 8 or i in indices or c['sourceFlags'] or c['kind'] != 0 or c['valueType'] != 1
                 or c['flags'] & ~7 or bool(c['flags'] & 1) != c['enabled'] or not c['scale'] or not math.isfinite(c['scale'])
                 or not math.isfinite(c['offset']) or not 2000 <= c['samplePeriodMs'] <= 60000
                 or c['samplePeriodMs'] % 10):
-            raise ValueError(f"invalid RTU channel at slot {c['slot']}")
+            raise ValueError(f"invalid Modbus channel at slot {c['slot']}")
         indices.add(i)
     return indices
 
 
-def validate_rtu_mapping(row, keys, indices):
+def validate_rtu_mapping(row, keys, indices, targets=range(1, 248)):
     if not isinstance(row, dict) or set(row) != set(keys) or any(type(row[k]) is not int for k in keys):
-        raise ValueError('invalid RTU mapping fields')
+        raise ValueError('invalid Modbus mapping fields')
     i, slave, fc, address, kind, width, byte, word = (row[k] for k in keys)
-    if (i not in indices or not 1 <= slave <= 247 or fc not in (3, 4)
+    if (i not in indices or slave not in targets or fc not in (3, 4)
             or kind not in range(5) or width != (1 if kind < 2 else 2)
             or not 0 <= address <= 65536 - width or byte not in (0, 1) or not 0 <= word < width):
-        raise ValueError(f'invalid RTU mapping {i}')
+        raise ValueError(f'invalid Modbus mapping {i}')
     return i
 
 
@@ -442,6 +442,42 @@ def canonicalize_rtu(bus, channels):
             'mappings': sorted(ordered, key=lambda row: row['index'])}
 
 
+def canonicalize_tcp(bus, channels, network):
+    from ipaddress import IPv4Address, IPv4Network
+
+    if not isinstance(bus, dict) or set(bus) != {'endpoints', 'mappings'}:
+        raise ValueError('invalid modbusTcp fields')
+    endpoints = {}
+    seen = set()
+    for e in require_list(bus['endpoints'], 'modbusTcp.endpoints'):
+        if (not isinstance(e, dict) or set(e) != {'index', 'ipv4', 'port', 'unit'}
+                or not isinstance(e['ipv4'], str) or any(type(e[k]) is not int for k in ('index', 'port', 'unit'))):
+            raise ValueError('invalid TCP endpoint fields')
+        ip = IPv4Address(e['ipv4'])
+        i, port, unit = e['index'], e['port'], e['unit']
+        if (i not in (0, 1) or i in endpoints or (ip, port, unit) in seen
+                or ip.packed[0] in (0, 127) or ip.packed[0] >= 224
+                or not 1 <= port <= 65535 or not (1 <= unit <= 247 or unit == 255)):
+            raise ValueError('invalid TCP endpoint')
+        if network['mode'].lower() == 'static':
+            subnet = IPv4Network((network['staticIp'], network['staticNetmask']), strict=False)
+            if ip == IPv4Address(network['staticIp']) or (subnet.prefixlen <= 30 and ip in (
+                    subnet.network_address, subnet.broadcast_address)):
+                raise ValueError('invalid local TCP target')
+        endpoints[i] = dict(index=i, ipv4=str(ip), port=port, unit=unit)
+        seen.add((ip, port, unit))
+    indices = rtu_channel_indices(channels, 12)
+    keys = ('index', 'endpoint', 'function', 'address', 'type', 'width', 'byteOrder', 'wordOrder')
+    rows = []
+    for row in require_list(bus['mappings'], 'modbusTcp.mappings'):
+        i = validate_rtu_mapping(row, keys, indices, endpoints)
+        indices.remove(i)
+        rows.append({k: row[k] for k in keys})
+    if not rows or indices or set(endpoints) != {m['endpoint'] for m in rows}:
+        raise ValueError('unbound TCP endpoint or mapping')
+    return dict(endpoints=[endpoints[i] for i in sorted(endpoints)], mappings=sorted(rows, key=lambda m: m['index']))
+
+
 def canonicalize_config_document(document):
     root = require_dict(document, 'root')
     device = require_dict(require_key(root, 'device', 'root'), 'device')
@@ -462,7 +498,7 @@ def canonicalize_config_document(document):
 
     # Schema 2 always carries all slots of the target build. Smaller
     # targets must not be padded to the reference board's channel count.
-    slot_count = len(channels_input) if root.get('schemaVersion') == 2 else CONFIG_MAX_CHANNELS
+    slot_count = len(channels_input) if root.get('schemaVersion') in (2, 3) else CONFIG_MAX_CHANNELS
     if not 1 <= slot_count <= CONFIG_MAX_CHANNELS:
         raise ValueError('invalid channel table size')
     expected_slots = set(range(slot_count))
@@ -524,22 +560,30 @@ def canonicalize_config_document(document):
         'channels': [canonicalize_channel(channels_by_slot[slot], slot) for slot in range(slot_count)],
     }
 
-    if canonical['schemaVersion'] == 2:
-        if set(root) != set(canonical) | {'modbusRtu'}:
-            raise ValueError('invalid schema 2 top-level fields')
+    drivers = {c['driverId'] for c in canonical['channels'] if c['inUse']}
+    schema = canonical['schemaVersion']
+    if schema in (2, 3):
+        extra = {'modbusRtu'} if 11 in drivers else set()
+        if schema == 3:
+            extra.add('modbusTcp')
+        if set(root) != set(canonical) | extra or (schema == 2 and (11 not in drivers or 12 in drivers)):
+            raise ValueError('invalid extended schema top-level fields')
         for section in ('device', 'network', 'time', 'mqtt', 'diagnostics', 'opcua'):
             if set(root[section]) != set(canonical[section]):
-                raise ValueError(f'invalid schema 2 {section} fields')
+                raise ValueError(f'invalid extended schema {section} fields')
         if any(set(channels_by_slot[c['slot']]) != set(c) for c in canonical['channels']):
-            raise ValueError('invalid schema 2 channel fields')
-        canonical['modbusRtu'] = canonicalize_rtu(root['modbusRtu'], canonical['channels'])
-    elif 'modbusRtu' in root or any(c['inUse'] and c['driverId'] == 11 for c in canonical['channels']):
-        raise ValueError('Modbus RTU requires schema 2')
+            raise ValueError('invalid extended schema channel fields')
+        if 11 in drivers:
+            canonical['modbusRtu'] = canonicalize_rtu(root['modbusRtu'], canonical['channels'])
+        if schema == 3:
+            canonical['modbusTcp'] = canonicalize_tcp(root['modbusTcp'], canonical['channels'], canonical['network'])
+    elif 'modbusRtu' in root or 'modbusTcp' in root or drivers & {11, 12}:
+        raise ValueError('Modbus requires an extended schema')
     return canonical
 
 
 def serialize_canonical_document(document, pretty=False):
-    if document.get('schemaVersion') == 2:
+    if document.get('schemaVersion') in (2, 3):
         return json.dumps(document, indent=2 if pretty else None, separators=None if pretty else (',', ':'),
                           ensure_ascii=False, allow_nan=False)
     if pretty:
@@ -577,8 +621,8 @@ def load_and_prepare_config(config_path, schema_override=None):
     schema_version = schema_override if schema_override is not None else int(canonical_document['schemaVersion'])
     payload_text = serialize_canonical_document(canonical_document, pretty=False)
     payload_bytes = payload_text.encode('utf-8')
-    if canonical_document['schemaVersion'] == 2 and (schema_version != 2 or len(payload_bytes) > 40160):
-        raise ValueError('invalid RTU schema override or signed payload length')
+    if canonical_document['schemaVersion'] in (2, 3) and (schema_version != canonical_document['schemaVersion'] or len(payload_bytes) > 40160):
+        raise ValueError('invalid Modbus schema override or signed payload length')
     payload_crc32 = zlib.crc32(payload_bytes) & 0xFFFFFFFF
     return {
         'source_path': source_path,
@@ -658,8 +702,8 @@ async def run_import(args):
         f"schema={config_info['schema_version']}"
     )
 
-    if not args.package and config_info['schema_version'] == 2:
-        raise ValueError('schema 2 requires a signed RP2CFG01 file with --package')
+    if not args.package and config_info['schema_version'] in (2, 3):
+        raise ValueError('schema 2 or 3 requires a signed RP2CFG01 file with --package')
     client = await connect_client(args)
     upload_started = False
     keep_session = False

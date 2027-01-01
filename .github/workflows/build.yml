@@ -40,7 +40,11 @@ jobs:
           python3 -m pip install asyncua==2.0.1 pyserial==3.5 cryptography
 
       - name: Run host and static verification suites
-        run: python3 static/tools/run_host_tests.py
+        run: |
+          python3 static/tools/run_host_tests.py
+          for suite in tcp rtu schedule; do
+            python3 "static/tools/test_modbus_${suite}.py" --sanitize
+          done
 
       - name: Run isolated native fault campaign
         run: |
@@ -72,9 +76,9 @@ jobs:
             --allow-v070-rtu \
             --output build/reports/opcua_v052_public_contract.json
 
-      - name: Compare public inventory with v0.6.1 and merged v0.6.2
+      - name: Compare public inventory with v0.6.1, merged v0.6.2 and v0.7.0
         run: |
-          for ref in 0a395caae59e86d803e74a7f98911be2da294cdb ba7c71e02ef464607290eb554edbbee7f83a310b; do
+          for ref in 0a395caae59e86d803e74a7f98911be2da294cdb ba7c71e02ef464607290eb554edbbee7f83a310b 77a3aa4c83868fb87737739b2f4f2d12528db357; do
             python3 static/tools/verify_opcua_public_contract.py \
               --baseline "$ref" --allow-v060-ota --allow-v061-authorization --allow-v070-rtu \
               --output "build/reports/opcua_${ref}_public_contract.json"
@@ -147,11 +151,13 @@ jobs:
         # Keep the protected Debug check names. Only base-release supplies
         # binaries to the existing protected signing job.
         include:
-          - {label: base, driver_pack: base, rtu: "OFF", build_type: Debug, artifact: firmware-debug-base}
-          - {label: industrial, driver_pack: industrial, rtu: "ON", build_type: Debug, artifact: firmware-debug-industrial}
-          - {label: industrial-rtu-off, driver_pack: industrial, rtu: "OFF", build_type: Debug, artifact: firmware-debug-industrial-rtu-off}
-          - {label: base-release, driver_pack: base, rtu: "OFF", build_type: Release, artifact: firmware-release-base}
-          - {label: industrial-release, driver_pack: industrial, rtu: "ON", build_type: Release, artifact: firmware-release-industrial}
+          - {label: base, driver_pack: base, tcp: "OFF", rtu: "OFF", build_type: Debug, artifact: firmware-debug-base}
+          - {label: industrial, driver_pack: industrial, tcp: "ON", rtu: "ON", build_type: Debug, artifact: firmware-debug-industrial}
+          - {label: industrial-rtu-off, driver_pack: industrial, tcp: "ON", rtu: "OFF", build_type: Debug, artifact: firmware-debug-industrial-rtu-off}
+          - {label: industrial-tcp-off, driver_pack: industrial, tcp: "OFF", rtu: "ON", build_type: Debug, artifact: firmware-debug-industrial-tcp-off}
+          - {label: industrial-both-off, driver_pack: industrial, tcp: "OFF", rtu: "OFF", build_type: Debug, artifact: firmware-debug-industrial-both-off}
+          - {label: base-release, driver_pack: base, tcp: "OFF", rtu: "OFF", build_type: Release, artifact: firmware-release-base}
+          - {label: industrial-release, driver_pack: industrial, tcp: "ON", rtu: "ON", build_type: Release, artifact: firmware-release-industrial}
 
     steps:
       - name: Checkout repository
@@ -190,6 +196,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
             -DWIZNET_CHIP=W5500 \
             -DFIRMWARE_DRIVER_PACK=${{ matrix.driver_pack }} \
+            -DFIRMWARE_ENABLE_MODBUS_TCP:BOOL=${{ matrix.tcp }} \
             -DFIRMWARE_ENABLE_MODBUS_RTU:BOOL=${{ matrix.rtu }} \
             -DOTA_ROM_PRIMARY_APP=ON \
             -DOTA_BUILD_BOOTLOADER=ON \
@@ -218,7 +225,7 @@ jobs:
         run: |
           for image in device_profile_basic device_profile_basic_bank_a; do
             python3 static/tools/check_driver_pack_symbols.py \
-              --cmake-cache build/CMakeCache.txt --expect-rtu ${{ matrix.rtu }} \
+              --cmake-cache build/CMakeCache.txt --expect-tcp ${{ matrix.tcp }} --expect-rtu ${{ matrix.rtu }} \
               --driver-pack ${{ matrix.driver_pack }} \
               --elf "build/app/basic_profile/${image}.elf" | tee -a "$GITHUB_STEP_SUMMARY"
           done

@@ -92,6 +92,20 @@ static config_validate_service_result_t config_package_map_verify(ota_verify_res
     }
 }
 
+static size_t find_signing_key(const config_signing_policy_t *policy, uint32_t key_id)
+{
+    for (size_t i = 0; i < policy->key_count; ++i)
+        if (policy->key_id[i] == key_id)
+            return i;
+    return policy->key_count;
+}
+
+static bool package_matches_profile(const config_package_view_t *view, const config_signing_policy_t *policy)
+{
+    return strcmp(view->hardware_profile_id, policy->hardware_profile_id) == 0 &&
+           strcmp(view->firmware_profile_id, policy->firmware_profile_id) == 0;
+}
+
 static config_validate_service_result_t config_package_validate_signed(const uint8_t *package,
                                                                        size_t package_size,
                                                                        uint32_t package_crc32,
@@ -105,7 +119,6 @@ static config_validate_service_result_t config_package_validate_signed(const uin
     config_validate_service_result_t result;
     const device_profile_config_t *running = config_service_get();
     uint32_t floor = 0u;
-    size_t key_index = 0u;
     char message[CONFIG_VALIDATE_SERVICE_MESSAGE_MAX_LEN];
     const uint32_t marker = CONFIG_PACKAGE_IMPORT_SCHEMA_VERSION;
 
@@ -124,10 +137,7 @@ static config_validate_service_result_t config_package_validate_signed(const uin
                                      package_crc32, message);
     }
 
-    while (key_index < policy.key_count && policy.key_id[key_index] != view.key_id)
-    {
-        ++key_index;
-    }
+    const size_t key_index = find_signing_key(&policy, view.key_id);
     if (key_index == policy.key_count)
     {
         return config_package_reject(out_report, CONFIG_VALIDATE_RESULT_UNKNOWN_KEY, marker, package_size,
@@ -151,8 +161,7 @@ static config_validate_service_result_t config_package_validate_signed(const uin
     }
 
     /* Only authenticated fields are compared from here on. */
-    if (strcmp(view.hardware_profile_id, policy.hardware_profile_id) != 0 ||
-        strcmp(view.firmware_profile_id, policy.firmware_profile_id) != 0)
+    if (!package_matches_profile(&view, &policy))
     {
         return config_package_reject(out_report, CONFIG_VALIDATE_RESULT_INCOMPATIBLE_PROFILE, marker, package_size,
                                      package_crc32, "configuration package is for another hardware/firmware profile");
@@ -184,14 +193,11 @@ static config_validate_service_result_t config_package_validate_signed(const uin
     result = config_validate_service_validate_payload(view.payload,
                                                       view.payload_size,
                                                       view.payload_schema_version,
-                                                      (uint32_t)package_size,
-                                                      package_crc32,
+                                                      (config_import_identity_t){(uint32_t)package_size, package_crc32},
                                                       out_report,
                                                       out_candidate);
-    if (result == CONFIG_VALIDATE_RESULT_OK && out_sequence != NULL)
-    {
-        *out_sequence = view.sequence;
-    }
+    if (out_sequence != NULL)
+        *out_sequence = result == CONFIG_VALIDATE_RESULT_OK ? view.sequence : 0u;
     return result;
 }
 
@@ -230,14 +236,14 @@ config_validate_service_result_t config_package_service_validate_imported(config
                                      payload_size, payload_crc32,
                                      "unsigned configuration import requires an open commissioning window");
     }
-    return config_validate_service_validate_payload(payload, payload_size, schema_version, (uint32_t)payload_size,
-                                                    payload_crc32, out_report, out_candidate);
+    return config_validate_service_validate_payload(payload, payload_size, schema_version,
+        (config_import_identity_t){(uint32_t)payload_size, payload_crc32}, out_report, out_candidate);
 }
 
 config_package_commit_result_t config_package_service_commit(const device_profile_config_t *candidate,
                                                              uint32_t sequence)
 {
-    if (candidate == NULL || (sequence == 0u && config_profile_schema(candidate) == CONFIG_STORE_SCHEMA_VERSION_RTU))
+    if (candidate == NULL || (sequence == 0u && config_profile_schema(candidate) != CONFIG_STORE_SCHEMA_VERSION_CURRENT))
     {
         return CONFIG_PACKAGE_COMMIT_INVALID_ARGUMENT;
     }

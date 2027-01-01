@@ -2,7 +2,17 @@
 
 Annotated tag SHAs are reported as the target commit.
 
-## v0.7.0 — Unreleased
+## v0.7.1 — Unreleased
+
+- Added read-only Modbus TCP driver 12, shared RTU register conversion,
+  bounded lwIP operation, grouped reads, stale quality and Device Health.
+- Added signed schema 3 with independent RTU and TCP tables. Existing
+  schema 1 and 2 formats and driver 11 are preserved. Remove TCP bindings
+  from running and fallback profiles before downgrading.
+- Added mock, loopback and build checks. See [verification](docs/releases/v0.7.1-verification.md)
+  for hardware and network limitations.
+
+## v0.7.0
 
 - Added an industrial read-only Modbus RTU master over the board's isolated
   UART transport. Up to eight points share one bus. FC03 and FC04 support

@@ -32,8 +32,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 #include "drivers/modbus_rtu_config.h"
+#if FIRMWARE_ENABLE_MODBUS_TCP
+#include "drivers/modbus_tcp_config.h"
+#endif
 #endif
 #include "services/config_wire.h"
 #include "services/driver_catalog.h"
@@ -172,12 +175,15 @@ typedef struct
     char asset_class[CONFIG_SERVICE_ASSET_CLASS_MAX_LEN];
     char hierarchical_location_path[CONFIG_SERVICE_LOCATION_PATH_MAX_LEN];
     char operational_location_path[CONFIG_SERVICE_LOCATION_PATH_MAX_LEN];
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     modbus_rtu_config_t modbus_rtu;
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    mb_config_t modbus_tcp;
+#endif
 #endif
 } device_profile_config_t;
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 #define CONFIG_PROFILE_V1_BYTES offsetof(device_profile_config_t, modbus_rtu)
 #else
 #define CONFIG_PROFILE_V1_BYTES sizeof(device_profile_config_t)
@@ -185,6 +191,11 @@ typedef struct
 
 static inline uint32_t config_profile_schema(const device_profile_config_t *profile)
 {
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    for (unsigned i = 0; i < MB_PEERS; ++i)
+        if (profile->modbus_tcp.devices[i].port)
+            return CONFIG_STORE_SCHEMA_VERSION_TCP;
+#endif
 #if FIRMWARE_ENABLE_MODBUS_RTU
     if (profile->modbus_rtu.baud)
         return CONFIG_STORE_SCHEMA_VERSION_RTU;
@@ -196,7 +207,10 @@ static inline uint32_t config_profile_schema(const device_profile_config_t *prof
 
 static inline size_t config_profile_size(const device_profile_config_t *profile)
 {
-    return config_profile_schema(profile) == CONFIG_STORE_SCHEMA_VERSION_CURRENT ? CONFIG_PROFILE_V1_BYTES : sizeof(*profile);
+    const uint32_t schema = config_profile_schema(profile);
+    if (schema == CONFIG_STORE_SCHEMA_VERSION_TCP)
+        return CONFIG_PROFILE_V1_BYTES + 152u;
+    return CONFIG_PROFILE_V1_BYTES + (schema == CONFIG_STORE_SCHEMA_VERSION_RTU ? 72u : 0u);
 }
 
 /**
@@ -556,10 +570,10 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
  * was loaded from Flash.
  */
 uint32_t config_service_get_running_revision(void);
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 /* Do not pump a candidate or reactivate its predecessor before commit. */
 bool config_service_transaction_active(void);
-/** Temporary MODBUS_RTU_POINTS entries, exclusively for the serialized runtime apply callback. */
+/** Temporary PLATFORM_CHANNEL_LIMIT entries, exclusively for the serialized runtime apply callback. */
 telemetry_channel_runtime_t *config_service_rollback_samples(void);
 /* Metadata-only edits leave the running acquisition bank intact. */
 uint32_t config_service_get_acquisition_revision(void);

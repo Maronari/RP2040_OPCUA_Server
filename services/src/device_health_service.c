@@ -29,7 +29,7 @@
 #include "services/firmware_update_service.h"
 #include "pico.h"
 #include "ua_port_alloc.h"
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 #include "services/sensor_manager.h"
 #endif
 #ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
@@ -72,6 +72,47 @@ static void device_health_append_reason(char *buffer,
                    "%s%s",
                    used == 0u ? "" : "; ",
                    reason);
+}
+
+static uint32_t memory_reasons(diag_service_heap_stats_t heap, ua_port_alloc_stats_t psram)
+{
+    uint32_t off_spec_reasons = 0;
+    if (heap.available_heap_bytes < DEVICE_HEALTH_FREE_HEAP_WARN_BYTES)
+    {
+        off_spec_reasons |= DEVICE_HEALTH_REASON_LOW_FREE_HEAP;
+    }
+    if (heap.largest_free_block_bytes < DEVICE_HEALTH_LARGEST_HEAP_BLOCK_WARN_BYTES)
+    {
+        off_spec_reasons |= DEVICE_HEALTH_REASON_FRAGMENTED_HEAP;
+    }
+    if (psram.psram_ready && psram.total_bytes > 0u)
+    {
+        if (psram.free_bytes < (psram.total_bytes / DEVICE_HEALTH_PSRAM_FREE_DIVISOR))
+        {
+            off_spec_reasons |= DEVICE_HEALTH_REASON_LOW_FREE_PSRAM;
+        }
+        if (psram.largest_free_block_bytes <
+            (psram.total_bytes / DEVICE_HEALTH_PSRAM_LARGEST_BLOCK_DIVISOR))
+        {
+            off_spec_reasons |= DEVICE_HEALTH_REASON_FRAGMENTED_PSRAM;
+        }
+    }
+
+    return off_spec_reasons;
+}
+
+static uint32_t field_reasons(void)
+{
+    uint32_t off_spec_reasons = 0;
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    if (sensor_manager_tcp_degraded())
+        off_spec_reasons |= DEVICE_HEALTH_REASON_TCP_DEGRADED;
+#endif
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (sensor_manager_rtu_degraded())
+        off_spec_reasons |= DEVICE_HEALTH_REASON_RTU_DEGRADED;
+#endif
+    return off_spec_reasons;
 }
 
 void device_health_service_get_report(device_health_report_t *out_report)
@@ -119,27 +160,7 @@ void device_health_service_get_report(device_health_report_t *out_report)
         check_function_reasons |= DEVICE_HEALTH_REASON_CONFIG_IMPORT;
     }
 
-    if (heap.available_heap_bytes < DEVICE_HEALTH_FREE_HEAP_WARN_BYTES)
-    {
-        off_spec_reasons |= DEVICE_HEALTH_REASON_LOW_FREE_HEAP;
-    }
-    if (heap.largest_free_block_bytes < DEVICE_HEALTH_LARGEST_HEAP_BLOCK_WARN_BYTES)
-    {
-        off_spec_reasons |= DEVICE_HEALTH_REASON_FRAGMENTED_HEAP;
-    }
-    if (psram.psram_ready && psram.total_bytes > 0u)
-    {
-        if (psram.free_bytes < (psram.total_bytes / DEVICE_HEALTH_PSRAM_FREE_DIVISOR))
-        {
-            off_spec_reasons |= DEVICE_HEALTH_REASON_LOW_FREE_PSRAM;
-        }
-        if (psram.largest_free_block_bytes <
-            (psram.total_bytes / DEVICE_HEALTH_PSRAM_LARGEST_BLOCK_DIVISOR))
-        {
-            off_spec_reasons |= DEVICE_HEALTH_REASON_FRAGMENTED_PSRAM;
-        }
-    }
-
+    off_spec_reasons |= memory_reasons(heap, psram);
 #ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
     const board_health_t board = board_diagnostics_health();
     off_spec_reasons |= (uint32_t)board.faults << DEVICE_HEALTH_BOARD_FAULT_SHIFT;
@@ -148,10 +169,7 @@ void device_health_service_get_report(device_health_report_t *out_report)
     out_report->last_fault_code = system.last_fault_code;
     out_report->failure_reasons = failure_reasons;
     out_report->check_function_reasons = check_function_reasons;
-#if FIRMWARE_ENABLE_MODBUS_RTU
-    if (sensor_manager_rtu_degraded())
-        off_spec_reasons |= DEVICE_HEALTH_REASON_RTU_DEGRADED;
-#endif
+    off_spec_reasons |= field_reasons();
     out_report->off_spec_reasons = off_spec_reasons;
     out_report->maintenance_required_reasons = maintenance_required_reasons;
     out_report->reasons = failure_reasons | check_function_reasons |
@@ -226,22 +244,8 @@ const char *device_health_service_state_to_string(device_health_state_t state)
     }
 }
 
-void device_health_service_format_summary(const device_health_report_t *report,
-                                          char *buffer,
-                                          size_t buffer_size)
+static void append_system_reasons(const device_health_report_t *report, char *buffer, size_t buffer_size)
 {
-    if (buffer == NULL || buffer_size == 0u)
-    {
-        return;
-    }
-
-    buffer[0] = '\0';
-    if (report == NULL || report->reasons == DEVICE_HEALTH_REASON_NONE)
-    {
-        (void)snprintf(buffer, buffer_size, "Device health normal");
-        return;
-    }
-
     if ((report->reasons & DEVICE_HEALTH_REASON_RUNTIME_FAULT) != 0u)
     {
         device_health_append_reason(buffer, buffer_size, "runtime fault recorded");
@@ -274,6 +278,25 @@ void device_health_service_format_summary(const device_health_report_t *report,
     {
         device_health_append_reason(buffer, buffer_size, "configuration import in progress");
     }
+}
+
+void device_health_service_format_summary(const device_health_report_t *report,
+                                          char *buffer,
+                                          size_t buffer_size)
+{
+    if (buffer == NULL || buffer_size == 0u)
+    {
+        return;
+    }
+
+    buffer[0] = '\0';
+    if (report == NULL || report->reasons == DEVICE_HEALTH_REASON_NONE)
+    {
+        (void)snprintf(buffer, buffer_size, "Device health normal");
+        return;
+    }
+
+    append_system_reasons(report, buffer, buffer_size);
 #ifdef FIRMWARE_INDUSTRIAL_SUPERVISION
     static const char *const signals[BOARD_SIGNAL_COUNT] = {
         "PWR_IN", "3V3", "5V", "BOARD", "DO0", "DO1", "VIN", "AO_15V", "ANA_5V"
@@ -288,6 +311,10 @@ void device_health_service_format_summary(const device_health_report_t *report,
             device_health_append_reason(buffer, buffer_size, reason);
         }
     }
+#endif
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    if (report->reasons & DEVICE_HEALTH_REASON_TCP_DEGRADED)
+        device_health_append_reason(buffer, buffer_size, "Modbus TCP degraded");
 #endif
 #if FIRMWARE_ENABLE_MODBUS_RTU
     if (report->reasons & DEVICE_HEALTH_REASON_RTU_DEGRADED)

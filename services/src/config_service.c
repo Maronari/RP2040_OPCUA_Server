@@ -69,10 +69,10 @@ typedef union
 {
     uint8_t payload[sizeof(device_profile_config_t)];
     device_profile_config_t config;
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     /* Decoding is complete before runtime apply. No further decode can run
      * until this transaction commits or restores the previous bank. */
-    telemetry_channel_runtime_t rollback_samples[MODBUS_RTU_POINTS];
+    telemetry_channel_runtime_t rollback_samples[PLATFORM_CHANNEL_LIMIT];
 #endif
 } config_service_persisted_scratch_t;
 
@@ -110,7 +110,7 @@ static config_service_runtime_apply_fn g_runtime_apply_callback;
 static config_service_restart_fn g_restart_callback;
 static bool g_transaction_active;
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 static uint32_t g_acquisition_revision;
 
 uint32_t config_service_get_acquisition_revision(void)
@@ -129,6 +129,41 @@ static uint32_t mix_source(uint32_t hash, const void *data, size_t length)
     return hash;
 }
 
+static bool mapped_driver(unsigned driver)
+{
+    return driver == CONFIG_CHANNEL_DRIVER_MODBUS_RTU || driver == CONFIG_CHANNEL_DRIVER_MODBUS_TCP;
+}
+
+static uint32_t mapping_hash(const device_profile_config_t *cfg, const config_channel_definition_t *c)
+{
+    const unsigned k = c->source_index;
+    if (k >= MODBUS_RTU_POINTS)
+        return 0;
+    uint32_t hash = 2166136261u;
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    if (c->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_TCP)
+    {
+        const mb_mapping_t *m = &cfg->modbus_tcp.points[k];
+        if (m->endpoint >= MB_PEERS)
+            return 0;
+        hash = mix_source(hash, "TCP", 3);
+        hash = mix_source(hash, &cfg->modbus_tcp.devices[m->endpoint], sizeof(mb_device_t));
+        hash = mix_source(hash, &c->source_index, sizeof(c->source_index));
+        hash = mix_source(hash, m, sizeof(*m));
+    }
+    else
+#endif
+    {
+        const modbus_rtu_config_t *bus = &cfg->modbus_rtu;
+        hash = mix_source(hash, bus, offsetof(modbus_rtu_config_t, points));
+        hash = mix_source(hash, &c->source_index, sizeof(c->source_index));
+        hash = mix_source(hash, &bus->points[k], sizeof(bus->points[0]));
+    }
+    hash = mix_source(hash, &c->settings.scale, sizeof(c->settings.scale));
+    hash = mix_source(hash, &c->settings.offset, sizeof(c->settings.offset));
+    return hash ? hash : 1u;
+}
+
 /* Reconstruct from the committed profile, including on the first boot
  * after promotion. Hash only source fields, never padding or periods. */
 static uint32_t history_source_locked(const char *id)
@@ -137,16 +172,8 @@ static uint32_t history_source_locked(const char *id)
     for (size_t i = 0; i < PLATFORM_CHANNEL_LIMIT; ++i)
     {
         const config_channel_definition_t *c = &cfg->channels[i];
-        if (!c->in_use || c->driver_id != CONFIG_CHANNEL_DRIVER_MODBUS_RTU ||
-            c->source_index >= MODBUS_RTU_POINTS || strncmp(id, c->id, sizeof(c->id)))
-            continue;
-        const modbus_rtu_config_t *bus = &cfg->modbus_rtu;
-        uint32_t hash = mix_source(2166136261u, bus, offsetof(modbus_rtu_config_t, points));
-        hash = mix_source(hash, &c->source_index, sizeof(c->source_index));
-        hash = mix_source(hash, &bus->points[c->source_index], sizeof(bus->points[0]));
-        hash = mix_source(hash, &c->settings.scale, sizeof(c->settings.scale));
-        hash = mix_source(hash, &c->settings.offset, sizeof(c->settings.offset));
-        return hash ? hash : 1u;
+        if (c->in_use && mapped_driver(c->driver_id) && !strncmp(id, c->id, sizeof(c->id)))
+            return mapping_hash(cfg, c);
     }
     return 0;
 }
@@ -245,16 +272,9 @@ static void config_service_clear_stale_channel_state(const device_profile_config
 
         if (matched == NULL || matched->driver_id != prev_channel->driver_id ||
             matched->value_type != prev_channel->value_type
-#if FIRMWARE_ENABLE_MODBUS_RTU
-            || (matched->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU &&
-                (matched->source_index != prev_channel->source_index ||
-                 matched->settings.scale != prev_channel->settings.scale ||
-                 matched->settings.offset != prev_channel->settings.offset ||
-                 memcmp(&new_config->modbus_rtu, &previous_config->modbus_rtu,
-                        offsetof(modbus_rtu_config_t, points)) ||
-                 memcmp(&new_config->modbus_rtu.points[matched->source_index],
-                        &previous_config->modbus_rtu.points[prev_channel->source_index],
-                        sizeof(modbus_rtu_mapping_t))))
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+            || (mapped_driver(matched->driver_id) &&
+                mapping_hash(new_config, matched) != mapping_hash(previous_config, prev_channel))
 #endif
         )
         {
@@ -451,6 +471,59 @@ static void config_service_normalize_text_fields(device_profile_config_t *config
                                     sizeof(config->operational_location_path));
 }
 
+static void normalize_sample_settings(config_channel_definition_t *channel, bool analog_source)
+{
+    if (channel->settings.sample_period_ms == 0u)
+    {
+        channel->settings.sample_period_ms = 1000u;
+    }
+
+    if (channel->settings.publish_period_ms == 0u)
+    {
+        channel->settings.publish_period_ms = channel->settings.sample_period_ms;
+    }
+
+    if (channel->settings.history_interval_ms == 0u)
+    {
+        channel->settings.history_interval_ms = channel->settings.sample_period_ms;
+    }
+
+    if (channel->settings.scale == 0.0 && analog_source)
+    {
+        channel->settings.scale = 1.0;
+    }
+
+    if (!analog_source)
+    {
+        channel->settings.scale = 1.0;
+        channel->settings.offset = 0.0;
+        channel->has_minimum = 0u;
+        channel->has_maximum = 0u;
+    }
+
+    if (channel->settings.critical_threshold < channel->settings.warning_threshold)
+    {
+        channel->settings.critical_threshold = channel->settings.warning_threshold;
+    }
+
+    /* Symmetric low-side clamp: low-low must be at or below low, mirroring
+     * the existing critical/warning clamp above. */
+    if (channel->settings.low_low_threshold > channel->settings.low_threshold)
+    {
+        channel->settings.low_low_threshold = channel->settings.low_threshold;
+    }
+
+    if (channel->settings.alarm_hysteresis < 0.0)
+    {
+        channel->settings.alarm_hysteresis = 0.0;
+    }
+
+    if (!channel->settings.enabled)
+    {
+        channel->flags &= ~TELEMETRY_CHANNEL_FLAG_ENABLED;
+    }
+}
+
 /**
  * @brief Normalizes and defaults a single channel slot in place.
  *
@@ -546,55 +619,8 @@ static void config_service_normalize_channel(config_channel_definition_t *channe
         channel->unit[sizeof(channel->unit) - 1u] = '\0';
     }
 
-    if (channel->settings.sample_period_ms == 0u)
-    {
-        channel->settings.sample_period_ms = 1000u;
-    }
+    normalize_sample_settings(channel, analog_source);
 
-    if (channel->settings.publish_period_ms == 0u)
-    {
-        channel->settings.publish_period_ms = channel->settings.sample_period_ms;
-    }
-
-    if (channel->settings.history_interval_ms == 0u)
-    {
-        channel->settings.history_interval_ms = channel->settings.sample_period_ms;
-    }
-
-    if (channel->settings.scale == 0.0 && analog_source)
-    {
-        channel->settings.scale = 1.0;
-    }
-
-    if (!analog_source)
-    {
-        channel->settings.scale = 1.0;
-        channel->settings.offset = 0.0;
-        channel->has_minimum = 0u;
-        channel->has_maximum = 0u;
-    }
-
-    if (channel->settings.critical_threshold < channel->settings.warning_threshold)
-    {
-        channel->settings.critical_threshold = channel->settings.warning_threshold;
-    }
-
-    /* Symmetric low-side clamp: low-low must be at or below low, mirroring
-     * the existing critical/warning clamp above. */
-    if (channel->settings.low_low_threshold > channel->settings.low_threshold)
-    {
-        channel->settings.low_low_threshold = channel->settings.low_threshold;
-    }
-
-    if (channel->settings.alarm_hysteresis < 0.0)
-    {
-        channel->settings.alarm_hysteresis = 0.0;
-    }
-
-    if (!channel->settings.enabled)
-    {
-        channel->flags &= ~TELEMETRY_CHANNEL_FLAG_ENABLED;
-    }
 }
 
 /**
@@ -652,39 +678,8 @@ static void config_service_populate_product_instance_uri(device_profile_config_t
     config->product_instance_uri[sizeof(config->product_instance_uri) - 1u] = '\0';
 }
 
-/**
- * @brief Full normalization pass applied to every configuration candidate
- * before it can be validated/activated/persisted.
- *
- * Order: NUL-terminate text fields -> clamp timezone/port/network-mode to
- * valid defaults -> default static netmask/DNS if zero -> mirror
- * device_name/opcua_hostname when only one is set -> default NTP/MQTT
- * broker/topic -> normalize every channel slot
- * (`config_service_normalize_channel()`) -> populate serial number and
- * product instance URI -> validate/mirror the two location-path fields
- * against the legacy `location` field -> reapply runtime firmware identity
- * (`config_service_apply_runtime_identity()`, always last so nothing above
- * can override it).
- *
- * @param config Configuration to normalize in place; no-op if NULL.
- * @note Pure in-memory transform — never touches Flash or hardware other
- * than reading the unique board ID via
- * `config_service_populate_serial_number()`.
- */
-static void config_service_normalize(device_profile_config_t *config)
+static void normalize_network_settings(device_profile_config_t *config)
 {
-    if (config == NULL)
-    {
-        return;
-    }
-
-    config_service_normalize_text_fields(config);
-
-    if (!config_service_is_valid_timezone_offset_minutes(config->timezone_offset_minutes))
-    {
-        config->timezone_offset_minutes = 0;
-    }
-
     if (config->opcua_port == 0u)
     {
         config->opcua_port = 4840u;
@@ -743,6 +738,42 @@ static void config_service_normalize(device_profile_config_t *config)
                        config->opcua_hostname[0] != '\0' ? config->opcua_hostname : "device");
         config->mqtt_topic_root[sizeof(config->mqtt_topic_root) - 1] = '\0';
     }
+}
+
+/**
+ * @brief Full normalization pass applied to every configuration candidate
+ * before it can be validated/activated/persisted.
+ *
+ * Order: NUL-terminate text fields -> clamp timezone/port/network-mode to
+ * valid defaults -> default static netmask/DNS if zero -> mirror
+ * device_name/opcua_hostname when only one is set -> default NTP/MQTT
+ * broker/topic -> normalize every channel slot
+ * (`config_service_normalize_channel()`) -> populate serial number and
+ * product instance URI -> validate/mirror the two location-path fields
+ * against the legacy `location` field -> reapply runtime firmware identity
+ * (`config_service_apply_runtime_identity()`, always last so nothing above
+ * can override it).
+ *
+ * @param config Configuration to normalize in place; no-op if NULL.
+ * @note Pure in-memory transform — never touches Flash or hardware other
+ * than reading the unique board ID via
+ * `config_service_populate_serial_number()`.
+ */
+static void config_service_normalize(device_profile_config_t *config)
+{
+    if (config == NULL)
+    {
+        return;
+    }
+
+    config_service_normalize_text_fields(config);
+
+    if (!config_service_is_valid_timezone_offset_minutes(config->timezone_offset_minutes))
+    {
+        config->timezone_offset_minutes = 0;
+    }
+
+    normalize_network_settings(config);
 
     for (size_t index = 0u; index < PLATFORM_CHANNEL_LIMIT; ++index)
     {
@@ -827,7 +858,7 @@ static bool load_validated_profile(config_store_record_info_t *info, bool *requi
            info->payload_format == CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY &&
            config_compat_decode_versioned(info->schema_version, g_persisted_payload, size,
                                           &g_running_config, requires_migration) &&
-           config_validate_service_validate_candidate(&g_running_config, NULL, 0u) ==
+           config_validate_service_validate_saved(&g_running_config) ==
                CONFIG_VALIDATE_RESULT_OK;
 }
 
@@ -894,10 +925,10 @@ bool config_service_init(const device_profile_config_t *defaults)
 
     config_service_normalize(&g_running_config);
     config_service_normalize(&g_staged_config);
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     g_acquisition_revision = g_running_revision;
-    if (g_running_config.modbus_rtu.baud &&
-        config_validate_service_validate_candidate(&g_running_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+    if (config_profile_schema(&g_running_config) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
+        config_validate_service_validate_saved(&g_running_config) != CONFIG_VALIDATE_RESULT_OK)
         return false;
 #endif
     if (g_default_config_valid)
@@ -1073,7 +1104,7 @@ bool config_service_apply(void)
     taskENTER_CRITICAL();
     g_running_config = normalized_config;
     g_running_revision = candidate_revision;
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     g_acquisition_revision = g_running_revision;
 #endif
     taskEXIT_CRITICAL();
@@ -1083,6 +1114,18 @@ bool config_service_apply(void)
     config_service_end_transaction();
     return true;
 }
+
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+static bool validate_rollback_target(device_profile_config_t *target)
+{
+    size_t size = 0;
+    config_store_record_info_t info = {0};
+    return config_store_load_last_known_good(g_persisted_payload, sizeof(g_persisted_payload), &size, &info) &&
+           info.payload_format == CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY &&
+           config_compat_decode_versioned(info.schema_version, g_persisted_payload, size, target, NULL) &&
+           config_validate_service_validate_saved(target) == CONFIG_VALIDATE_RESULT_OK;
+}
+#endif
 
 static config_service_rollback_result_t rollback_running(void)
 {
@@ -1098,14 +1141,8 @@ static config_service_rollback_result_t rollback_running(void)
         return CONFIG_SERVICE_ROLLBACK_UNAVAILABLE;
     }
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
-    /* Verify an explicit rollback target before replacing a usable RUNNING. */
-    if (!config_store_load_last_known_good(g_persisted_payload, sizeof(g_persisted_payload),
-                                           &payload_size, &info) ||
-        info.payload_format != CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY ||
-        !config_compat_decode_versioned(info.schema_version, g_persisted_payload, payload_size,
-                                        &recovered_config, NULL) ||
-        config_validate_service_validate_candidate(&recovered_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+    if (!validate_rollback_target(&recovered_config))
         return CONFIG_SERVICE_ROLLBACK_UNAVAILABLE;
 #endif
     if (!config_store_recover_fallback_to_last_known_good(NULL))
@@ -1137,7 +1174,7 @@ static config_service_rollback_result_t rollback_running(void)
                                         payload_size,
                                         &recovered_config,
                                         &unused_requires_migration) ||
-        config_validate_service_validate_candidate(&recovered_config, NULL, 0u) !=
+        config_validate_service_validate_saved(&recovered_config) !=
             CONFIG_VALIDATE_RESULT_OK)
     {
         return CONFIG_SERVICE_ROLLBACK_FLASH_CHANGED_INCOMPLETE;
@@ -1164,14 +1201,14 @@ static config_service_rollback_result_t rollback_running(void)
         return CONFIG_SERVICE_ROLLBACK_FLASH_CHANGED_INCOMPLETE;
     }
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     config_service_clear_stale_channel_state(&recovered_config, &g_running_config);
 #endif
     taskENTER_CRITICAL();
     g_running_config = recovered_config;
     g_staged_config = recovered_config;
     g_running_revision = recovered_revision;
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     g_acquisition_revision = g_running_revision;
 #endif
     g_staged_revision = g_running_revision;
@@ -1228,9 +1265,9 @@ bool config_service_set_asset_id(const char *value)
     memset(persisted_config.asset_id, 0, sizeof(persisted_config.asset_id));
     memcpy(persisted_config.asset_id, value, value_length + 1u);
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
-    if (persisted_config.modbus_rtu.baud &&
-        config_validate_service_validate_candidate(&persisted_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+    if (config_profile_schema(&persisted_config) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
+        config_validate_service_validate_saved(&persisted_config) != CONFIG_VALIDATE_RESULT_OK)
         return false;
 #endif
     if (!config_store_save_payload(&persisted_config,
@@ -1403,32 +1440,51 @@ bool config_service_stage_copy_channel(size_t index, config_channel_definition_t
     return true;
 }
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+static bool release_binding(device_profile_config_t *config, const config_channel_definition_t *old)
+{
+    const unsigned k = old->source_index;
+    if (k >= MODBUS_RTU_POINTS)
+        return false;
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    if (old->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_TCP)
+    {
+        mb_config_t *tcp = &config->modbus_tcp;
+        unsigned endpoint = tcp->points[k].endpoint;
+        if (endpoint >= MB_PEERS)
+            return false;
+        tcp->points[k] = (mb_mapping_t){0};
+        for (unsigned i = 0; i < MB_POINTS; ++i)
+            if (tcp->points[i].function && tcp->points[i].endpoint == endpoint)
+                return true;
+        tcp->devices[endpoint] = (mb_device_t){0};
+        return true;
+    }
+#endif
+    modbus_rtu_config_t *bus = &config->modbus_rtu;
+    memset(&bus->points[k], 0, sizeof(bus->points[0]));
+    for (unsigned i = 0; i < MODBUS_RTU_POINTS; ++i)
+        if (bus->points[i].slave)
+            return true;
+    memset(bus, 0, sizeof(*bus));
+    return true;
+}
+
 static bool edit_channel_slot(device_profile_config_t *config, size_t index,
                               const config_channel_definition_t *channel)
 {
     const config_channel_definition_t *old = &config->channels[index];
     /* A slot edit cannot create/rebind a mapping. A clear releases it. */
-    if (channel->in_use && channel->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU &&
+    if (channel->in_use && mapped_driver(channel->driver_id) &&
         (!old->in_use || old->driver_id != channel->driver_id ||
          old->source_index != channel->source_index))
         return false;
-    if (old->in_use && old->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU &&
-        (!channel->in_use || channel->driver_id != old->driver_id))
-    {
-        if (old->source_index >= MODBUS_RTU_POINTS)
-            return false;
-        modbus_rtu_config_t *bus = &config->modbus_rtu;
-        memset(&bus->points[old->source_index], 0, sizeof(bus->points[0]));
-        unsigned i = 0;
-        while (i < MODBUS_RTU_POINTS && !bus->points[i].slave)
-            ++i;
-        if (i == MODBUS_RTU_POINTS)
-            memset(bus, 0, sizeof(*bus));
-    }
+    if (old->in_use && mapped_driver(old->driver_id) &&
+        (!channel->in_use || channel->driver_id != old->driver_id) && !release_binding(config, old))
+        return false;
     const uint32_t old_flags = old->flags;
     config->channels[index] = *channel;
-    if (!channel->in_use || channel->driver_id != CONFIG_CHANNEL_DRIVER_MODBUS_RTU)
+    if (!channel->in_use || !mapped_driver(channel->driver_id))
         return true;
     config_channel_definition_t *edit = &config->channels[index];
     /* The legacy slot editor omits the type and flags when disabled. */
@@ -1460,15 +1516,15 @@ bool config_service_stage_set_channel(size_t index, const config_channel_definit
     updated_config = g_staged_config;
     taskEXIT_CRITICAL();
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     if (!edit_channel_slot(&updated_config, index, channel))
         return false;
     /* SetChannelConfig cannot supply the catalog type for a new local
      * slot. Resolve those defaults before validating the mixed profile. */
-    const bool resolve_defaults = channel->in_use && channel->driver_id != CONFIG_CHANNEL_DRIVER_MODBUS_RTU && !channel->flags;
+    const bool resolve_defaults = channel->in_use && !mapped_driver(channel->driver_id) && !channel->flags;
     if (resolve_defaults)
         config_service_normalize_channel(&updated_config.channels[index], index);
-    if (updated_config.modbus_rtu.baud &&
+    if (config_profile_schema(&updated_config) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
         config_validate_service_validate_candidate(&updated_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
         return false;
     if (!resolve_defaults)
@@ -1491,6 +1547,19 @@ bool config_service_stage_clear_channel(size_t index)
     return config_service_stage_set_channel(index, &cleared_channel);
 }
 
+static bool prepare_replacement(const device_profile_config_t *input, device_profile_config_t *normalized)
+{
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+    /* Do not repair invalid acquisition settings with legacy defaults. */
+    if (config_profile_schema(input) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
+        config_validate_service_validate_candidate(input, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+        return false;
+#endif
+    *normalized = *input;
+    config_service_normalize(normalized);
+    return config_validate_service_validate_candidate(normalized, NULL, 0u) == CONFIG_VALIDATE_RESULT_OK;
+}
+
 bool config_service_replace_and_save(const device_profile_config_t *config, bool apply_running)
 {
     device_profile_config_t normalized_config;
@@ -1509,19 +1578,7 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
         return false;
     }
 
-#if FIRMWARE_ENABLE_MODBUS_RTU
-    if (config->modbus_rtu.baud &&
-        config_validate_service_validate_candidate(config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
-    {
-        config_service_end_transaction();
-        return false;
-    }
-#endif
-    normalized_config = *config;
-    config_service_normalize(&normalized_config);
-
-    if (config_validate_service_validate_candidate(&normalized_config, NULL, 0u) !=
-        CONFIG_VALIDATE_RESULT_OK)
+    if (!prepare_replacement(config, &normalized_config))
     {
         config_service_end_transaction();
         return false;
@@ -1553,8 +1610,8 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
         return false;
     }
 
-    if (apply_running && runtime_apply != NULL &&
-        !runtime_apply(&normalized_config, candidate_revision))
+    const bool activate = apply_running && runtime_apply != NULL;
+    if (activate && !runtime_apply(&normalized_config, candidate_revision))
     {
         (void)config_store_discard_staged();
         /* Keep a valid but non-running candidate staged for correction/retry. */
@@ -1569,7 +1626,7 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
     if (!config_store_commit_staged(NULL))
     {
         (void)config_store_discard_staged();
-        if (apply_running && runtime_apply != NULL)
+        if (activate)
         {
             (void)runtime_apply(&previous_running, previous_revision);
         }
@@ -1587,7 +1644,7 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
         taskENTER_CRITICAL();
         g_running_config = normalized_config;
         g_running_revision = candidate_revision;
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
         g_acquisition_revision = g_running_revision;
 #endif
         taskEXIT_CRITICAL();
@@ -1632,7 +1689,7 @@ bool config_service_save(void)
     taskEXIT_CRITICAL();
 
     config_service_normalize(&normalized_config);
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     if (config_validate_service_validate_candidate(&normalized_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
         return false;
 #endif

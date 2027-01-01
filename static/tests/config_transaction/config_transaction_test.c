@@ -217,6 +217,11 @@ bool config_store_load_active(void *buffer, size_t size, size_t *payload_size, c
     info->schema_version = 1u;
     return true;
 }
+
+config_validate_service_result_t config_validate_service_validate_saved(const device_profile_config_t *profile)
+{
+    return config_validate_service_validate_candidate(profile, NULL, 0u);
+}
 bool config_store_save_payload(const void *payload, size_t size, uint16_t format, uint32_t schema, config_store_record_info_t *info)
 { (void)payload; (void)size; (void)format; (void)schema; (void)info; return true; }
 /* Always "committed" -- this suite exercises apply()/replace_and_save()'s

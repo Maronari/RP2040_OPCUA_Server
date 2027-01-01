@@ -148,10 +148,18 @@ config_validate_service_result_t config_validate_service_check_import_session(
     uint32_t *out_payload_crc32,
     uint32_t *out_schema_version);
 
+/* Signed imports report the outer package size and CRC, even though
+ * only the authenticated inner document is passed to the decoder. */
+typedef struct
+{
+    uint32_t size;
+    uint32_t crc32;
+} config_import_identity_t;
+
 /**
  * @brief Second stage: decodes @p payload (JSON or versioned binary) with
  * @p schema_version, runs the semantic gate, and fills @p out_report with
- * @p report_size / @p report_crc32. JSON payloads also reject credentials in
+ * the outer import @p identity. JSON payloads also reject credentials in
  * mqtt.brokerUrl (CREDENTIALS_IN_URL).
  * @param out_candidate Written only on CONFIG_VALIDATE_RESULT_OK; optional.
  */
@@ -159,8 +167,7 @@ config_validate_service_result_t config_validate_service_validate_payload(
     const uint8_t *payload,
     size_t payload_size,
     uint32_t schema_version,
-    uint32_t report_size,
-    uint32_t report_crc32,
+    config_import_identity_t identity,
     config_validate_service_report_t *out_report,
     device_profile_config_t *out_candidate);
 
@@ -203,6 +210,16 @@ config_validate_service_result_t config_validate_service_validate_candidate(
     const device_profile_config_t *candidate,
     char *message,
     size_t message_size);
+
+/**
+ * @brief Checks a profile read back from Flash or already running.
+ *
+ * Same as `config_validate_service_validate_candidate()` without the
+ * per-slot `GetChannelConfig` limit added in v0.7.1. A mapped profile that
+ * v0.7.0 accepted must still boot and roll back. New candidates must not
+ * use this entry point.
+ */
+config_validate_service_result_t config_validate_service_validate_saved(const device_profile_config_t *profile);
 
 /**
  * @brief One channel slot whose configured `driver_id` has no match in the

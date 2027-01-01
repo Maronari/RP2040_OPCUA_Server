@@ -8,7 +8,7 @@ void *pvPortMalloc(size_t size);
 void vPortFree(void *pointer);
 
 typedef uint32_t TickType_t;
-#if FIRMWARE_ENABLE_MODBUS_RTU
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 /* Types used by the Device Health report's diagnostics dependency. */
 #define configMAX_TASK_NAME_LEN 16u
 typedef enum { eRunning, eReady, eBlocked, eSuspended, eDeleted, eInvalid } eTaskState;

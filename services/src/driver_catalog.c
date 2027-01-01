@@ -37,6 +37,14 @@
 #include "drivers/native_channel_driver.h"
 #include "drivers/synthetic_driver.h"
 #include "drivers/uic_driver.h"
+#if FIRMWARE_ENABLE_MODBUS_TCP
+#include "drivers/modbus_tcp_channel_driver.h"
+
+static bool validate_tcp(uint8_t index, uint8_t flags)
+{
+    return index < MB_POINTS && flags == 0u;
+}
+#endif
 #if FIRMWARE_ENABLE_MODBUS_RTU
 #include "drivers/modbus_rtu_channel_driver.h"
 
@@ -415,6 +423,22 @@ static const driver_catalog_entry_t g_driver_catalog[] = {
         .driver = &g_synthetic_driver,
     },
 #endif
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    {
+        .driver_id = CONFIG_CHANNEL_DRIVER_MODBUS_TCP,
+        .name = "modbus_tcp",
+        .default_unit = "",
+        .default_kind = TELEMETRY_CHANNEL_KIND_ANALOG,
+        .default_value_type = TELEMETRY_CHANNEL_VALUE_DOUBLE,
+        .default_flags = TELEMETRY_CHANNEL_FLAG_ENABLED,
+        .analog = true,
+        .supported_value_types = TELEMETRY_CHANNEL_VALUE_TYPE_BIT(TELEMETRY_CHANNEL_VALUE_DOUBLE),
+        .capabilities = TELEMETRY_DRIVER_CAPABILITY_START | TELEMETRY_DRIVER_CAPABILITY_STOP |
+                        TELEMETRY_DRIVER_CAPABILITY_READ,
+        .validate_source = validate_tcp,
+        .driver = &modbus_tcp_channel_driver,
+    },
+#endif
 #if FIRMWARE_ENABLE_MODBUS_RTU
     {
         .driver_id = CONFIG_CHANNEL_DRIVER_MODBUS_RTU,
@@ -498,66 +522,10 @@ static size_t required_claims(uint8_t driver_id)
     return 1u;
 }
 
-bool driver_catalog_get_resource_claims(uint8_t driver_id,
-                                        uint8_t source_index,
-                                        uint8_t source_flags,
-                                        driver_catalog_resource_claim_t *out_claims,
-                                        size_t claims_capacity,
-                                        size_t *out_claim_count)
+static void industrial_channel_claims(uint8_t driver_id, uint8_t source_index,
+                                      driver_catalog_resource_claim_t *out_claims)
 {
-    const driver_catalog_entry_t *entry = driver_catalog_get_by_id(driver_id);
-
-    if (out_claim_count == NULL || entry == NULL || entry->validate_source == NULL ||
-        !entry->validate_source(source_index, source_flags))
-    {
-        return false;
-    }
-    const size_t required = required_claims(driver_id);
-    *out_claim_count = required;
-    if (out_claims == NULL || claims_capacity < required)
-    {
-        return false;
-    }
-    out_claims[0] = (driver_catalog_resource_claim_t){
-        .type = DRIVER_CATALOG_RESOURCE_NONE,
-        .index = 0u,
-        .shared = true,
-    };
-#if FIRMWARE_ENABLE_MODBUS_RTU
-    if (driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU)
-    {
-        const uint8_t pins[] = {INDUSTRIAL_RS485_TX_GPIO, INDUSTRIAL_RS485_RX_GPIO, INDUSTRIAL_RS485_DE_RE_GPIO};
-        out_claims[0] = (driver_catalog_resource_claim_t){
-            .type = DRIVER_CATALOG_RESOURCE_UART_PERIPHERAL, .index = INDUSTRIAL_RS485_UART,
-            .shared = true, .shared_owner = driver_id};
-        for (size_t i = 0; i < 3; ++i)
-            out_claims[i + 1] = (driver_catalog_resource_claim_t){
-                .type = DRIVER_CATALOG_RESOURCE_GPIO, .index = pins[i], .shared = true, .shared_owner = driver_id};
-        return true;
-    }
-#endif
-    if (driver_id == CONFIG_CHANNEL_DRIVER_INTERNAL_TEMP)
-    {
-        out_claims[0].type = DRIVER_CATALOG_RESOURCE_ADC_PERIPHERAL;
-    }
-    else if (driver_id == CONFIG_CHANNEL_DRIVER_ADC_VOLTAGE)
-    {
-        out_claims[0].type = DRIVER_CATALOG_RESOURCE_ADC_INPUT;
-        out_claims[0].index = source_index;
-        out_claims[0].shared = false;
-        out_claims[1] = (driver_catalog_resource_claim_t){
-            .type = DRIVER_CATALOG_RESOURCE_ADC_PERIPHERAL,
-            .index = 0u,
-            .shared = true,
-        };
-    }
-    else if (driver_id == CONFIG_CHANNEL_DRIVER_GPIO_INPUT || driver_id == CONFIG_CHANNEL_DRIVER_GPIO_OUTPUT)
-    {
-        out_claims[0].type = DRIVER_CATALOG_RESOURCE_GPIO;
-        out_claims[0].index = source_index;
-        out_claims[0].shared = false;
-    }
-    else if (driver_id == CONFIG_CHANNEL_DRIVER_ADS8688)
+    if (driver_id == CONFIG_CHANNEL_DRIVER_ADS8688)
     {
         /* source_index selects one of the chip's 8 mux inputs -- exclusive,
          * so two configured channels cannot both bind AI-n. Only one
@@ -667,6 +635,71 @@ bool driver_catalog_get_resource_claims(uint8_t driver_id,
             .index = (uint8_t)(INDUSTRIAL_UIC_BASE_GPIO + source_index),
             .shared = false,
         };
+    }
+}
+
+bool driver_catalog_get_resource_claims(uint8_t driver_id,
+                                        uint8_t source_index,
+                                        uint8_t source_flags,
+                                        driver_catalog_resource_claim_t *out_claims,
+                                        size_t claims_capacity,
+                                        size_t *out_claim_count)
+{
+    const driver_catalog_entry_t *entry = driver_catalog_get_by_id(driver_id);
+
+    if (out_claim_count == NULL || entry == NULL || entry->validate_source == NULL ||
+        !entry->validate_source(source_index, source_flags))
+    {
+        return false;
+    }
+    const size_t required = required_claims(driver_id);
+    *out_claim_count = required;
+    if (out_claims == NULL || claims_capacity < required)
+    {
+        return false;
+    }
+    out_claims[0] = (driver_catalog_resource_claim_t){
+        .type = DRIVER_CATALOG_RESOURCE_NONE,
+        .index = 0u,
+        .shared = true,
+    };
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU)
+    {
+        const uint8_t pins[] = {INDUSTRIAL_RS485_TX_GPIO, INDUSTRIAL_RS485_RX_GPIO, INDUSTRIAL_RS485_DE_RE_GPIO};
+        out_claims[0] = (driver_catalog_resource_claim_t){
+            .type = DRIVER_CATALOG_RESOURCE_UART_PERIPHERAL, .index = INDUSTRIAL_RS485_UART,
+            .shared = true, .shared_owner = driver_id};
+        for (size_t i = 0; i < 3; ++i)
+            out_claims[i + 1] = (driver_catalog_resource_claim_t){
+                .type = DRIVER_CATALOG_RESOURCE_GPIO, .index = pins[i], .shared = true, .shared_owner = driver_id};
+        return true;
+    }
+#endif
+    if (driver_id == CONFIG_CHANNEL_DRIVER_INTERNAL_TEMP)
+    {
+        out_claims[0].type = DRIVER_CATALOG_RESOURCE_ADC_PERIPHERAL;
+    }
+    else if (driver_id == CONFIG_CHANNEL_DRIVER_ADC_VOLTAGE)
+    {
+        out_claims[0].type = DRIVER_CATALOG_RESOURCE_ADC_INPUT;
+        out_claims[0].index = source_index;
+        out_claims[0].shared = false;
+        out_claims[1] = (driver_catalog_resource_claim_t){
+            .type = DRIVER_CATALOG_RESOURCE_ADC_PERIPHERAL,
+            .index = 0u,
+            .shared = true,
+        };
+    }
+    else if (driver_id == CONFIG_CHANNEL_DRIVER_GPIO_INPUT || driver_id == CONFIG_CHANNEL_DRIVER_GPIO_OUTPUT)
+    {
+        out_claims[0].type = DRIVER_CATALOG_RESOURCE_GPIO;
+        out_claims[0].index = source_index;
+        out_claims[0].shared = false;
+    }
+    else
+    {
+        industrial_channel_claims(driver_id, source_index, out_claims);
     }
     return true;
 }

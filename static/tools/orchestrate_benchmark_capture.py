@@ -429,7 +429,105 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def metric(row, field, minimum=0, maximum=math.inf):
+    value = row.get(field)
+    require(type(value) in (float, int) and math.isfinite(value) and minimum <= value <= maximum,
+            f"missing or out-of-range {field}")
+    return value
+
+
+def tcp_latency(row, clients):
+    samples = row.get("readsMs")
+    require(isinstance(samples, list) and 1000 <= len(samples) <= 100000, "read count")
+    require(all(type(x) in (float, int) and math.isfinite(x) and x >= 0 for x in samples), "read sample")
+    latency = sorted(samples)[math.ceil(.99 * len(samples)) - 1]
+    require(latency <= (120 if clients == 1 else 1000), "absolute read p99")
+    return latency
+
+
+def check_tcp_run(row, case, clients):
+    require(row.get("security") == "Basic256Sha256/SignAndEncrypt", "secure sessions")
+    require(row.get("mqtt") is (clients == 4) and row.get("maximumExport") is (clients == 4), "load")
+    require(isinstance(row.get("network"), dict) and row["network"], "network provenance")
+    require(isinstance(row.get("build"), str) and row["build"].strip(), "build provenance")
+    metric(row, "warmupS", 60)
+    metric(row, "durationS", 600)
+    metric(row, "coldSetupMs", 0, 5000)
+    metric(row, "warmSetupMs", 0, 5000)
+    for field in ("watchdogResets", "lwipFailures", "leakedConnections", "allocationFailures"):
+        metric(row, field, 0, 0)
+    metric(row, "watchdogProgress", 1)
+    if case != "link-loss":
+        metric(row, "lostSessions", 0, 0)
+        metric(row, "missedPublishes", 0, 0)
+    for key, floor in (("heapMin", 32768), ("largestBlockMin", 16384), ("sensorStack", 512),
+                       ("networkStack", 512), ("tcpipStack", 512), ("opcuaStack", 4096)):
+        metric(row, key, floor)
+    active = case not in ("off", "idle")
+    expected = 2 if active else 0
+    metric(row, "devices", expected, expected)
+    metric(row, "groups", 8 if active else 0, 8 if active else 0)
+    if active:
+        metric(row, "periodMs", 2000, 2000)
+        metric(row, "grantGapMs", 0, 20)
+        metric(row, "sensorPassUs", 0, 250)
+        metric(row, "coreCallbackUs", 0, 250)
+        metric(row, "closeMs", 0, 40)
+        metric(row, "deadlineMissesHealthy", 0, 0)
+        metric(row, "retries", int(case in ("one-silent", "all-silent", "restart")))
+        if case != "all-silent":
+            metric(row, "healthyReplyMs", 0, 100)
+            metric(row, "initialSweepMs", 1, 2200)
+            metric(row, "healthyGapMs", 1, 3400 if case == "one-silent" else 3600)
+    if case in ("restart", "link-loss"):
+        cycles = row.get("cycles")
+        require(isinstance(cycles, list) and 10 <= len(cycles) <= 1000, "recovery cycles")
+        for cycle in cycles:
+            metric(cycle, "freshSampleMs", 1, 11000 if case == "restart" else 2200)
+            if case == "link-loss":
+                metric(cycle, "freshSessions", clients)
+                metric(cycle, "phyMs")
+                metric(cycle, "dhcpMs")
+    return tcp_latency(row, clients), metric(row, "psramPeak", 1)
+
+
+def compare_tcp(document):
+    rows = document["runs"]
+    matrix = list(benchmark_profiles.tcp_matrix())
+    require(len(rows) == len(matrix), "incomplete TCP matrix")
+    require(all(type(r["clients"]) is int and type(r["repeat"]) is int for r in rows), "matrix axes")
+    indexed = {(r["clients"], r["repeat"], r["case"]): r for r in rows}
+    require(set(indexed) == set(matrix), "duplicate or unexpected TCP case")
+    disabled = indexed[1, 1, "off"]["build"]
+    enabled = indexed[1, 1, "idle"]["build"]
+    require(disabled != enabled, "TCP-off and enabled measurements need distinct images")
+    results = []
+    for clients, repeat, case in matrix:
+        row = indexed[clients, repeat, case]
+        latency, peak = check_tcp_run(row, case, clients)
+        require(row["build"] == (disabled if case == "off" else enabled), "inconsistent image")
+        if case == "off":
+            baseline, memory, network = latency, peak, row["network"]
+            duration = row["durationS"]
+        require(row["durationS"] == duration, "duration mismatch")
+        require(network == row["network"], "network mismatch")
+        require(latency <= 1.2 * baseline + 5, "relative read p99")
+        require(peak <= memory + 8192, "PSRAM growth")
+        results.append(dict(clients=clients, repeat=repeat, case=case, p99Ms=latency, psramDelta=peak-memory))
+    return results
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["--compare-tcp"]:
+        try:
+            with Path(sys.argv[2]).open("rb") as stream:
+                raw = stream.read(MAX_JSON_BYTES + 1)
+            require(len(raw) <= MAX_JSON_BYTES, "capture size")
+            print(json.dumps(compare_tcp(json.loads(raw)), allow_nan=False))
+            return 0
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, OverflowError) as exc:
+            print(f"TCP capture rejected ({type(exc).__name__})", file=sys.stderr)
+            return 1
     args = parse_args()
     try:
         import serial
