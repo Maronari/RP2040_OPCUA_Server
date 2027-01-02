@@ -47,6 +47,7 @@ typedef struct
  * callbacks. Registry event masks are exchanged under the slot lock. */
 bool computed_bank_create(const computed_profile_t *request, uint32_t revision, computed_bank_t **out);
 void sensor_manager_finish_graph(void);
+bool sensor_manager_reserve_transports(const device_profile_config_t *profile);
 bool sensor_manager_activate_reserved(const device_profile_config_t *profile, uint32_t revision,
                                        computed_bank_t *bank);
 bool sensor_manager_activate_graph(const computed_profile_t *request, uint32_t revision);

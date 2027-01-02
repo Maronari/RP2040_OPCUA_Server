@@ -24,6 +24,7 @@ static uint32_t g_fail_start_mask;
 static uint32_t g_timeout_start_mask;
 static uint32_t g_timeout_self_test_mask;
 static uint32_t g_fail_self_test_mask;
+static uint32_t g_fail_read_mask;
 static jmp_buf g_delay_exit;
 static unsigned reports;
 
@@ -127,6 +128,10 @@ static telemetry_driver_result_t fake_read(telemetry_channel_t *channel, uint32_
         /* A device that never answered startup does not answer reads either;
          * channel_manager_poll_all() turns this into SERVICE_QUALITY_BAD. */
         return TELEMETRY_DRIVER_RESULT_TIMEOUT;
+    }
+    if ((g_fail_read_mask & (1u << source_of(channel))) != 0u)
+    {
+        return TELEMETRY_DRIVER_RESULT_HARDWARE_FAILURE;
     }
     channel->runtime.value.f32 = (float)g_hardware_source;
     return TELEMETRY_DRIVER_RESULT_OK;
@@ -404,5 +409,20 @@ int main(void)
     assert(channel_manager_count() == 2u);
     assert(!channel_manager_copy_snapshot_by_id("channel.broken.1", &snapshot));
     assert(channel_manager_copy_snapshot_by_id("channel.absent.2", &snapshot));
+
+    /* config_service activates a profile on its own stack. The bank must not
+     * keep pointers into it: a later rollback registers the same text again. */
+    g_fail_self_test_mask = g_timeout_self_test_mask = g_timeout_start_mask = 0u;
+    memset(&g_profile, 0, sizeof(g_profile));
+    set_channel(0u, "channel.borrowed.1", 1u);
+    static device_profile_config_t transaction_profile;
+    transaction_profile = g_profile;
+    assert(sensor_manager_activate_config(&transaction_profile, ++g_revision));
+    memset(&transaction_profile, 0x55, sizeof(transaction_profile));
+    set_channel(0u, "channel.broken.2", 3u);
+    g_fail_read_mask = 1u << 3u; /* fails after the registry was replaced */
+    assert(!sensor_manager_activate_config(&g_profile, g_revision + 1u));
+    assert(channel_manager_count() == 1u);
+    assert(channel_manager_copy_snapshot_by_id("channel.borrowed.1", &snapshot));
     return 0;
 }

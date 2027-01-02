@@ -2050,7 +2050,8 @@ static bool reserve_graph(graph_replacement_t *tx, const device_profile_config_t
     return computed_profile_encode(tx->profile, tx->table, tx->wire, COMPUTED_WIRE_BYTES) &&
            computed_profile_fits(tx->profile, tx->table) &&
            prepare_identities(tx->profile, tx->table, tx->identities) &&
-           unambiguous_history(tx) && computed_bank_create(&request, tx->revision, &tx->bank);
+           unambiguous_history(tx) && computed_bank_create(&request, tx->revision, &tx->bank) &&
+           (!g_runtime_apply_callback || sensor_manager_reserve_transports(tx->profile));
 }
 
 static void install_graph(graph_replacement_t *tx, bool rollback)
@@ -2190,7 +2191,9 @@ static config_service_rollback_result_t rollback_graph_profile(void)
     graph_replacement_t tx = {.profile = &normalized};
     config_store_record_info_t info = {0};
     config_service_rollback_result_t result = CONFIG_SERVICE_ROLLBACK_UNAVAILABLE;
-    if (load_graph_target(&tx, &info) && config_store_recover_fallback_to_last_known_good(&info))
+    if (load_graph_target(&tx, &info) &&
+        (!g_runtime_apply_callback || sensor_manager_reserve_transports(tx.profile)) &&
+        config_store_recover_fallback_to_last_known_good(&info))
     {
         result = CONFIG_SERVICE_ROLLBACK_FLASH_CHANGED_INCOMPLETE;
         tx.revision = info.generation ? info.generation : g_running_revision + 1;

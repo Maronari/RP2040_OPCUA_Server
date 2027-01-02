@@ -486,6 +486,7 @@ static void mixed_graph(void)
         c->source_index = i;
         c->kind = TELEMETRY_CHANNEL_KIND_COMPUTED;
         c->settings.sample_period_ms = 100;
+        c->settings.publish_period_ms = c->settings.history_interval_ms = 100;
         snprintf(c->id, sizeof(c->id), "C%u", i);
     }
     computed_profile_t request = {&profile, &table, 128, false};
@@ -567,6 +568,52 @@ static void check_allocations(const computed_table_t *table, uint32_t sequence)
         assert(!config_service_transaction_active());
     }
 }
+
+#if FIRMWARE_ENABLE_MODBUS_RTU && FIRMWARE_ENABLE_MODBUS_TCP
+/* The first graph with a transport needs adapter storage as well. Running
+ * out of it must not spend the signed sequence or touch Flash. */
+static void check_transport_reservation(const computed_table_t *table)
+{
+    const device_profile_config_t saved = candidate;
+    run(20); /* SensorTask returns adapter storage left by earlier cases. */
+    const unsigned live = allocations, writes = medium.program_count;
+    const uint32_t floor = floor_value;
+    /* Case 13 has both, so RTU is already reserved when TCP is refused. */
+    for (unsigned driver = 11; driver <= 13; ++driver)
+    {
+        config_channel_definition_t *c = &candidate.channels[2];
+        *c = candidate.channels[1];
+        c->driver_id = driver == 11 ? 11 : 12;
+        c->source_index = 0;
+        c->kind = 0;
+        c->settings.sample_period_ms = 2000;
+        strcpy(c->id, "remote");
+        if (driver == 13)
+        {
+            candidate.channels[3] = *c;
+            candidate.channels[3].driver_id = 11;
+            strcpy(candidate.channels[3].id, "bus");
+        }
+        if (driver != 12)
+        {
+            candidate.modbus_rtu = map;
+            candidate.modbus_rtu.points[0] = (modbus_rtu_mapping_t){.slave=1,.function=3,.width=1};
+        }
+        if (driver != 11)
+        {
+            candidate.modbus_tcp.devices[0] = (mb_device_t){{192,168,10,20},502,255,0};
+            candidate.modbus_tcp.points[0] = (mb_mapping_t){100,0,3,0,1,0,0};
+        }
+        fail_nth = driver == 13 ? 5 : 4; /* wire, table, bank, then the adapters */
+        assert(!config_service_apply_computed(&candidate, table, floor + 1, advance));
+        assert(!fail_nth && allocations == live + (driver == 13) && medium.program_count == writes);
+        assert(floor_value == floor && !config_service_transaction_active());
+        candidate = saved;
+        run(20);
+        assert(allocations == live);
+    }
+}
+#endif
 
 static void check_ring(size_t count)
 {
@@ -719,6 +766,9 @@ static void schema_four(void)
     check_codec(table);
     assert(!config_service_apply_computed(&candidate, &table, 0, advance));
     check_allocations(&table, 1);
+#if FIRMWARE_ENABLE_MODBUS_RTU && FIRMWARE_ENABLE_MODBUS_TCP
+    check_transport_reservation(&table);
+#endif
     unconfirmed = true;
     assert(!config_service_apply_computed(&candidate, &table, 1, advance) && !floor_value);
     unconfirmed = false;

@@ -2384,12 +2384,25 @@ bool config_validate_service_write_report_json(char *buffer,
         return false;
     }
 
+    char escaped[2u * (sizeof(report->message) - 1u) + 1u];
+    size_t used = 0u;
+    for (size_t i = 0u; i < sizeof(report->message) && report->message[i]; ++i)
+    {
+        if (i == sizeof(report->message) - 1u)
+            return false;
+        const char ch = report->message[i];
+        if (ch == '"' || ch == '\\')
+            escaped[used++] = '\\';
+        escaped[used++] = (unsigned char)ch < 0x20u ? ' ' : ch;
+    }
+    escaped[used] = '\0';
+
     written = snprintf(buffer,
                        buffer_size,
                        "{\"valid\":%s,\"result\":\"%s\",\"message\":\"%s\",\"schemaVersion\":%u,\"payloadSize\":%u,\"payloadCrc32\":\"0x%08lx\"}",
                        report->valid ? "true" : "false",
                        config_validate_service_result_to_string(report->result),
-                       report->message,
+                       escaped,
                        (unsigned)report->schema_version,
                        (unsigned)report->payload_size,
                        (unsigned long)report->payload_crc32);

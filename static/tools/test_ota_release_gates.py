@@ -87,6 +87,23 @@ class ReleaseGates(unittest.TestCase):
                 build_inputs(build, "a" * 40, "toolchain", False)
 
 
+    def test_blocking_cppcheck_variants(self):
+        workflow = (pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/build.yml").read_text(
+            encoding="utf-8")
+        analysis = workflow.split("\n  analysis:", 1)[1].split("\n  renode_experiment:", 1)[0]
+        self.assertNotRegex(analysis, r"continue-on-error|\|\|\s*true|set \+e")
+        run, upload = analysis.split("uses: actions/upload-artifact@", 1)
+        self.assertRegex(run, r"set -e\s+(?:#.*\s+)*for pack in base industrial; do\s+for computed in OFF ON; do")
+        inner = run.split("for computed in OFF ON; do", 1)[1].split("done", 1)[0]
+        for token in ('variant="${pack}-${computed}"', 'cmake -S . -B "build-${variant}"',
+                      '-DFIRMWARE_DRIVER_PACK="${pack}"', '-DFIRMWARE_ENABLE_COMPUTED_CHANNELS:BOOL="${computed}"',
+                      'run_first_party_cppcheck.py --build-dir "build-${variant}"'):
+            self.assertIn(token, " ".join(inner.replace("\\\n", " ").split()))
+        for option, ext in (("xml", "xml"), ("text", "txt")):
+            self.assertIn(f'--{option}-output "build-reports/cppcheck-${{variant}}.{ext}"', inner)
+            self.assertIn(f"build-reports/cppcheck-*.{ext}", upload)
+        self.assertIn("if-no-files-found: error", upload)
+
     def test_only_one_release_input_producer(self):
         workflow = (pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/build.yml").read_text(
             encoding="utf-8")

@@ -95,7 +95,7 @@ static void invalidate(computed_change_t *change, computed_frame_t *out, unsigne
     out->quality = s->present ? quality : SERVICE_QUALITY_BAD;
 }
 
-static unsigned inputs(computed_bank_t *bank, const computed_route_t *r, computed_node_t *s)
+static unsigned inputs(computed_bank_t *bank, const computed_route_t *r, computed_node_t *s, uint32_t now)
 {
     unsigned quality = SERVICE_QUALITY_GOOD;
     for (unsigned j = 0; j < operands(r->op); ++j)
@@ -106,9 +106,12 @@ static unsigned inputs(computed_bank_t *bank, const computed_route_t *r, compute
         if (bank->lost & (1u << k))
         {
             s->kernel = (computed_state_t){0};
+            s->expiry = now; /* The held result must not be reissued as Good. */
             s->recovery |= bit;
             bank->lost |= 1u << r->destination;
         }
+        if (f->blocked)
+            continue; /* Deferred upstream is neither consumed nor a fault. */
         if ((bank->fresh & (1u << k)) || f->count != s->consumed[j])
             s->dirty |= bit;
         if (!f->present || f->quality != SERVICE_QUALITY_GOOD)
@@ -125,14 +128,14 @@ static unsigned inputs(computed_bank_t *bank, const computed_route_t *r, compute
     return quality;
 }
 
-static computed_result_t calculate(computed_bank_t *bank, unsigned i, uint32_t now,
+static computed_result_t calculate(computed_bank_t *bank, unsigned i, uint32_t now, bool reset,
                                     computed_update_t *update)
 {
     const computed_route_t *r = &bank->graph.routes[i];
     computed_change_t *change = &bank->changes[i];
     const computed_definition_t d = {bank->coefficients[i][0], bank->coefficients[i][1],
                                      r->op, operands(r->op), r->window};
-    computed_sample_t sample = {0};
+    computed_sample_t sample = {.discontinuity = reset};
     computed_frame_t *out = &bank->frame[r->destination];
     uint64_t utc = UINT64_MAX;
     uint32_t expiry = now - 1;
@@ -172,7 +175,7 @@ static computed_result_t calculate(computed_bank_t *bank, unsigned i, uint32_t n
     return result;
 }
 
-static void consume(computed_bank_t *bank, unsigned i, uint32_t now)
+static void consume(computed_bank_t *bank, unsigned i, uint32_t now, bool reset)
 {
     const computed_route_t *r = &bank->graph.routes[i];
     computed_change_t *c = &bank->changes[i];
@@ -183,7 +186,7 @@ static void consume(computed_bank_t *bank, unsigned i, uint32_t now)
         s->consumed[j] = bank->frame[r->input[j]].count;
     s->dirty = 0;
     s->failed = false;
-    const computed_result_t result = calculate(bank, i, now, &update);
+    const computed_result_t result = calculate(bank, i, now, reset, &update);
     if (result != COMPUTED_OK && result != COMPUTED_NEED_MORE)
     {
         invalidate(c, out, SERVICE_QUALITY_BAD);
@@ -211,10 +214,29 @@ static void evaluate_node(computed_bank_t *bank, unsigned i, uint32_t now, bool 
     out->expiry = s->expiry;
     for (unsigned j = 0; j < operands(r->op); ++j)
         out->blocked |= bank->frame[r->input[j]].blocked;
-    const unsigned quality = inputs(bank, r, s);
+    const unsigned quality = inputs(bank, r, s, now);
     if (out->blocked)
     {
         out->quality = SERVICE_QUALITY_BAD;
+        if (quality != SERVICE_QUALITY_GOOD)
+        {
+            /* Nothing is published now. Carry the loss to the next pass. */
+            s->kernel = (computed_state_t){0};
+            s->expiry = now;
+            bank->lost |= 1u << r->destination;
+        }
+        if (reset)
+        {
+            /* The next pass no longer sees the discontinuity. Consume the
+             * tuple here and re-anchor the deadline then. */
+            s->scheduled = false;
+            s->dirty = 0;
+            for (unsigned j = 0; j < operands(r->op); ++j)
+            {
+                s->consumed[j] = bank->frame[r->input[j]].count;
+                s->recovery |= 1u << j;
+            }
+        }
         return;
     }
     if (reset || !s->scheduled)
@@ -228,7 +250,7 @@ static void evaluate_node(computed_bank_t *bank, unsigned i, uint32_t now, bool 
     if (quality != SERVICE_QUALITY_GOOD)
         invalidate(c, out, quality);
     else if (!s->recovery && ready && s->dirty)
-        consume(bank, i, now);
+        consume(bank, i, now, reset);
     else if (s->present && due(now, s->expiry))
         out->quality = SERVICE_QUALITY_BAD;
 }

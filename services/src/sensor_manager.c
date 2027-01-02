@@ -112,6 +112,12 @@ typedef struct
 #endif
 } sensor_manager_channel_context_t;
 
+typedef struct
+{
+    char id[CONFIG_SERVICE_CHANNEL_ID_MAX_LEN], name[CONFIG_SERVICE_CHANNEL_NAME_MAX_LEN];
+    char description[CONFIG_SERVICE_CHANNEL_DESCRIPTION_MAX_LEN], unit[CONFIG_SERVICE_CHANNEL_UNIT_MAX_LEN];
+} sensor_manager_channel_text_t;
+
 /**
  * @brief PSRAM-allocated double-buffered storage for both configuration
  *        banks (index 0/1), indexed by `g_active_bank`/candidate bank.
@@ -124,6 +130,9 @@ typedef struct
 {
     channel_config_t configs[2u][PLATFORM_CHANNEL_LIMIT];
     sensor_manager_channel_context_t contexts[2u][PLATFORM_CHANNEL_LIMIT];
+    /* Each bank owns its metadata text. Activation receives profiles from
+     * transaction stacks, and a bank can outlive a failed commit. */
+    sensor_manager_channel_text_t text[2u][PLATFORM_CHANNEL_LIMIT];
 #if FIRMWARE_ENABLE_COMPUTED_CHANNELS
     /* Reuse the space of the write-only per-channel catalog pointers. */
     computed_bank_t *active, *previous;
@@ -234,30 +243,10 @@ static bool prepare_tcp(uint8_t bank, size_t count, const device_profile_config_
     return true;
 }
 
-/* The registry owns its own copies. Bank rollback metadata points into
- * the fixed RUNNING allocation, updated in place before the transaction
- * releases its guard. No candidate stack pointers survive activation. */
-static void bind_committed_strings(const device_profile_config_t *cfg)
-{
-    const device_profile_config_t *running = config_service_get();
-    size_t i = 0;
-    for (unsigned j=0;j<PLATFORM_CHANNEL_LIMIT;++j)
-    {
-        if (!cfg->channels[j].in_use)
-            continue;
-        telemetry_channel_metadata_t *m = &g_runtime_channel_configs[g_active_bank][i++].metadata;
-        const config_channel_definition_t *c = &running->channels[j];
-        m->id = c->id;
-        m->name = c->name;
-        m->description = c->description;
-        m->unit = c->unit;
-    }
-}
 #endif
 
 #if FIRMWARE_ENABLE_MODBUS_RTU
-/* Only active RTU profiles need this storage. Keep rollback strings independent
- * of the config transaction's temporary profile, including mixed local slots. */
+/* Only active RTU profiles need this storage. */
 typedef struct
 {
     modbus_rtu_schedule_t banks[2];
@@ -266,11 +255,6 @@ typedef struct
     modbus_rtu_diagnostics_t diagnostics;
     uint32_t diagnostic_revision;
     bool preserve_diagnostics;
-    struct
-    {
-        char id[TELEMETRY_CHANNEL_ID_MAX_LEN], name[TELEMETRY_CHANNEL_NAME_MAX_LEN];
-        char description[TELEMETRY_CHANNEL_DESCRIPTION_MAX_LEN], unit[TELEMETRY_CHANNEL_UNIT_MAX_LEN];
-    } strings[PLATFORM_CHANNEL_LIMIT];
 } sensor_rtu_storage_t;
 
 _Static_assert(sizeof(sensor_rtu_storage_t) <= 3584u, "RTU activation storage");
@@ -332,22 +316,6 @@ static bool ensure_rtu_storage(void)
     return true;
 }
 
-static void retain_active_metadata(void)
-{
-    for (size_t i = 0; i < g_active_count; ++i)
-    {
-        telemetry_channel_metadata_t *m = &g_runtime_channel_configs[g_active_bank][i].metadata;
-        /* Lengths were checked before the bank was prepared. */
-        memcpy(g_rtu->strings[i].id, m->id, strlen(m->id) + 1);
-        memcpy(g_rtu->strings[i].name, m->name, strlen(m->name) + 1);
-        memcpy(g_rtu->strings[i].description, m->description, strlen(m->description) + 1);
-        memcpy(g_rtu->strings[i].unit, m->unit, strlen(m->unit) + 1);
-        m->id = g_rtu->strings[i].id;
-        m->name = g_rtu->strings[i].name;
-        m->description = g_rtu->strings[i].description;
-        m->unit = g_rtu->strings[i].unit;
-    }
-}
 #endif
 
 /** @brief Acquires `g_activate_mutex` with a bounded timeout. @return true if acquired; false on timeout or if the mutex was never created. */
@@ -466,12 +434,17 @@ static bool sensor_manager_prepare_candidate(const device_profile_config_t *conf
         g_channel_contexts[candidate_bank][prepared].driver_entry = entry;
 #endif
         runtime = &g_runtime_channel_configs[candidate_bank][prepared];
-        runtime->metadata.id = stored->id;
-        runtime->metadata.name = stored->name;
-        runtime->metadata.description = stored->description;
+        sensor_manager_channel_text_t *text = &g_runtime_storage->text[candidate_bank][prepared];
+        memcpy(text->id, stored->id, sizeof(text->id));
+        memcpy(text->name, stored->name, sizeof(text->name));
+        memcpy(text->description, stored->description, sizeof(text->description));
+        memcpy(text->unit, stored->unit, sizeof(text->unit));
+        runtime->metadata.id = text->id;
+        runtime->metadata.name = text->name;
+        runtime->metadata.description = text->description;
         runtime->metadata.kind = (telemetry_channel_kind_t)stored->kind;
         runtime->metadata.value_type = (telemetry_channel_value_type_t)stored->value_type;
-        runtime->metadata.unit = stored->unit;
+        runtime->metadata.unit = text->unit;
         runtime->metadata.source = (telemetry_channel_source_descriptor_t){
             .driver_id = stored->driver_id,
             .source_index = stored->source_index,
@@ -918,17 +891,25 @@ static bool transfer_async_samples(bool restore)
     return true;
 }
 
+/* Failed Flash commit followed by a failed runtime rollback. The candidate
+ * cannot continue as if it were the committed bank. SensorTask retries the
+ * committed profile. */
+static void drop_uncommitted_bank(void)
+{
+    (void)sensor_manager_stop_active();
+    g_initialized = false;
+    /* Also retry when only the saved samples could not be restored. */
+    g_applied_config_revision = config_service_get_acquisition_revision() - 1u;
+    if (channel_manager_reset())
+        g_active_count = 0;
+}
+
 #endif
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 static void finish_rtu_activation(bool result, bool restoring, uint32_t candidate_revision)
 {
     if (!result && restoring)
-    {
-        /* Failed Flash commit followed by a failed runtime rollback. The
-         * candidate cannot continue as if it were the committed bank. */
-        (void)sensor_manager_stop_active();
-        g_initialized = false;
-    }
+        drop_uncommitted_bank();
 #if FIRMWARE_ENABLE_MODBUS_RTU
     if (g_rtu)
     {
@@ -951,10 +932,7 @@ static void finish_rtu_activation(bool result, bool restoring, uint32_t candidat
                 release_rtu_storage();
         }
         else if (result)
-        {
             g_rtu->preserve_diagnostics = restoring && g_rtu->diagnostic_revision == candidate_revision;
-            retain_active_metadata();
-        }
     }
 #else
     (void)candidate_revision;
@@ -1028,9 +1006,9 @@ static void restore_registry(uint8_t candidate_bank, size_t prepared, bool resto
 
 static bool sensor_manager_activate_config_impl(const device_profile_config_t *config,
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
-                                                 const modbus_rtu_config_t *mapping, bool restoring,
+                                                 const modbus_rtu_config_t *mapping,
 #endif
-                                                 uint32_t candidate_revision)
+                                                 bool restoring, uint32_t candidate_revision)
 {
     const uint8_t candidate_bank = (uint8_t)(g_active_bank ^ 1u);
     size_t prepared = 0u;
@@ -1054,9 +1032,6 @@ static bool sensor_manager_activate_config_impl(const device_profile_config_t *c
     if (!prepare_tcp(candidate_bank,prepared,config,restoring))
         return false;
 #endif
-#if !FIRMWARE_ENABLE_MODBUS_RTU && !FIRMWARE_ENABLE_MODBUS_TCP
-    const bool restoring = false;
-#endif
     if (!start_bank(candidate_bank,prepared,hardware_absent))
         return false;
     /* Verify only a fully registered candidate. Both failure paths have
@@ -1075,7 +1050,7 @@ static bool sensor_manager_activate_config_impl(const device_profile_config_t *c
 }
 
 #if FIRMWARE_ENABLE_MODBUS_TCP
-static void finish_tcp_activation(bool result, const device_profile_config_t *config)
+static void finish_tcp_activation(bool result)
 {
     if (result && tcp)
     {
@@ -1084,7 +1059,6 @@ static void finish_tcp_activation(bool result, const device_profile_config_t *co
         memset(s->pending,0,sizeof(s->pending));
         for (unsigned i=0;i<MB_PEERS;++i)
             s->status[i].phase = MB_DOWN;
-        bind_committed_strings(config);
     }
 }
 #endif
@@ -1129,18 +1103,20 @@ bool sensor_manager_activate_mapped_config(const device_profile_config_t *config
         result = transfer_async_samples(true);
     finish_rtu_activation(result, restoring, candidate_revision);
 #if FIRMWARE_ENABLE_MODBUS_TCP
-    finish_tcp_activation(result, config);
+    finish_tcp_activation(result);
 #endif
 #elif FIRMWARE_ENABLE_COMPUTED_CHANNELS
     const bool restoring = config_service_transaction_active() &&
                            candidate_revision == config_service_get_acquisition_revision() &&
                            candidate_revision != g_applied_config_revision;
     result = (restoring || !config_service_transaction_active() || transfer_async_samples(false)) &&
-             sensor_manager_activate_config_impl(config, candidate_revision);
+             sensor_manager_activate_config_impl(config, restoring, candidate_revision);
     if (result && restoring)
         result = transfer_async_samples(true);
+    if (!result && restoring)
+        drop_uncommitted_bank();
 #else
-    result = sensor_manager_activate_config_impl(config, candidate_revision);
+    result = sensor_manager_activate_config_impl(config, false, candidate_revision);
 #endif
 #if FIRMWARE_ENABLE_COMPUTED_CHANNELS
     if (result)
@@ -1169,26 +1145,32 @@ void sensor_manager_finish_graph(void)
 {
     if (!g_runtime_storage)
         return;
-    /* The candidate may have been an automatic profile. Point active
-     * metadata at committed service storage before lifting the barrier. */
-    if (g_initialized && g_applied_config_revision == config_service_get_acquisition_revision())
-    {
-        const device_profile_config_t *profile = config_service_get();
-        unsigned k = 0;
-        for (unsigned i = 0; i < PLATFORM_CHANNEL_LIMIT && k < g_active_count; ++i)
-        {
-            const config_channel_definition_t *c = &profile->channels[i];
-            if (!c->in_use)
-                continue;
-            telemetry_channel_metadata_t *m = &g_runtime_channel_configs[g_active_bank][k++].metadata;
-            m->id = c->id;
-            m->name = c->name;
-            m->description = c->description;
-            m->unit = c->unit;
-        }
-    }
     computed_bank_destroy(previous_graph);
     previous_graph = NULL;
+}
+
+/* Allocate before the signed sequence is spent. No hardware is touched.
+ * SensorTask frees storage that no committed bank ends up using. */
+bool sensor_manager_reserve_transports(const device_profile_config_t *profile)
+{
+    (void)profile;
+    bool ready = true;
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+    if (!sensor_manager_lock())
+        return false;
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    ready = !profile->modbus_rtu.baud || ensure_rtu_storage();
+#endif
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    bool needed = false;
+    for (unsigned i = 0; i < PLATFORM_CHANNEL_LIMIT; ++i)
+        needed |= profile->channels[i].in_use && profile->channels[i].settings.enabled &&
+                  profile->channels[i].driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_TCP;
+    ready = ready && (!needed || allocate_tcp());
+#endif
+    sensor_manager_unlock();
+#endif
+    return ready;
 }
 
 bool sensor_manager_activate_reserved(const device_profile_config_t *profile, uint32_t revision,
@@ -1235,8 +1217,30 @@ bool sensor_manager_activate_config(const device_profile_config_t *config, uint3
 /** @brief Activates the currently-running config-service configuration/revision via sensor_manager_activate_config(). */
 static bool sensor_manager_activate_running_config(void)
 {
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    /* A transaction frees the definition table only after it has held this
+     * mutex, so compile from the table while owning it. */
+    if (!sensor_manager_lock())
+        return false;
+    const device_profile_config_t *config = config_service_get();
+    const uint32_t revision = config_service_get_acquisition_revision();
+    computed_bank_t *bank = NULL;
+    bool ready = !config_service_transaction_active();
+    if (ready && computed_profile_uses(config, COMPUTED_DRIVER_ID))
+    {
+        const computed_profile_t request = {config, config_service_definitions(config),
+                                             COMPUTED_WINDOW_BUDGET, true};
+        ready = computed_bank_create(&request, revision, &bank);
+    }
+    sensor_manager_unlock();
+    if (ready && activate_graph_bank(config, revision, bank))
+        return true;
+    computed_bank_destroy(bank);
+    return false;
+#else
     return sensor_manager_activate_config(config_service_get(),
                                           config_service_get_acquisition_revision());
+#endif
 }
 
 /**

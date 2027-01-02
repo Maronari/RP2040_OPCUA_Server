@@ -409,7 +409,7 @@ UA_StatusCode model_validate_imported_config(UA_Server *server,
 {
     UA_StatusCode status_code;
     config_validate_service_report_t report = {0};
-    char payload[384] = {0};
+    char payload[397] = {0};
     (void)server;
     (void)session_id;
     (void)method_context;

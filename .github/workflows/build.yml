@@ -625,47 +625,37 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi cppcheck python3
 
-      - name: Configure both board profiles
+      - name: Configure and run blocking first-party cppcheck for both board profiles
         run: |
-          # cppcheck analyses what compile_commands.json lists, and each pack
-          # compiles a different set of translation units: industrial-only
-          # drivers exist only in the industrial build, base-only fallbacks
-          # only in the base build. Both are configured and both are gated.
+          set -e
+          # cppcheck analyses what compile_commands.json lists. Each pack compiles
+          # different units, and the signed release is built with computed OFF.
           for pack in base industrial; do
-            cmake -S . -B "build-${pack}" -G Ninja \
-              -DCMAKE_BUILD_TYPE=Debug \
-              -DWIZNET_CHIP=W5500 \
-              -DFIRMWARE_DRIVER_PACK="${pack}" \
-              -DFIRMWARE_ENABLE_COMPUTED_CHANNELS:BOOL=ON \
-              -DOTA_ROM_PRIMARY_APP=ON \
-              -DOTA_BUILD_BOOTLOADER=OFF \
-              -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-            python3 static/tools/check_board_profile.py --build-dir "build-${pack}"
+            for computed in OFF ON; do
+              variant="${pack}-${computed}"
+              cmake -S . -B "build-${variant}" -G Ninja \
+                -DCMAKE_BUILD_TYPE=Debug \
+                -DWIZNET_CHIP=W5500 \
+                -DFIRMWARE_DRIVER_PACK="${pack}" \
+                -DFIRMWARE_ENABLE_COMPUTED_CHANNELS:BOOL="${computed}" \
+                -DOTA_ROM_PRIMARY_APP=ON \
+                -DOTA_BUILD_BOOTLOADER=OFF \
+                -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+              python3 static/tools/check_board_profile.py --build-dir "build-${variant}"
+              python3 static/tools/run_first_party_cppcheck.py \
+                --build-dir "build-${variant}" \
+                --xml-output "build-reports/cppcheck-${variant}.xml" \
+                --text-output "build-reports/cppcheck-${variant}.txt"
+            done
           done
-
-      - name: Run blocking first-party cppcheck (base profile)
-        run: |
-          python3 static/tools/run_first_party_cppcheck.py \
-            --build-dir build-base \
-            --xml-output build-reports/cppcheck-base.xml \
-            --text-output build-reports/cppcheck-base.txt
-
-      - name: Run blocking first-party cppcheck (industrial profile)
-        run: |
-          python3 static/tools/run_first_party_cppcheck.py \
-            --build-dir build-industrial \
-            --xml-output build-reports/cppcheck-industrial.xml \
-            --text-output build-reports/cppcheck-industrial.txt
 
       - name: Upload analysis logs
         uses: actions/upload-artifact@v7
         with:
           name: analysis
           path: |
-            build-reports/cppcheck-base.xml
-            build-reports/cppcheck-base.txt
-            build-reports/cppcheck-industrial.xml
-            build-reports/cppcheck-industrial.txt
+            build-reports/cppcheck-*.xml
+            build-reports/cppcheck-*.txt
           if-no-files-found: error
 
   renode_experiment:

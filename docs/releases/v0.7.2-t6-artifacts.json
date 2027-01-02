@@ -1,5 +1,5 @@
 {
-  "sourceHead": "0e2ebdd1d4d92dc3a9baf42a7a7f3464a5479c73",
+  "sourceHead": "fc9007d343421b505e505ec903fb2c53f7ef5dd5",
   "dirty": true,
   "version": "0.7.2",
   "scope": "Local ARM cross-builds, static bytes only",
@@ -7,7 +7,7 @@
   "profiles": [
     {
       "profile": "base Debug local",
-      "binDeltaBytes": 16256,
+      "binDeltaBytes": 16544,
       "staticSramDeltaBytes": 12,
       "images": {
         "ON": {
@@ -27,43 +27,43 @@
             "PICO_BOARD": "waveshare_core2350b_16mb_psram8mb",
             "WIZNET_CHIP": "W5500"
           },
-          "textBytes": 3276552,
+          "textBytes": 3277112,
           "totals": {
-            "BinFileBytes": 3626456,
-            "ElfFileBytes": 9647024,
-            "ExternalFlashLoadBytes": 3626456,
+            "BinFileBytes": 3627056,
+            "ElfFileBytes": 9644616,
+            "ExternalFlashLoadBytes": 3627056,
             "PsramStaticBytes": 0,
             "SramBssBytes": 433220,
             "SramDataBytes": 89036,
             "SramReservedHeapBytes": 368640,
             "SramReservedTaskStackBytes": null,
             "SramStaticTotalBytes": 530096,
-            "Uf2FileBytes": 7253504
+            "Uf2FileBytes": 7255040
           },
           "files": {
             "device_profile_basic.elf": {
-              "bytes": 9647024,
-              "sha256": "2ae52b88be6a98a550a2de528094d9f7819799e03320e4fd4ba1c0afffaac789"
+              "bytes": 9644616,
+              "sha256": "a61db7504120d997a2ed65f47f711f1b0d4f8f215c3bd6871ab53f0899e4a4c6"
             },
             "device_profile_basic.bin": {
-              "bytes": 3626456,
-              "sha256": "c77848bfc392db224e04a355026243e0c26106aea2e15cace5657e63dfec302d"
+              "bytes": 3627056,
+              "sha256": "67b2c1490d1235fc6470802f3b91548b4d1896987b0911d2c3a4de4a1d0502e1"
             },
             "device_profile_basic.uf2": {
-              "bytes": 7253504,
-              "sha256": "261d53b5f239e88dfc0fd13318184ff6c0c70fca17264bad4a4c0c74ffb02bd5"
+              "bytes": 7255040,
+              "sha256": "c44b753e3cb4095170019012728f632b68572dfe47302350c025572bd1fdf775"
             },
             "device_profile_basic_bank_a.elf": {
-              "bytes": 9647296,
-              "sha256": "3c44ce32a50b8e6f989d89ca466b2e6d994a4cd6dc0be5aa0cb53b668f8c2a31"
+              "bytes": 9644944,
+              "sha256": "41428d62a63e73df2a8f221a7178dbe0e036e4c169c9d4c097eb8318950eea73"
             },
             "device_profile_basic_bank_a.bin": {
-              "bytes": 3626464,
-              "sha256": "00bf609e54a96d56058080841dd487a41149fa0433122e11c92e4a262acfd287"
+              "bytes": 3627056,
+              "sha256": "a42e35a7b22d4993c4fdd070432845d58c41512d0d4e7d0a2c84276e75f0d1c0"
             },
             "device_profile_basic_bank_a.uf2": {
-              "bytes": 7253504,
-              "sha256": "5360f19dbc89369e4db18706beb5decb0fac5fee9de2ec3719f853339a511447"
+              "bytes": 7255040,
+              "sha256": "95ce7235780dcb352ce481834641cc0af964ecc6ee249e805fb790885c77cb27"
             },
             "ota_bootloader.elf": {
               "bytes": 1080592,
@@ -78,8 +78,8 @@
               "sha256": "daf6c5cb7ddbae661f533bdbe6c159c526c966af71c906e0dbe44985797951fe"
             },
             "ota_payload.bin": {
-              "bytes": 3626464,
-              "sha256": "00bf609e54a96d56058080841dd487a41149fa0433122e11c92e4a262acfd287"
+              "bytes": 3627056,
+              "sha256": "a42e35a7b22d4993c4fdd070432845d58c41512d0d4e7d0a2c84276e75f0d1c0"
             }
           }
         },
@@ -100,43 +100,43 @@
             "PICO_BOARD": "waveshare_core2350b_16mb_psram8mb",
             "WIZNET_CHIP": "W5500"
           },
-          "textBytes": 3261424,
+          "textBytes": 3261736,
           "totals": {
-            "BinFileBytes": 3610200,
-            "ElfFileBytes": 19782720,
-            "ExternalFlashLoadBytes": 3610200,
+            "BinFileBytes": 3610512,
+            "ElfFileBytes": 19779576,
+            "ExternalFlashLoadBytes": 3610512,
             "PsramStaticBytes": 0,
             "SramBssBytes": 433208,
             "SramDataBytes": 89036,
             "SramReservedHeapBytes": 368640,
             "SramReservedTaskStackBytes": null,
             "SramStaticTotalBytes": 530084,
-            "Uf2FileBytes": 7221248
+            "Uf2FileBytes": 7221760
           },
           "files": {
             "device_profile_basic.elf": {
-              "bytes": 19782720,
-              "sha256": "da5e54b9aa47f573c109519d56f83546767bcd8cb174e9a85717028aca3a47eb"
+              "bytes": 19779576,
+              "sha256": "2cc943516004bd3a3413abbd278d9f36c9d96f56970663291ae204389cdd6c92"
             },
             "device_profile_basic.bin": {
-              "bytes": 3610200,
-              "sha256": "9c5625e0cf8c9e80cd3e6d3a9667c68fe8cbd1ccf2834d0b20a247e856f70ae2"
+              "bytes": 3610512,
+              "sha256": "c28deddd0aa9f4e4eaa39c97d49b5e0db0811d6c7596a92d24e62f10b8767288"
             },
             "device_profile_basic.uf2": {
-              "bytes": 7221248,
-              "sha256": "afe83923568ca566bc6c9829a7cf150008439f0a28051bd6d91c3f598c1c7114"
+              "bytes": 7221760,
+              "sha256": "94d5540798befcec63f8fc65db4939934d17c5bb87ab8fa2de6d324c8856ee97"
             },
             "device_profile_basic_bank_a.elf": {
-              "bytes": 19782728,
-              "sha256": "b9270d277d0b9ace0c0719e4c6881f29d636a18062b75496b6d0f8e2240e47d6"
+              "bytes": 19779584,
+              "sha256": "059cb3dd0536bad324214636d92d2db766f2c091610373b7871206bb8e89ccdc"
             },
             "device_profile_basic_bank_a.bin": {
-              "bytes": 3610208,
-              "sha256": "dcad23754150cc679a14c826903b963299b4a2311643968e67627315fb7ab913"
+              "bytes": 3610520,
+              "sha256": "04b914506fd2318d983a87311f2215b8a35f0e3c7ffb6995a3205d26e9a9f46c"
             },
             "device_profile_basic_bank_a.uf2": {
-              "bytes": 7221248,
-              "sha256": "18a5023a53b9dbee9a68373c4fb4afc32d6f2036f29a2fc44dec0caeb8e11fef"
+              "bytes": 7221760,
+              "sha256": "abd3451f8966f987201b46d8dad6d3a3ffe7c66075800ab74a7270a18f8517d8"
             },
             "ota_bootloader.elf": {
               "bytes": 1080592,
@@ -151,8 +151,8 @@
               "sha256": "269d0da027da416cbcde9adc2a87a6804d1c8259046dda1e5e3a3c30862bd14d"
             },
             "ota_payload.bin": {
-              "bytes": 3610208,
-              "sha256": "dcad23754150cc679a14c826903b963299b4a2311643968e67627315fb7ab913"
+              "bytes": 3610520,
+              "sha256": "04b914506fd2318d983a87311f2215b8a35f0e3c7ffb6995a3205d26e9a9f46c"
             }
           }
         }
@@ -160,7 +160,7 @@
     },
     {
       "profile": "base Release local",
-      "binDeltaBytes": 14528,
+      "binDeltaBytes": 14888,
       "staticSramDeltaBytes": 12,
       "images": {
         "OFF": {
@@ -180,43 +180,43 @@
             "PICO_BOARD": "waveshare_core2350b_16mb_psram8mb",
             "WIZNET_CHIP": "W5500"
           },
-          "textBytes": 2783896,
+          "textBytes": 2784056,
           "totals": {
-            "BinFileBytes": 3108544,
-            "ElfFileBytes": 19816380,
-            "ExternalFlashLoadBytes": 3108544,
+            "BinFileBytes": 3108704,
+            "ElfFileBytes": 19817128,
+            "ExternalFlashLoadBytes": 3108704,
             "PsramStaticBytes": 0,
             "SramBssBytes": 433140,
             "SramDataBytes": 88028,
             "SramReservedHeapBytes": 368640,
             "SramReservedTaskStackBytes": null,
             "SramStaticTotalBytes": 529008,
-            "Uf2FileBytes": 6217728
+            "Uf2FileBytes": 6218240
           },
           "files": {
             "device_profile_basic.elf": {
-              "bytes": 19816380,
-              "sha256": "59a66660d7376c9a8fe2a0a32212f9f1ab69c210d03b05b136bff1d0b757d496"
+              "bytes": 19817128,
+              "sha256": "074385c7ffeabb5805d4dac17cb186f844dde4713da77a77d254f833194e838a"
             },
             "device_profile_basic.bin": {
-              "bytes": 3108544,
-              "sha256": "45d32a3bad4451f947f620fc3d3b9f4a6d884d4d1d227bef71baea7598a4cf30"
+              "bytes": 3108704,
+              "sha256": "4b95116b4842aa3a9bf9aaaba896ebcd0ca6256669a044a5106ab4b4581dd114"
             },
             "device_profile_basic.uf2": {
-              "bytes": 6217728,
-              "sha256": "83e8db9f8cfb5b6cf30df7704dfa4ad9eb2e7890d7833dcfca05ebbd38728e85"
+              "bytes": 6218240,
+              "sha256": "8a982276f28d2880741bdf65992edf324af2b37d8b4cb943d2cfd1eeae41e2f9"
             },
             "device_profile_basic_bank_a.elf": {
-              "bytes": 19816388,
-              "sha256": "c6c9cd4fc0334dbb345ea831ca5268eb71bb1eb7063574b2bc2a20a4f27befd6"
+              "bytes": 19817136,
+              "sha256": "58fe169f5adf2a23a2fe8a3f7f3f7de17c23a75b42efa6f44497a1b5cc6a9acd"
             },
             "device_profile_basic_bank_a.bin": {
-              "bytes": 3108552,
-              "sha256": "7fe7be2e5103317d70080edfadaeb010130143d7d906d6a6def61e12d16403e6"
+              "bytes": 3108712,
+              "sha256": "1389e34ef6a528440e6a33535cf8f7829bfa1849489d494db0ffa2705d2f4d3b"
             },
             "device_profile_basic_bank_a.uf2": {
-              "bytes": 6217728,
-              "sha256": "0a79565ae0186b333d253aa562334a74101e18e4f828a12730f17d7f1294009d"
+              "bytes": 6218240,
+              "sha256": "219299aa81a135ec48cb76ad96a5a6147e0c025bec7fcca7a52aac7201e099e5"
             },
             "ota_bootloader.elf": {
               "bytes": 1049772,
@@ -231,8 +231,8 @@
               "sha256": "7bb2cb7d081ab595d74a3ebbd0194f7b4bd59c320c5f6647d48f367c5856ff1a"
             },
             "ota_payload.bin": {
-              "bytes": 3108552,
-              "sha256": "7fe7be2e5103317d70080edfadaeb010130143d7d906d6a6def61e12d16403e6"
+              "bytes": 3108712,
+              "sha256": "1389e34ef6a528440e6a33535cf8f7829bfa1849489d494db0ffa2705d2f4d3b"
             }
           }
         },
@@ -252,43 +252,43 @@
             "PICO_BOARD": "waveshare_core2350b_16mb_psram8mb",
             "WIZNET_CHIP": "W5500"
           },
-          "textBytes": 2797376,
+          "textBytes": 2797864,
           "totals": {
-            "BinFileBytes": 3123072,
-            "ElfFileBytes": 9155612,
-            "ExternalFlashLoadBytes": 3123072,
+            "BinFileBytes": 3123592,
+            "ElfFileBytes": 9157012,
+            "ExternalFlashLoadBytes": 3123592,
             "PsramStaticBytes": 0,
             "SramBssBytes": 433152,
             "SramDataBytes": 88028,
             "SramReservedHeapBytes": 368640,
             "SramReservedTaskStackBytes": null,
             "SramStaticTotalBytes": 529020,
-            "Uf2FileBytes": 6246912
+            "Uf2FileBytes": 6247936
           },
           "files": {
             "device_profile_basic.elf": {
-              "bytes": 9155612,
-              "sha256": "37f9feca139451e5fdd21fb74992282f6ce6ed0d0e638f86bf61866d6bdc78b1"
+              "bytes": 9157012,
+              "sha256": "80b7082e50782d5c9467eb0db65e1e72a7210d2c773c260c4c28b8352c057863"
             },
             "device_profile_basic.bin": {
-              "bytes": 3123072,
-              "sha256": "d0f514af7eb7b6624d1da853aada77f1fe1912660b95a9348f31dddb7097b768"
+              "bytes": 3123592,
+              "sha256": "184aaef1815033ddcd854d81df6dfb7a2c582f0aa0849f499fd79f0bf98eeb32"
             },
             "device_profile_basic.uf2": {
-              "bytes": 6246912,
-              "sha256": "91a3d316635ef426eda2931845b28327fc4ba598421550ab58d06c11b9284649"
+              "bytes": 6247936,
+              "sha256": "558a3e5e21a8c30b8c68ec9ad4c1fa60ef701bcb3c8da9b9acaa2efe284b993f"
             },
             "device_profile_basic_bank_a.elf": {
-              "bytes": 9155780,
-              "sha256": "b9c4ab9b79d83879baadb471b0c8e2e6d40295ef43da417264827ee0a222b82d"
+              "bytes": 9157204,
+              "sha256": "a762916713ebdf709f5e6d7f992b937239d950a6f27fee0e104f9192995a444c"
             },
             "device_profile_basic_bank_a.bin": {
-              "bytes": 3123080,
-              "sha256": "9d43bd14dcef463809b15f1e20b17cdcc37e6f36aa16cd7f59f64b680ca5d5b7"
+              "bytes": 3123600,
+              "sha256": "57649ce0cd739610d0337fe901a3945e638e620ea409a60559808c2565d1e8a0"
             },
             "device_profile_basic_bank_a.uf2": {
-              "bytes": 6246912,
-              "sha256": "08b997842017aea24715e627dd8010fdccf1f27f697259d023dc572a23727a79"
+              "bytes": 6247936,
+              "sha256": "3a243e9304bcbe318db95ca8c28fa3b1cf13429935f79fbfa2d0a37b133e0a6b"
             },
             "ota_bootloader.elf": {
               "bytes": 1049784,
@@ -303,8 +303,8 @@
               "sha256": "e70d6a198138e45c9a97d4a3399a1e18ced5f521decee45d76d5230fd0cc5705"
             },
             "ota_payload.bin": {
-              "bytes": 3123080,
-              "sha256": "9d43bd14dcef463809b15f1e20b17cdcc37e6f36aa16cd7f59f64b680ca5d5b7"
+              "bytes": 3123600,
+              "sha256": "57649ce0cd739610d0337fe901a3945e638e620ea409a60559808c2565d1e8a0"
             }
           }
         }
@@ -312,7 +312,7 @@
     },
     {
       "profile": "industrial Debug local",
-      "binDeltaBytes": 16256,
+      "binDeltaBytes": 16536,
       "staticSramDeltaBytes": 12,
       "images": {
         "OFF": {
@@ -332,43 +332,43 @@
             "PICO_BOARD": "rp2350_industrial_mvp_v1",
             "WIZNET_CHIP": "W5500"
           },
-          "textBytes": 3269296,
+          "textBytes": 3269608,
           "totals": {
-            "BinFileBytes": 3624712,
-            "ElfFileBytes": 19926412,
-            "ExternalFlashLoadBytes": 3624712,
+            "BinFileBytes": 3625024,
+            "ElfFileBytes": 19927360,
+            "ExternalFlashLoadBytes": 3625024,
             "PsramStaticBytes": 0,
             "SramBssBytes": 433384,
             "SramDataBytes": 89116,
             "SramReservedHeapBytes": 368640,
             "SramReservedTaskStackBytes": null,
             "SramStaticTotalBytes": 530340,
-            "Uf2FileBytes": 7249920
+            "Uf2FileBytes": 7250432
           },
           "files": {
             "device_profile_basic.elf": {
-              "bytes": 19926412,
-              "sha256": "20f05074e744e9abd5aed298276153688c2480af57145f8716d880a48d4375ff"
+              "bytes": 19927360,
+              "sha256": "f5e0c2cdb556d58c801c29f60b7656e54749cfbb9326b894acea25a4c98a500d"
             },
             "device_profile_basic.bin": {
-              "bytes": 3624712,
-              "sha256": "94152d1b32129ec976c3cc54b378568d1227461951c5f639e179d76bf74ef4a4"
+              "bytes": 3625024,
+              "sha256": "613067d2f651f3f23d90bd4114cf62390941bfaef6acc0ad127e949d6607c72a"
             },
             "device_profile_basic.uf2": {
-              "bytes": 7249920,
-              "sha256": "68fbf0fc1d2946e22e6eae37409268039ad39fdee6d16296ea88d3532fb013df"
+              "bytes": 7250432,
+              "sha256": "ca8c52aa4a343194b95f5e2d37b7ee1a81e5d1a6bc768b7084bb60d32b77b9df"
             },
             "device_profile_basic_bank_a.elf": {
-              "bytes": 19926412,
-              "sha256": "d499b14ae380eab0ceaf220527ba1fae29ea2c3340b1648df41bc40a414e24d7"
+              "bytes": 19927360,
+              "sha256": "e0eeababf70f2d602e8d4e034c56868b87e271d1b4fc982922e6fb5998466b36"
             },
             "device_profile_basic_bank_a.bin": {
-              "bytes": 3624712,
-              "sha256": "6bef04fa291cc05e44f4565b1ded34cf12509684ba3698769820611556ebc1aa"
+              "bytes": 3625024,
+              "sha256": "3c564dcb5b87e7ae326e662acdc3a1e977c0201f8c1849bb4d3b1378db932e11"
             },
             "device_profile_basic_bank_a.uf2": {
-              "bytes": 7249920,
-              "sha256": "1ae96505fed3eb5b9e8c3556dbdba55a75c5d63d3639022580ac1bb7ace4a4aa"
+              "bytes": 7250432,
+              "sha256": "31fba896c5a591bb692a40e23ebd7a3d3f425692cb06c7ad23919e5699d1ac9c"
             },
             "ota_bootloader.elf": {
               "bytes": 1064636,
@@ -383,8 +383,8 @@
               "sha256": "6a282e58c6942c52bed6aebdcad11085d15562ffb2e6e3ccf68a97b23aa0fe9e"
             },
             "ota_payload.bin": {
-              "bytes": 3624712,
-              "sha256": "6bef04fa291cc05e44f4565b1ded34cf12509684ba3698769820611556ebc1aa"
+              "bytes": 3625024,
+              "sha256": "3c564dcb5b87e7ae326e662acdc3a1e977c0201f8c1849bb4d3b1378db932e11"
             }
           }
         },
@@ -404,43 +404,43 @@
             "PICO_BOARD": "rp2350_industrial_mvp_v1",
             "WIZNET_CHIP": "W5500"
           },
-          "textBytes": 3284424,
+          "textBytes": 3284984,
           "totals": {
-            "BinFileBytes": 3640968,
-            "ElfFileBytes": 9715096,
-            "ExternalFlashLoadBytes": 3640968,
+            "BinFileBytes": 3641560,
+            "ElfFileBytes": 9720556,
+            "ExternalFlashLoadBytes": 3641560,
             "PsramStaticBytes": 0,
             "SramBssBytes": 433396,
             "SramDataBytes": 89116,
             "SramReservedHeapBytes": 368640,
             "SramReservedTaskStackBytes": null,
             "SramStaticTotalBytes": 530352,
-            "Uf2FileBytes": 7282176
+            "Uf2FileBytes": 7283200
           },
           "files": {
             "device_profile_basic.elf": {
-              "bytes": 9715096,
-              "sha256": "150cb1ba480f4b909f85a4731625e51dce367dea11308a4fd95a68885e95cb69"
+              "bytes": 9720556,
+              "sha256": "04028af12395bf8b9058ab77205df565521b642d52d70d8c3ff62b0057f9d0ab"
             },
             "device_profile_basic.bin": {
-              "bytes": 3640968,
-              "sha256": "618fd1090924c28b091677cd35ce5d486ea68b92e82c7828c3f6b187b75cc49b"
+              "bytes": 3641560,
+              "sha256": "46e94f83d0a9def8cca377adb4cc9bcfe1d2aa1f60f6aeb6f3741b5a82f25f14"
             },
             "device_profile_basic.uf2": {
-              "bytes": 7282176,
-              "sha256": "83ddfa87973573cc014bd1413355a4cc3ae71224046caff777a75a60301826aa"
+              "bytes": 7283200,
+              "sha256": "2964b2bac81823a20e20361aae747aaa8ee4a85baa7366bd5057f1785653638a"
             },
             "device_profile_basic_bank_a.elf": {
-              "bytes": 9715468,
-              "sha256": "b8949054416e62dfbe3ed7925a259731219131ae2d90071f93b264a04d31353c"
+              "bytes": 9720956,
+              "sha256": "9885c48756efbee166b43a8a6a574d458de0638bcb7447be62b5e69de8c86487"
             },
             "device_profile_basic_bank_a.bin": {
-              "bytes": 3640968,
-              "sha256": "a7674c7672efd681a4c3fd6af50ae61949fa4d55a5ca565d1fabd958489435b3"
+              "bytes": 3641568,
+              "sha256": "ec89494a6f4132e582c99cd2ee938d136b064133238f4d34a769b5956e72e54f"
             },
             "device_profile_basic_bank_a.uf2": {
-              "bytes": 7282176,
-              "sha256": "1e72fb5d9ddb109d1920a8a6e22708709b3619d53798391632b3763b6c40241e"
+              "bytes": 7283200,
+              "sha256": "b51d1f05f487da75a7335a15504d8c538c47c154ca46e0b2c75167268b5e24ea"
             },
             "ota_bootloader.elf": {
               "bytes": 1064644,
@@ -455,8 +455,8 @@
               "sha256": "ffb2dd3ad3fb591a18495a785c9aab90bff29c048b74783e4c84eb888d593ac7"
             },
             "ota_payload.bin": {
-              "bytes": 3640968,
-              "sha256": "a7674c7672efd681a4c3fd6af50ae61949fa4d55a5ca565d1fabd958489435b3"
+              "bytes": 3641568,
+              "sha256": "ec89494a6f4132e582c99cd2ee938d136b064133238f4d34a769b5956e72e54f"
             }
           }
         }
@@ -464,7 +464,7 @@
     },
     {
       "profile": "industrial Debug TCP",
-      "binDeltaBytes": 15536,
+      "binDeltaBytes": 15856,
       "staticSramDeltaBytes": 4,
       "images": {
         "OFF": {
@@ -484,43 +484,43 @@
             "PICO_BOARD": "rp2350_industrial_mvp_v1",
             "WIZNET_CHIP": "W5500"
           },
-          "textBytes": 3281808,
+          "textBytes": 3282032,
           "totals": {
-            "BinFileBytes": 3638496,
-            "ElfFileBytes": 9725708,
-            "ExternalFlashLoadBytes": 3638496,
+            "BinFileBytes": 3638720,
+            "ElfFileBytes": 9725892,
+            "ExternalFlashLoadBytes": 3638720,
             "PsramStaticBytes": 0,
             "SramBssBytes": 433948,
             "SramDataBytes": 89268,
             "SramReservedHeapBytes": 368640,
             "SramReservedTaskStackBytes": null,
             "SramStaticTotalBytes": 531056,
-            "Uf2FileBytes": 7277056
+            "Uf2FileBytes": 7277568
           },
           "files": {
             "device_profile_basic.elf": {
-              "bytes": 9725708,
-              "sha256": "ebe0e0609df5caf1754ffc89c686dc82fba7b11a3d087c4fd3613ec80d3e0f66"
+              "bytes": 9725892,
+              "sha256": "9eee8356615925fb154b35c834bf727ae952e3e1f5af2f2d1e479100d606b886"
             },
             "device_profile_basic.bin": {
-              "bytes": 3638496,
-              "sha256": "b49f793f8dd63fe440bfc9147bc3f7540e1288b0d3e3059dd51ed23ce1429d55"
+              "bytes": 3638720,
+              "sha256": "394fadf26a5d4cb1350931f7990cc3fa67bdc934f0b5b18bafe247919bc168ed"
             },
             "device_profile_basic.uf2": {
-              "bytes": 7277056,
-              "sha256": "4c2e84a7fc63d0bb7ecaaab41e57629b8738221cdbe62105eec5c3f84e8793b5"
+              "bytes": 7277568,
+              "sha256": "550d97ac419fd7f51d06122d8e200afeb151ef26ef938b32e6e26418993fb364"
             },
             "device_profile_basic_bank_a.elf": {
-              "bytes": 9726092,
-              "sha256": "845540f30e7a8beb8d5ff4f755afb60cdadaebb2b3646f3215e30eb6be4395ac"
+              "bytes": 9726312,
+              "sha256": "3a483d62c55c0865c459e62ded6a3e690fa0d8f5dbec4b786cf96ac0e3272b03"
             },
             "device_profile_basic_bank_a.bin": {
-              "bytes": 3638496,
-              "sha256": "5a6ee341d77a0602eb75fe5a0eb32d5ad541812bc4257f5567c595a3683be32a"
+              "bytes": 3638720,
+              "sha256": "229c21eaeba6fc3dd094e3e6ad15cd014a3ec4f9d6b69c390aac5430127f2adc"
             },
             "device_profile_basic_bank_a.uf2": {
-              "bytes": 7277056,
-              "sha256": "e2a1f29ab3318f1321e37d02244b5135c32226e15952700134f3910ffa0ca47e"
+              "bytes": 7277568,
+              "sha256": "613cf087c0495799c216f38cee795f4ec01d6b452000319b081b751a6ca18bd0"
             },
             "ota_bootloader.elf": {
               "bytes": 1064636,
@@ -535,8 +535,8 @@
               "sha256": "6a282e58c6942c52bed6aebdcad11085d15562ffb2e6e3ccf68a97b23aa0fe9e"
             },
             "ota_payload.bin": {
-              "bytes": 3638496,
-              "sha256": "5a6ee341d77a0602eb75fe5a0eb32d5ad541812bc4257f5567c595a3683be32a"
+              "bytes": 3638720,
+              "sha256": "229c21eaeba6fc3dd094e3e6ad15cd014a3ec4f9d6b69c390aac5430127f2adc"
             }
           }
         },
@@ -556,43 +556,43 @@
             "PICO_BOARD": "rp2350_industrial_mvp_v1",
             "WIZNET_CHIP": "W5500"
           },
-          "textBytes": 3296224,
+          "textBytes": 3296736,
           "totals": {
-            "BinFileBytes": 3654032,
-            "ElfFileBytes": 9785496,
-            "ExternalFlashLoadBytes": 3654032,
+            "BinFileBytes": 3654576,
+            "ElfFileBytes": 9786764,
+            "ExternalFlashLoadBytes": 3654576,
             "PsramStaticBytes": 0,
             "SramBssBytes": 433952,
             "SramDataBytes": 89268,
             "SramReservedHeapBytes": 368640,
             "SramReservedTaskStackBytes": null,
             "SramStaticTotalBytes": 531060,
-            "Uf2FileBytes": 7308288
+            "Uf2FileBytes": 7309312
           },
           "files": {
             "device_profile_basic.elf": {
-              "bytes": 9785496,
-              "sha256": "ae7d824fe985678d8779ea53e8478138ca4f7434999ca6bd67f7a001f7019105"
+              "bytes": 9786764,
+              "sha256": "ad8fc7f80f7d29a4089ffd6a22c6877039cbb3dc28fad80f12e0012837c278bf"
             },
             "device_profile_basic.bin": {
-              "bytes": 3654032,
-              "sha256": "9b53856b8ac82f79820369d0bbcf344c42388530ecdeb45eb8fa8c3496c8ad0c"
+              "bytes": 3654576,
+              "sha256": "6fd520adbd76e39053e3c90add52f8b471f95681be496f131eeeecedfb9216ca"
             },
             "device_profile_basic.uf2": {
-              "bytes": 7308288,
-              "sha256": "587c86a781f25231d9037b3804fc696ba0c7e121d6ee9ef86f4518b4ba1854d1"
+              "bytes": 7309312,
+              "sha256": "de0d32c02fea499574b2d23598e1d30093c8ecfa5c91bfda9ea4763a7b6f5bff"
             },
             "device_profile_basic_bank_a.elf": {
-              "bytes": 9785888,
-              "sha256": "0c85a47a13cc1e2bd07f89b000e6985222b8ecfcabd9000d7d133e0afde2eb01"
+              "bytes": 9787156,
+              "sha256": "9f82165f10acecaf84653535beb8206057ab954c2419a1ae46e57bd7d2396f5f"
             },
             "device_profile_basic_bank_a.bin": {
-              "bytes": 3654032,
-              "sha256": "33b97e4873a879386930a3c5ae6c6e93bbc0f9f398808d64ddd42d97e627320b"
+              "bytes": 3654584,
+              "sha256": "f2fded1e18eb44add64baf95b1e1c8cc5e3bc171274349b294028635b3950d19"
             },
             "device_profile_basic_bank_a.uf2": {
-              "bytes": 7308288,
-              "sha256": "bcec408d67713cbe169a16722c9610c0a829b2f1d9fd17ae90545f8121a7bf2c"
+              "bytes": 7309312,
+              "sha256": "916c1e284aa000449a5cb34cdd4e2bb16b795c8db66f26f89093e0d82e182f1d"
             },
             "ota_bootloader.elf": {
               "bytes": 1064644,
@@ -607,8 +607,8 @@
               "sha256": "6a282e58c6942c52bed6aebdcad11085d15562ffb2e6e3ccf68a97b23aa0fe9e"
             },
             "ota_payload.bin": {
-              "bytes": 3654032,
-              "sha256": "33b97e4873a879386930a3c5ae6c6e93bbc0f9f398808d64ddd42d97e627320b"
+              "bytes": 3654584,
+              "sha256": "f2fded1e18eb44add64baf95b1e1c8cc5e3bc171274349b294028635b3950d19"
             }
           }
         }
@@ -616,7 +616,7 @@
     },
     {
       "profile": "industrial Debug RTU",
-      "binDeltaBytes": 15544,
+      "binDeltaBytes": 15824,
       "staticSramDeltaBytes": 4,
       "images": {
         "OFF": {
@@ -636,11 +636,11 @@
             "PICO_BOARD": "rp2350_industrial_mvp_v1",
             "WIZNET_CHIP": "W5500"
           },
-          "textBytes": 3282560,
+          "textBytes": 3282632,
           "totals": {
-            "BinFileBytes": 3639112,
-            "ElfFileBytes": 9719252,
-            "ExternalFlashLoadBytes": 3639112,
+            "BinFileBytes": 3639184,
+            "ElfFileBytes": 9719308,
+            "ExternalFlashLoadBytes": 3639184,
             "PsramStaticBytes": 0,
             "SramBssBytes": 433412,
             "SramDataBytes": 89188,
@@ -651,28 +651,28 @@
           },
           "files": {
             "device_profile_basic.elf": {
-              "bytes": 9719252,
-              "sha256": "b34822a9e5e6c58c85bddaa6b059d4b19a2fa6c74cea1a51910d9f1438ee0059"
+              "bytes": 9719308,
+              "sha256": "4ae740ca24f7cb926a70b942a148c6c598e44e99c1d29d84c20dcb2167e18368"
             },
             "device_profile_basic.bin": {
-              "bytes": 3639112,
-              "sha256": "f94cd22d8f92cd1dddbde3cd03c9c7b39f258dd5a5fb8c6fad39bf2f0e9394d9"
+              "bytes": 3639184,
+              "sha256": "6194891b0c543494bc286773c38dc2008dfa14baede7db3847c9d7120a3ec1c6"
             },
             "device_profile_basic.uf2": {
               "bytes": 7278592,
-              "sha256": "df924ecbd5d394b862f8a71ad62cbf1ec6197a76d4833cc7ce7b8a27499ae677"
+              "sha256": "6c5a8ced04eefd6a14bc54df1443eb776113ed768a5e212306404ddcda85ecc5"
             },
             "device_profile_basic_bank_a.elf": {
-              "bytes": 9719608,
-              "sha256": "62bf802f444c9f1826e4eb0987453da6f2df96f94fbcc4f2e8770195a5c63223"
+              "bytes": 9719732,
+              "sha256": "ac9647f03b5ca6c9420cb9806b21be7115f135526a9c53b9c16291068dac3e46"
             },
             "device_profile_basic_bank_a.bin": {
-              "bytes": 3639112,
-              "sha256": "4fa42ce4040e4e720932f21104c7d8303d30eaefe249e911acaf94aa9f13375f"
+              "bytes": 3639184,
+              "sha256": "2a980d06948d872085d757f1a942daba94275433d41a47b8449239038da3ca66"
             },
             "device_profile_basic_bank_a.uf2": {
               "bytes": 7278592,
-              "sha256": "0613c1a476331ba48b3b05aee7367702ba0f90022f394a94f467118b688003a2"
+              "sha256": "dcafdf79e93505b23ce7677cc8d2230145fa3c3d0365115f845f35de545e409c"
             },
             "ota_bootloader.elf": {
               "bytes": 1064636,
@@ -687,8 +687,8 @@
               "sha256": "6a282e58c6942c52bed6aebdcad11085d15562ffb2e6e3ccf68a97b23aa0fe9e"
             },
             "ota_payload.bin": {
-              "bytes": 3639112,
-              "sha256": "4fa42ce4040e4e720932f21104c7d8303d30eaefe249e911acaf94aa9f13375f"
+              "bytes": 3639184,
+              "sha256": "2a980d06948d872085d757f1a942daba94275433d41a47b8449239038da3ca66"
             }
           }
         },
@@ -708,43 +708,43 @@
             "PICO_BOARD": "rp2350_industrial_mvp_v1",
             "WIZNET_CHIP": "W5500"
           },
-          "textBytes": 3296976,
+          "textBytes": 3297296,
           "totals": {
-            "BinFileBytes": 3654656,
-            "ElfFileBytes": 9781724,
-            "ExternalFlashLoadBytes": 3654656,
+            "BinFileBytes": 3655008,
+            "ElfFileBytes": 9782720,
+            "ExternalFlashLoadBytes": 3655008,
             "PsramStaticBytes": 0,
             "SramBssBytes": 433416,
             "SramDataBytes": 89188,
             "SramReservedHeapBytes": 368640,
             "SramReservedTaskStackBytes": null,
             "SramStaticTotalBytes": 530444,
-            "Uf2FileBytes": 7309312
+            "Uf2FileBytes": 7310336
           },
           "files": {
             "device_profile_basic.elf": {
-              "bytes": 9781724,
-              "sha256": "942d48806a6957a608c27435a5a97213f900c1de60a945bede4a35d5cc5d3571"
+              "bytes": 9782720,
+              "sha256": "1752ae8dbc53bc4161e54ab073ee9ad59aa6b895cea0359ea9ceecccceb83b78"
             },
             "device_profile_basic.bin": {
-              "bytes": 3654656,
-              "sha256": "34ba27ba3a51372cde4637f1b414094e0da602f247e3c3486c44727ed71c3068"
+              "bytes": 3655008,
+              "sha256": "c543054a696667b337fbb6c1b4c53bcdd3783bf2e4d9ce81c2a580aafb75082d"
             },
             "device_profile_basic.uf2": {
-              "bytes": 7309312,
-              "sha256": "de68fc75690075a97272957392f41097249f08ede598ac546037d526819dce3d"
+              "bytes": 7310336,
+              "sha256": "ff16d21421f94da6ffda8937bb2a1eadb55eee8f031129001fb623516ec9f38a"
             },
             "device_profile_basic_bank_a.elf": {
-              "bytes": 9782060,
-              "sha256": "afbcdad531d31799c8d649f5d776692606eb8921987f534f8a8af133ca73c923"
+              "bytes": 9783044,
+              "sha256": "1c56e3af4a0867ff61a0af5c0ffc8d5acd74936807b9ad2fb0efdc85001684ce"
             },
             "device_profile_basic_bank_a.bin": {
-              "bytes": 3654656,
-              "sha256": "4a860bfe683a774abad52f21d314c46cbba466296270bef0c13ad30f4cb37694"
+              "bytes": 3655016,
+              "sha256": "69b5e07f2711548cfa2f44ef578e9debcd1df513dd51189b07425acf0c985df8"
             },
             "device_profile_basic_bank_a.uf2": {
-              "bytes": 7309312,
-              "sha256": "a8959ba733acc5f1febab5ff08dec051250f9afdee92c4919a2bae6c08ee4806"
+              "bytes": 7310336,
+              "sha256": "78eb89e03aae8e5a03d798dd7711251a6953be31f309e0e5646c1180b0e29ad4"
             },
             "ota_bootloader.elf": {
               "bytes": 1064644,
@@ -759,8 +759,8 @@
               "sha256": "ffb2dd3ad3fb591a18495a785c9aab90bff29c048b74783e4c84eb888d593ac7"
             },
             "ota_payload.bin": {
-              "bytes": 3654656,
-              "sha256": "4a860bfe683a774abad52f21d314c46cbba466296270bef0c13ad30f4cb37694"
+              "bytes": 3655016,
+              "sha256": "69b5e07f2711548cfa2f44ef578e9debcd1df513dd51189b07425acf0c985df8"
             }
           }
         }
@@ -768,7 +768,7 @@
     },
     {
       "profile": "industrial Debug both",
-      "binDeltaBytes": 15640,
+      "binDeltaBytes": 16000,
       "staticSramDeltaBytes": 4,
       "images": {
         "OFF": {
@@ -787,11 +787,11 @@
             "PICO_BOARD": "rp2350_industrial_mvp_v1",
             "WIZNET_CHIP": "W5500"
           },
-          "textBytes": 3292328,
+          "textBytes": 3292272,
           "totals": {
-            "BinFileBytes": 3649784,
-            "ElfFileBytes": 9769240,
-            "ExternalFlashLoadBytes": 3649784,
+            "BinFileBytes": 3649728,
+            "ElfFileBytes": 9768796,
+            "ExternalFlashLoadBytes": 3649728,
             "PsramStaticBytes": 0,
             "SramBssBytes": 433968,
             "SramDataBytes": 89268,
@@ -802,28 +802,28 @@
           },
           "files": {
             "device_profile_basic.elf": {
-              "bytes": 9769240,
-              "sha256": "7a5377530ccbe1c94970879aea78efe53b9ce3638e20ed0a429aa45490c91c49"
+              "bytes": 9768796,
+              "sha256": "a7401095f7747b54144012dbd8f9a1e3d0c3f9fc5ae4826de83d2b29db672b84"
             },
             "device_profile_basic.bin": {
-              "bytes": 3649784,
-              "sha256": "ec7bf7a38dcb807693d52fc86455eee601069381700097b67375419f91d19612"
+              "bytes": 3649728,
+              "sha256": "335e8312d2ac2c0d261abbf4748f2b3f121b809076fd69ef6071402288bc4015"
             },
             "device_profile_basic.uf2": {
               "bytes": 7299584,
-              "sha256": "2e29e981054c8a71ad1c4a3e2eca52374f8e03fda73a28fe15b6dcc2351db6ee"
+              "sha256": "0742ac88fb1a255a31f1a53aa3c43156eec64df8a33340e7e55f0b5ab7d85c6d"
             },
             "device_profile_basic_bank_a.elf": {
-              "bytes": 9769600,
-              "sha256": "b005ce70ef480b92388c85d4fe6a5a38ee8ce62b5ed7f36be33d847dcdc472f8"
+              "bytes": 9769132,
+              "sha256": "c9c2038987af1928ca4659ffa1ec1abea9e47b52b623ccfb09868b3249305cb9"
             },
             "device_profile_basic_bank_a.bin": {
-              "bytes": 3649792,
-              "sha256": "80d3baca574a297c1d9352affb8edfc016c70c41eeb97a300a1cf338f76ba391"
+              "bytes": 3649736,
+              "sha256": "3382410d21588650a8a1d4cadb57b214b748622f0fbb44b1e1e9ef1c42d3348c"
             },
             "device_profile_basic_bank_a.uf2": {
               "bytes": 7299584,
-              "sha256": "97032b918686be6aaa3878db4ba350818b30bcf8684c96cb44d957dfbd1ba241"
+              "sha256": "93c7cddbce35d32189d5b98732df1f9a38cc5434fc74ec3f0f006f16ff84f815"
             },
             "ota_bootloader.elf": {
               "bytes": 1064644,
@@ -838,8 +838,8 @@
               "sha256": "6a282e58c6942c52bed6aebdcad11085d15562ffb2e6e3ccf68a97b23aa0fe9e"
             },
             "ota_payload.bin": {
-              "bytes": 3649792,
-              "sha256": "80d3baca574a297c1d9352affb8edfc016c70c41eeb97a300a1cf338f76ba391"
+              "bytes": 3649736,
+              "sha256": "3382410d21588650a8a1d4cadb57b214b748622f0fbb44b1e1e9ef1c42d3348c"
             }
           }
         },
@@ -860,43 +860,43 @@
             "PICO_BOARD": "rp2350_industrial_mvp_v1",
             "WIZNET_CHIP": "W5500"
           },
-          "textBytes": 3306840,
+          "textBytes": 3307104,
           "totals": {
-            "BinFileBytes": 3665424,
-            "ElfFileBytes": 9828524,
-            "ExternalFlashLoadBytes": 3665424,
+            "BinFileBytes": 3665728,
+            "ElfFileBytes": 9829244,
+            "ExternalFlashLoadBytes": 3665728,
             "PsramStaticBytes": 0,
             "SramBssBytes": 433972,
             "SramDataBytes": 89268,
             "SramReservedHeapBytes": 368640,
             "SramReservedTaskStackBytes": null,
             "SramStaticTotalBytes": 531080,
-            "Uf2FileBytes": 7331328
+            "Uf2FileBytes": 7331840
           },
           "files": {
             "device_profile_basic.elf": {
-              "bytes": 9828524,
-              "sha256": "215e0db34742f7024a8f10fa71744cd5ce190089f79024dbdede794f23d65bac"
+              "bytes": 9829244,
+              "sha256": "cc6a7d02caf1b50be6f4b846dd24211108bbd3b6d12c17965fe02e2aac561f32"
             },
             "device_profile_basic.bin": {
-              "bytes": 3665424,
-              "sha256": "0271a30964184eb0feb67784f79575d643a2e8c10c8329aa2486cc9e5bbca0e6"
+              "bytes": 3665728,
+              "sha256": "02014d3200949079b34b55004dcd9ce4af73c39dc281523aca64a6778bec1cee"
             },
             "device_profile_basic.uf2": {
-              "bytes": 7331328,
-              "sha256": "1158933530f3d4e3f9f14e13f559864fc4e5a79c4a2a9113e3288162beae39d4"
+              "bytes": 7331840,
+              "sha256": "814301a96441599eff280f02d5be8bcf59dd083b97454862c176aa3410a52f41"
             },
             "device_profile_basic_bank_a.elf": {
-              "bytes": 9828872,
-              "sha256": "21fc211de3737118d2bc65a787a1d9421e909c3215dda7ae2ff940ed2ae58620"
+              "bytes": 9829604,
+              "sha256": "aee0c526c4e2ad0e4d351b5ad37e34a27028dd33037b3a1943af3fb27ad0f1fd"
             },
             "device_profile_basic_bank_a.bin": {
-              "bytes": 3665432,
-              "sha256": "57f1ceb60d5cf1c4f0d727a7790823ee0a7987ef785d81044f56259c6b187527"
+              "bytes": 3665728,
+              "sha256": "5e30b6df660afffc47c8b3b976c54a36b532d7dfc950fab64c354c2b26541785"
             },
             "device_profile_basic_bank_a.uf2": {
-              "bytes": 7331328,
-              "sha256": "2071667cffea4085e72f88f61f60184b2db6d740531691d79c29922081ec261e"
+              "bytes": 7331840,
+              "sha256": "476d3b84ebdc5179d1f3eedab266762339851133dc2f7ecd30e901abf12ea149"
             },
             "ota_bootloader.elf": {
               "bytes": 1064652,
@@ -911,8 +911,8 @@
               "sha256": "ffb2dd3ad3fb591a18495a785c9aab90bff29c048b74783e4c84eb888d593ac7"
             },
             "ota_payload.bin": {
-              "bytes": 3665432,
-              "sha256": "57f1ceb60d5cf1c4f0d727a7790823ee0a7987ef785d81044f56259c6b187527"
+              "bytes": 3665728,
+              "sha256": "5e30b6df660afffc47c8b3b976c54a36b532d7dfc950fab64c354c2b26541785"
             }
           }
         }
@@ -920,7 +920,7 @@
     },
     {
       "profile": "industrial Release both",
-      "binDeltaBytes": 13848,
+      "binDeltaBytes": 14200,
       "staticSramDeltaBytes": 4,
       "images": {
         "OFF": {
@@ -940,11 +940,11 @@
             "PICO_BOARD": "rp2350_industrial_mvp_v1",
             "WIZNET_CHIP": "W5500"
           },
-          "textBytes": 2810080,
+          "textBytes": 2810048,
           "totals": {
-            "BinFileBytes": 3143064,
-            "ElfFileBytes": 9285280,
-            "ExternalFlashLoadBytes": 3143064,
+            "BinFileBytes": 3143032,
+            "ElfFileBytes": 9284572,
+            "ExternalFlashLoadBytes": 3143032,
             "PsramStaticBytes": 0,
             "SramBssBytes": 433896,
             "SramDataBytes": 88236,
@@ -955,28 +955,28 @@
           },
           "files": {
             "device_profile_basic.elf": {
-              "bytes": 9285280,
-              "sha256": "bc8c0ba7eb447364c17603f54f7c42e0ed41f72f3b6fe3048c3b8ed64cbd694a"
+              "bytes": 9284572,
+              "sha256": "a5aab71fed27a2e28d8a1c6edf1f892deaac29a5c5a058208dadc4a59987d852"
             },
             "device_profile_basic.bin": {
-              "bytes": 3143064,
-              "sha256": "dc190c4ed0aecd8efbc350573af4234bdc0af01a0fbdfb3628a2eb699177af2a"
+              "bytes": 3143032,
+              "sha256": "b78e73e25103ec89efe08a020035324b381ccfa4348308c3ead6dcd3d19367ae"
             },
             "device_profile_basic.uf2": {
               "bytes": 6286336,
-              "sha256": "3bfaad98f35f297a10fb4eacbdad00fdc6b5d0e07c687eb902ada75e5007c080"
+              "sha256": "fe3368ccc2f266c5efd4659bf838ec186895a40a56937a3c2ba348ae88d09ec5"
             },
             "device_profile_basic_bank_a.elf": {
-              "bytes": 9285364,
-              "sha256": "e483dafbb48fc95eddd3f47d25932cd03f6ab37585a811f026f7108655487d59"
+              "bytes": 9284768,
+              "sha256": "0394833443d4c2ebe2fece99b3fd03b239a3fcb8ae8ea152f3238c9dca7df7d8"
             },
             "device_profile_basic_bank_a.bin": {
-              "bytes": 3143072,
-              "sha256": "af90866833b3c0a2e3614917a5793845220451d3d16533ce818b2839e2939c27"
+              "bytes": 3143040,
+              "sha256": "5babfebf5296518c03ecf3d8b4108c8b867209fa87ce0cb0a13474457b5b7570"
             },
             "device_profile_basic_bank_a.uf2": {
               "bytes": 6286336,
-              "sha256": "a40119f1d293a7411fb1bedf8db23cc7207cf6139d2478754127d15dcd3f0c73"
+              "sha256": "772d3b3c53aae52f0c854d6ec60b706e213bd4ec744368c0f24ad481d988a010"
             },
             "ota_bootloader.elf": {
               "bytes": 1038320,
@@ -991,8 +991,8 @@
               "sha256": "685f3ccec0de3513f4039918f55d8fcb302495dcdc5da3388d63c7e5118b0df7"
             },
             "ota_payload.bin": {
-              "bytes": 3143072,
-              "sha256": "af90866833b3c0a2e3614917a5793845220451d3d16533ce818b2839e2939c27"
+              "bytes": 3143040,
+              "sha256": "5babfebf5296518c03ecf3d8b4108c8b867209fa87ce0cb0a13474457b5b7570"
             }
           }
         },
@@ -1012,43 +1012,43 @@
             "PICO_BOARD": "rp2350_industrial_mvp_v1",
             "WIZNET_CHIP": "W5500"
           },
-          "textBytes": 2822888,
+          "textBytes": 2823176,
           "totals": {
-            "BinFileBytes": 3156912,
-            "ElfFileBytes": 9341076,
-            "ExternalFlashLoadBytes": 3156912,
+            "BinFileBytes": 3157232,
+            "ElfFileBytes": 9342096,
+            "ExternalFlashLoadBytes": 3157232,
             "PsramStaticBytes": 0,
             "SramBssBytes": 433900,
             "SramDataBytes": 88236,
             "SramReservedHeapBytes": 368640,
             "SramReservedTaskStackBytes": null,
             "SramStaticTotalBytes": 529976,
-            "Uf2FileBytes": 6313984
+            "Uf2FileBytes": 6314496
           },
           "files": {
             "device_profile_basic.elf": {
-              "bytes": 9341076,
-              "sha256": "a0f2701ff1af7bc33817ec623e7c9893369ae674d7f2d70dbe535b822cdf588b"
+              "bytes": 9342096,
+              "sha256": "9a790d65601165d23644e4cd8efc53c6ae32fea80a9cfa9cfd889f9c271b8360"
             },
             "device_profile_basic.bin": {
-              "bytes": 3156912,
-              "sha256": "6c1fddbd2df7aa90dfe78c93f69d9bc83384569f547e897c9dcfd7614556cb4e"
+              "bytes": 3157232,
+              "sha256": "a35c34954d15aa4df0fc7d124a6afdfedca01ebb0de0d07093f0f0282f708ef9"
             },
             "device_profile_basic.uf2": {
-              "bytes": 6313984,
-              "sha256": "42947be0542f1d3bb5da7b48b66471f5bd32dae13054d067f322b6bd68a56316"
+              "bytes": 6314496,
+              "sha256": "f722259ec9d4c5cc406cafd6fe9d9f535c1e3e39935a818d07771387284890cf"
             },
             "device_profile_basic_bank_a.elf": {
-              "bytes": 9341272,
-              "sha256": "db324850e8f5bccc7017f35fec5bd8af800fd7dfaaebdd38693a84bf97fc6143"
+              "bytes": 9342256,
+              "sha256": "3985100d862cf79512912672691d5d2e40aa1bc1719eb38f1fea91898ac6ca55"
             },
             "device_profile_basic_bank_a.bin": {
-              "bytes": 3156920,
-              "sha256": "8299993d8991f158cee3f98186ed0f8b6cfe8bbf790c9c95468787d8c096c28a"
+              "bytes": 3157240,
+              "sha256": "9c1f6a76e35f18230ac299ac8722be60a7d51e566c88fd9f7230bdd263fa99a6"
             },
             "device_profile_basic_bank_a.uf2": {
-              "bytes": 6313984,
-              "sha256": "8aa75f7405f32500bec78be986f5ffb1c08ccabf13384d2b4cd3f9b5198a4a99"
+              "bytes": 6314496,
+              "sha256": "7acd36bb9b9a409cd298f5e7ab2e1e4325300a579c7a738e0bdaabee908aa021"
             },
             "ota_bootloader.elf": {
               "bytes": 1038336,
@@ -1063,8 +1063,8 @@
               "sha256": "82202e7efc352d8dc95296f757f0ead02e80a1f8d8351f85f5f8a0d1a5ea17a7"
             },
             "ota_payload.bin": {
-              "bytes": 3156920,
-              "sha256": "8299993d8991f158cee3f98186ed0f8b6cfe8bbf790c9c95468787d8c096c28a"
+              "bytes": 3157240,
+              "sha256": "9c1f6a76e35f18230ac299ac8722be60a7d51e566c88fd9f7230bdd263fa99a6"
             }
           }
         }

@@ -71,6 +71,15 @@ def main(graph_oracle=None):
                             "static/tests/computed/computed_graph_test.c", "-o", str(exe)],
                            cwd=root, check=True, timeout=90)
             subprocess.run([str(exe)], input=graph_oracle, check=True, timeout=90)
+            # The same services without either adapter.
+            only = [s.replace("config_transaction/rtu_transaction_test.c", "computed/computed_only_test.c")
+                    .replace("DRIVER=1", "DRIVER=0") for s in transaction]
+            common.remove("drivers/src/modbus_registers.c")
+            subprocess.run([*common, *only, "-DFIRMWARE_ENABLE_COMPUTED_CHANNELS=1", "-fshort-enums",
+                            "-ffp-contract=off", "drivers/src/computed_channel.c", "drivers/src/computed_driver.c",
+                            *(f"services/src/computed_{unit}.c" for unit in ("graph", "runtime", "profile")),
+                            "-o", str(exe)], cwd=root, check=True, timeout=90)
+            subprocess.run([str(exe)], check=True, timeout=30)
             return
         tcp_only = [s.replace("config_transaction/rtu_transaction_test.c", "modbus_tcp/tcp_only_test.c").replace("DRIVER=1", "DRIVER=0")
                     for s in transaction]

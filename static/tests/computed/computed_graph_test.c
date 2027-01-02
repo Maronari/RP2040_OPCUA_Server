@@ -24,6 +24,8 @@ static void init(void)
     c->flags = TELEMETRY_CHANNEL_FLAG_ENABLED;
     c->settings.enabled = true;
     c->settings.sample_period_ms = 1000;
+    c->settings.publish_period_ms = 1000;
+    c->settings.history_interval_ms = 1000;
     c->settings.scale = 1;
     strcpy(c->id, "P");
     strcpy(c->name, "Physical");
@@ -195,6 +197,14 @@ static void settings(void)
     output(1, 0, "A", "P", NULL);
     config_channel_definition_t *c = &candidate.channels[1];
     const config_channel_definition_t original = *c;
+    c->settings.publish_period_ms = 0;
+    invalid("zero publish or history interval");
+    *c = original;
+    c->flags = 0;
+    c->settings.enabled = false;
+    c->settings.history_interval_ms = 0;
+    invalid("zero publish or history interval");
+    *c = original;
     const unsigned periods[] = {0, 99, 101, 60001};
     for (unsigned i = 0; i < 4; ++i)
     {
@@ -461,6 +471,106 @@ static void boundaries(void)
     assert(result_at(4).quality == SERVICE_QUALITY_BAD);
 }
 
+/* A loss seen between deadlines, or while the output was leased, still ends
+ * the held result. An output that was merely busy keeps it. */
+static void held_results(void)
+{
+    inject(0, 1, 60, 3200, SERVICE_QUALITY_GOOD);
+    inject(1, 1, 60, 3200, SERVICE_QUALITY_GOOD);
+    pass(3200);
+    assert(result_at(2).value.f64 == 3 && result_at(3).value.f64 == 2);
+    inject(0, 0, 0, 0, SERVICE_QUALITY_BAD);
+    inject(0, 2, 70, 3240, SERVICE_QUALITY_GOOD);
+    pass(3250);
+    assert(result_at(2).quality == SERVICE_QUALITY_BAD && result_at(2).value.f64 == 3);
+    assert(result_at(3).quality == SERVICE_QUALITY_BAD);
+    pass(3300);
+    assert(result_at(2).quality == SERVICE_QUALITY_GOOD && result_at(2).value.f64 == 5);
+    assert(result_at(3).quality == SERVICE_QUALITY_GOOD && result_at(3).value.f64 == 4);
+
+    channel_manager_driver_operation_t busy;
+    assert(channel_manager_acquire_driver_operation(2, &busy));
+    inject(0, 0, 0, 0, SERVICE_QUALITY_BAD);
+    pass(3330);
+    channel_manager_release_driver_operation(&busy);
+    inject(0, 4, 80, 3340, SERVICE_QUALITY_GOOD);
+    pass(3350);
+    assert(result_at(2).quality == SERVICE_QUALITY_BAD && result_at(3).quality == SERVICE_QUALITY_BAD);
+    pass(3400);
+    assert(result_at(2).quality == SERVICE_QUALITY_GOOD && result_at(2).value.f64 == 9);
+    assert(result_at(3).quality == SERVICE_QUALITY_GOOD && result_at(3).value.f64 == 8);
+
+    assert(channel_manager_acquire_driver_operation(2, &busy));
+    pass(3430);
+    channel_manager_release_driver_operation(&busy);
+    pass(3450);
+    assert(result_at(2).quality == SERVICE_QUALITY_GOOD && result_at(3).quality == SERVICE_QUALITY_GOOD);
+    inject(1, 2, 90, 3490, SERVICE_QUALITY_GOOD);
+    pass(3500);
+    assert(result_at(3).quality == SERVICE_QUALITY_GOOD && result_at(3).value.f64 == 7);
+}
+
+static void start_bank(unsigned count, unsigned inputs)
+{
+    assert(computed_bank_create(&request, config_service_get_acquisition_revision(), &bank));
+    assert(channel_manager_reset());
+    for (unsigned i = 0; i < count; ++i)
+    {
+        const config_channel_definition_t *c = &candidate.channels[i];
+        telemetry_channel_t ch = {.metadata = {.id = c->id, .name = c->name, .value_type = c->value_type,
+                                                .flags = c->flags}, .settings = c->settings,
+                                  .driver = i >= inputs ? &computed_driver : NULL};
+        assert(channel_manager_register(&ch, NULL));
+    }
+    channel_manager_bind_computed(bank);
+}
+
+static void stop_bank(void)
+{
+    channel_manager_bind_computed(NULL);
+    computed_bank_destroy(bank);
+}
+
+/* T0 section 2: the tuple at a discontinuity is consumed, not a baseline. */
+static void rate_discontinuity(void)
+{
+    init();
+    output(1, 0, "R", "P", NULL);
+    table.records[0].op = COMPUTED_RATE;
+    table.records[0].a = 0;
+    candidate.channels[1].settings.sample_period_ms = 100;
+    start_bank(2, 1);
+    inject(0, 1, 1, 1000, SERVICE_QUALITY_GOOD);
+    pass(1000);
+    inject(0, 3, 2, 1100, SERVICE_QUALITY_GOOD);
+    pass(1100);
+    assert(result_at(1).quality == SERVICE_QUALITY_GOOD && result_at(1).value.f64 == 20);
+    inject(0, 5, 3, 500, SERVICE_QUALITY_GOOD);
+    pass(500);
+    assert(result_at(1).quality == SERVICE_QUALITY_BAD);
+    inject(0, 7, 4, 600, SERVICE_QUALITY_GOOD);
+    pass(600);
+    assert(result_at(1).quality == SERVICE_QUALITY_BAD);
+    inject(0, 10, 5, 700, SERVICE_QUALITY_GOOD);
+    pass(700);
+    assert(result_at(1).quality == SERVICE_QUALITY_GOOD && result_at(1).value.f64 == 30);
+    /* The same discontinuity while the output is leased. */
+    channel_manager_driver_operation_t busy;
+    assert(channel_manager_acquire_driver_operation(1, &busy));
+    inject(0, 11, 6, 300, SERVICE_QUALITY_GOOD);
+    pass(300);
+    channel_manager_release_driver_operation(&busy);
+    pass(350);
+    assert(result_at(1).quality == SERVICE_QUALITY_BAD);
+    inject(0, 12, 7, 400, SERVICE_QUALITY_GOOD);
+    pass(450);
+    assert(result_at(1).quality == SERVICE_QUALITY_BAD);
+    inject(0, 16, 8, 500, SERVICE_QUALITY_GOOD);
+    pass(550);
+    assert(result_at(1).quality == SERVICE_QUALITY_GOOD && result_at(1).value.f64 == 40);
+    stop_bank();
+}
+
 void test_computed_runtime(void)
 {
     init();
@@ -476,22 +586,13 @@ void test_computed_runtime(void)
     table.records[2].window = 2;
     for (unsigned i = 2; i < 5; ++i)
         candidate.channels[i].settings.sample_period_ms = 100;
-    assert(computed_bank_create(&request, config_service_get_acquisition_revision(), &bank));
-    assert(channel_manager_reset());
-    for (unsigned i = 0; i < 5; ++i)
-    {
-        const config_channel_definition_t *c = &candidate.channels[i];
-        telemetry_channel_t ch = {.metadata = {.id = c->id, .name = c->name, .value_type = c->value_type,
-                                                .flags = c->flags}, .settings = c->settings,
-                                  .driver = i >= 2 ? &computed_driver : NULL};
-        assert(channel_manager_register(&ch, NULL));
-    }
-    channel_manager_bind_computed(bank);
+    start_bank(5, 2);
     telemetry_channel_value_t write = {.f64 = 123};
     assert(channel_manager_write_value("L", TELEMETRY_CHANNEL_VALUE_DOUBLE, &write, NULL) ==
            CHANNEL_MANAGER_WRITE_RESULT_READ_ONLY);
     timeline();
     boundaries();
+    held_results();
     channel_manager_driver_operation_t last;
     assert(channel_manager_acquire_driver_operation(0, &last));
     last.snapshot.channel.runtime.sample_count = UINT32_MAX;
@@ -512,7 +613,7 @@ void test_computed_runtime(void)
     assert(result_at(2).quality == SERVICE_QUALITY_BAD && result_at(2).value.f64 == 35);
     pass(201);
     assert(result_at(2).value.f64 == 41);
-    channel_manager_bind_computed(NULL);
-    computed_bank_destroy(bank);
+    stop_bank();
+    rate_discontinuity();
     puts("Computed publication, generation, recovery, fan-out and expiry: PASS");
 }

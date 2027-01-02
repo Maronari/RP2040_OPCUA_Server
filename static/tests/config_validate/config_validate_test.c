@@ -977,8 +977,26 @@ static void test_collect_missing_drivers(void)
            CONFIG_VALIDATE_RESULT_RESOURCE_CONFLICT);
 }
 
+static void test_report_json_escaping(void)
+{
+    config_validate_service_report_t report = {
+        .result = CONFIG_VALIDATE_RESULT_UNSUPPORTED_VALUE_TYPE,
+        .schema_version = UINT32_MAX,
+        .payload_size = UINT32_MAX,
+        .payload_crc32 = UINT32_MAX,
+        .message = "A\"B\\C\n\x1f!",
+    };
+    char payload[397];
+    assert(config_validate_service_write_report_json(payload, sizeof(payload), &report));
+    assert(strstr(payload, "\"message\":\"A\\\"B\\\\C  !\",") != NULL);
+    memset(report.message, '"', sizeof(report.message) - 1u);
+    assert(config_validate_service_write_report_json(payload, sizeof(payload), &report));
+    assert(!config_validate_service_write_report_json(payload, sizeof(payload) - 1u, &report));
+}
+
 int main(void)
 {
+    test_report_json_escaping();
     test_import_bounds_and_staging();
     test_validation_results_and_no_output_mutation();
     test_collect_missing_drivers();

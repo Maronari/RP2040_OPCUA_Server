@@ -215,7 +215,8 @@ class VerifyChannelModelE2E(unittest.IsolatedAsyncioTestCase):
             def datachange_notification(self, node, value, data):
                 events.put_nowait(data.monitored_item.Value)
 
-        stamp = datetime.now(timezone.utc)
+        # A coarse host clock can stamp the initial value with the same instant.
+        stamp = datetime.now(timezone.utc) + timedelta(seconds=1)
         async with Client(self.endpoint) as client:
             value = client.get_node(node_id("Value"))
             with self.assertRaises(ua.UaStatusCodeError) as denied:

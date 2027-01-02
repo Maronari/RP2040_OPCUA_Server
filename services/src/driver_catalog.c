@@ -62,6 +62,8 @@ const char *driver_catalog_computed_error(const config_channel_definition_t *c)
     const uint32_t period = c->settings.sample_period_ms;
     if (period < 100 || period > 60000 || period % 10)
         return "invalid computed period";
+    if (!c->settings.publish_period_ms || !c->settings.history_interval_ms)
+        return "zero publish or history interval";
     return NULL;
 }
 #endif

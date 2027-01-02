@@ -530,9 +530,23 @@ def compare_computed(rows):
     require(baseline["build"] != enabled["build"], "distinct firmware images required")
     matched = ("board", "clockHz", "compiler", "options", "clients", "security", "traffic",
                "periodsMs", "durationS", "warmupS", "network")
+    shapes = {"off": (0, 0, 0), "idle": (0, 0, 0), "single": (1, 1, 0),
+              "chain": (8, 8, 0), "fanout": (8, 1, 0)}
     results = []
     for case in COMPUTED_CASES:
         row = runs[case]
+        fields = ("outputs", "depth", "windowSamples", "failedPeers")
+        require(all(type(row.get(k)) is int and row[k] >= 0 for k in fields),
+                f"{case}: workload counts must be nonnegative integers")
+        outputs, depth, window, failed = (row[k] for k in fields)
+        if case == "mixed-fault":
+            require(outputs >= 1 and depth >= 1 and failed >= 1, "missing mixed-fault workload")
+        else:
+            require(failed == 0, f"{case}: unexpected failed peers")
+            if case == "rms":
+                require(4 <= outputs <= 8 and depth == 1 and window == 128, "invalid RMS workload")
+            else:
+                require((outputs, depth, window) == shapes[case], f"{case}: workload mismatch")
         require(all(row[k] and row[k] == baseline[k] for k in matched), "unmatched environment")
         require(row["build"] and row["build"] == (baseline if case == "off" else enabled)["build"],
                 "inconsistent firmware")

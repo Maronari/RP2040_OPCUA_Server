@@ -280,7 +280,8 @@ def main() -> int:
         derived = json.loads(raw)
         derived["schemaVersion"] = 4
         derived["channels"][8].update(inUse=True, enabled=True, flags=1, driverId=13, kind=4, valueType=1,
-                                       id="L", name="Linear", sourceIndex=0, samplePeriodMs=100, scale=1)
+                                       id="L", name="Linear", sourceIndex=0, samplePeriodMs=100, scale=1,
+                                       publishPeriodMs=1000, historyIntervalMs=1000)
         derived["computed"] = [dict(index=0, op=1, x="p0", y="", n=0, a=2, b=1)]
         local = json.loads(payload)
         local["schemaVersion"] = 4
@@ -343,6 +344,17 @@ def main() -> int:
         run("derived adapter", graph_packet, "validate=OK applied=1 floor=6 saved=1", apply=3)
         run("derived replay", graph_packet, "validate=REPLAYED", floor=6)
         run("derived unsigned", graph_body, "validate=UNSIGNED_REJECTED", schema=4, commissioning=1)
+        for field in ("publishPeriodMs", "historyIntervalMs"):
+            bad = json.loads(graph_body)
+            bad["channels"][8][field] = 0
+            try:
+                stage_config.canonicalize_config_document(bad)
+            except ValueError as exc:
+                assert str(exc) == "zero publish or history interval"
+            else:
+                failures.append(f"Canonicalization accepted zero {field}.")
+            run(f"derived zero {field}", package(body=json.dumps(bad).encode(), payload_schema_version=4),
+                "validate=INVALID_CHANNEL floor=5 saved=0", apply=1)
         for reason, before, after in (("cycle", b'"x":"p0"', b'"x":"L"'),
                                       ("missing input", b'"x":"p0"', b'"x":"missing"'),
                                       ("unexpected window", b'"n":0', b'"n":1')):

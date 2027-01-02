@@ -4,6 +4,12 @@ Annotated tag SHAs are reported as the target commit.
 
 ## v0.7.2 — Unreleased
 
+- Fixed defects found in the [review after T6](docs/releases/v0.7.2-verification.md#review-after-t6):
+  channel text borrowed from a finished configuration call (also present in
+  v0.7.1), failed-restore handling, storage reservation before the signed
+  sequence, held results after input loss, and report escaping. Computed
+  channels now reject zero publish and history intervals.
+
 - Added [T6 verification](docs/releases/v0.7.2-verification.md) for seven
   firmware configurations with computed channels enabled and disabled.
   The existing base Release image with the feature disabled remains the

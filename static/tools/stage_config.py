@@ -501,6 +501,8 @@ def canonicalize_computed(records, channels):
                 or bool(c['flags'] & 1) != c['enabled'] or c['scale'] != 1 or c['offset'] != 0
                 or not 100 <= c['samplePeriodMs'] <= 60000 or c['samplePeriodMs'] % 10):
             raise ValueError('invalid computed output settings')
+        if not c['publishPeriodMs'] or not c['historyIntervalMs']:
+            raise ValueError('zero publish or history interval')
         if op not in range(1, 11) or not (2 <= n <= 32 if op in (7, 8) else n == 0):
             raise ValueError('invalid computed operation or window')
         if any(type(v) not in (int, float) or not math.isfinite(v) or (op != 1 and v)
