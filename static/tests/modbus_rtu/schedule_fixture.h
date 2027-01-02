@@ -23,9 +23,18 @@ static bool busy, fail_alloc, fail_local, transaction, exception_once, corrupt_o
 static uint8_t frame[37];
 static jmp_buf out;
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+static unsigned fail_nth;
+bool ring_record(const char *, telemetry_channel_value_type_t, const history_service_value_t *,
+                 service_quality_t, uint64_t, uint32_t);
+bool ring_clear(const char *);
+#endif
 bool psram_allocator_is_ready(void) { return true; }
 void *psram_calloc(size_t n, size_t size)
 {
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (fail_nth && !--fail_nth) return NULL;
+#endif
     if (fail_alloc) return NULL;
     ++allocations;
     return calloc(n, size);
@@ -89,6 +98,10 @@ bool history_service_poll(void) { return true; }
 bool history_service_record_channel_sample(const char *id, telemetry_channel_value_type_t type,
     const history_service_value_t *v, service_quality_t q, uint64_t stamp, uint32_t interval)
 {
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (!strcmp(id, "derived"))
+        return ring_record(id, type, v, q, stamp, interval);
+#endif
     (void)v; (void)interval;
     assert(id && type == TELEMETRY_CHANNEL_VALUE_DOUBLE && q == SERVICE_QUALITY_GOOD);
     assert(stamp <= ms * 1000 && ms * 1000 - stamp < 4000000);

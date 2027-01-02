@@ -89,7 +89,7 @@ typedef struct
  */
 bool config_store_get_active_info(config_store_record_info_t *out_info);
 
-#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP || FIRMWARE_ENABLE_COMPUTED_CHANNELS
 /* Non-mutating read for preflight of an explicit rollback. */
 bool config_store_load_last_known_good(void *buffer, size_t capacity, size_t *size, config_store_record_info_t *info);
 #endif

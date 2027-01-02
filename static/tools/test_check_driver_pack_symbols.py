@@ -116,6 +116,27 @@ def main() -> int:
         subprocess.run([*command, "OFF"], check=True)
         mismatch = subprocess.run([*command, "ON"], capture_output=True, text=True)
         assert mismatch.returncode and "expected RTU ON" in mismatch.stderr
+        cache.write_text(cache.read_text() + "FIRMWARE_ENABLE_COMPUTED_CHANNELS:BOOL=ON\n")
+        feature = [*command, "OFF", "--expect-computed", "ON"]
+        assert subprocess.run(feature, capture_output=True).returncode
+        for name in module.COMPUTED_SYMBOLS:
+            try:
+                module.check_computed(True, module.COMPUTED_SYMBOLS - {name})
+            except SystemExit as exc:
+                assert name in str(exc)
+            else:
+                raise AssertionError(f"missing {name} accepted")
+        for name in ("g_computed", "computed_pass.constprop.0", "channel_manager_commit_computed"):
+            try:
+                module.check_computed(False, {"main", name})
+            except SystemExit as exc:
+                assert name in str(exc)
+            else:
+                raise AssertionError(f"leaked {name} accepted")
+        nm.write_text(INDUSTRIAL + "".join(f"10032001 T {name}\n" for name in module.COMPUTED_SYMBOLS))
+        subprocess.run(feature, check=True)
+        cache.write_text(cache.read_text().replace("CHANNELS:BOOL=ON", "CHANNELS:BOOL=OFF"))
+        assert subprocess.run([*command, "OFF", "--expect-computed", "OFF"], capture_output=True).returncode
 
     print("check-driver-pack-symbols: PASS")
     return 0

@@ -517,16 +517,65 @@ def compare_tcp(document):
     return results
 
 
+COMPUTED_CASES = ("off", "idle", "single", "chain", "fanout", "rms", "mixed-fault")
+
+
+def compare_computed(rows):
+    """One matched board/load repetition. Never impute missing readings."""
+    require(isinstance(rows, list) and len(rows) == len(COMPUTED_CASES), "incomplete computed series")
+    runs = {r["case"]: r for r in rows}
+    require(set(runs) == set(COMPUTED_CASES), "duplicate or unknown computed case")
+    require(len({r["runId"] for r in rows}) == len(rows), "reused run")
+    baseline, enabled = runs["off"], runs["idle"]
+    require(baseline["build"] != enabled["build"], "distinct firmware images required")
+    matched = ("board", "clockHz", "compiler", "options", "clients", "security", "traffic",
+               "periodsMs", "durationS", "warmupS", "network")
+    results = []
+    for case in COMPUTED_CASES:
+        row = runs[case]
+        require(all(row[k] and row[k] == baseline[k] for k in matched), "unmatched environment")
+        require(row["build"] and row["build"] == (baseline if case == "off" else enabled)["build"],
+                "inconsistent firmware")
+        require(row["security"] == "Basic256Sha256/SignAndEncrypt", "secure sessions")
+        require(type(row["clients"]) is int and row["clients"] in (1, 4), "client count")
+        metric(row, "durationS", 600)
+        metric(row, "warmupS", 60)
+        for key, floor in (("heapMin", 32768), ("largestBlockMin", 16384), ("sensorStack", 512),
+                           ("alarmStack", 512), ("opcuaStack", 16384), ("networkProgress", 1)):
+            metric(row, key, floor)
+        for key, ceiling in (("captureUs", 75), ("arithmeticUs", 300), ("commitUs", 125),
+                             ("passUs", 500), ("criticalUs", 25), ("qualityUs", 40),
+                             ("missedDeadlines", 0), ("watchdogResets", 0)):
+            metric(row, key, 0, ceiling)
+        metric(row, "sourceAgeMs")
+        total = metric(row, "psramBytes", 1)
+        metric(row, "psramFreeMin", total / 16, total)
+        metric(row, "psramLargestMin", total / 32, total)
+        peak = metric(row, "psramPeak", 0, total)
+        latency = tcp_latency(row, row["clients"])
+        if case == "off":
+            reference, memory = latency, peak
+        if case in ("off", "idle"):
+            metric(row, "graphBytes", 0, 0)
+        else:
+            metric(row, "graphBytes", 1, 18432)
+            metric(row, "passUs", 0.001, 500)
+        require(peak <= memory + 18432 and latency <= 1.2 * reference + 5, "computed regression")
+        results.append(dict(case=case, p99Ms=latency, psramDelta=peak-memory))
+    return results
+
+
 def main() -> int:
-    if sys.argv[1:2] == ["--compare-tcp"]:
+    if sys.argv[1:2] in (["--compare-tcp"], ["--compare-computed"]):
         try:
             with Path(sys.argv[2]).open("rb") as stream:
                 raw = stream.read(MAX_JSON_BYTES + 1)
             require(len(raw) <= MAX_JSON_BYTES, "capture size")
-            print(json.dumps(compare_tcp(json.loads(raw)), allow_nan=False))
+            compare = compare_tcp if sys.argv[1] == "--compare-tcp" else compare_computed
+            print(json.dumps(compare(json.loads(raw)), allow_nan=False))
             return 0
         except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, OverflowError) as exc:
-            print(f"TCP capture rejected ({type(exc).__name__})", file=sys.stderr)
+            print(f"{sys.argv[1]} capture rejected ({type(exc).__name__})", file=sys.stderr)
             return 1
     args = parse_args()
     try:

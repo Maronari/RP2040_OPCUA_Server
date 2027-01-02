@@ -37,6 +37,34 @@
 #include "drivers/native_channel_driver.h"
 #include "drivers/synthetic_driver.h"
 #include "drivers/uic_driver.h"
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+#include "computed_runtime.h"
+
+static bool validate_computed(uint8_t index, uint8_t flags)
+{
+    return index < COMPUTED_OUTPUT_LIMIT && flags == 0;
+}
+#include <math.h>
+
+/* Validation metadata only. Do not advertise a driver before its vtable exists. */
+const char *driver_catalog_computed_error(const config_channel_definition_t *c)
+{
+    const uint32_t allowed = TELEMETRY_CHANNEL_FLAG_ENABLED | TELEMETRY_CHANNEL_FLAG_HISTORIZED |
+                             TELEMETRY_CHANNEL_FLAG_ALARM_ENABLED;
+    if (c->source_index >= COMPUTED_OUTPUT_LIMIT || c->source_flags)
+        return "invalid definition index or source flags";
+    if (c->kind != TELEMETRY_CHANNEL_KIND_COMPUTED)
+        return "invalid computed kind";
+    if ((c->flags & ~allowed) || !!(c->flags & TELEMETRY_CHANNEL_FLAG_ENABLED) != c->settings.enabled)
+        return "invalid read-only or enabled flags";
+    if (c->settings.scale != 1 || c->settings.offset != 0 || signbit(c->settings.offset))
+        return "expected scale 1 and offset +0";
+    const uint32_t period = c->settings.sample_period_ms;
+    if (period < 100 || period > 60000 || period % 10)
+        return "invalid computed period";
+    return NULL;
+}
+#endif
 #if FIRMWARE_ENABLE_MODBUS_TCP
 #include "drivers/modbus_tcp_channel_driver.h"
 
@@ -423,6 +451,21 @@ static const driver_catalog_entry_t g_driver_catalog[] = {
         .driver = &g_synthetic_driver,
     },
 #endif
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    {
+        .driver_id = COMPUTED_DRIVER_ID,
+        .name = "computed",
+        .default_unit = "",
+        .default_kind = TELEMETRY_CHANNEL_KIND_COMPUTED,
+        .default_value_type = TELEMETRY_CHANNEL_VALUE_DOUBLE,
+        .default_flags = TELEMETRY_CHANNEL_FLAG_ENABLED,
+        .analog = true,
+        .supported_value_types = TELEMETRY_CHANNEL_VALUE_TYPE_BIT(TELEMETRY_CHANNEL_VALUE_DOUBLE),
+        .capabilities = TELEMETRY_DRIVER_CAPABILITY_START | TELEMETRY_DRIVER_CAPABILITY_STOP | TELEMETRY_DRIVER_CAPABILITY_READ,
+        .validate_source = validate_computed,
+        .driver = &computed_driver,
+    },
+#endif
 #if FIRMWARE_ENABLE_MODBUS_TCP
     {
         .driver_id = CONFIG_CHANNEL_DRIVER_MODBUS_TCP,
@@ -652,6 +695,13 @@ bool driver_catalog_get_resource_claims(uint8_t driver_id,
     {
         return false;
     }
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (driver_id == COMPUTED_DRIVER_ID)
+    {
+        *out_claim_count = 0;
+        return true;
+    }
+#endif
     const size_t required = required_claims(driver_id);
     *out_claim_count = required;
     if (out_claims == NULL || claims_capacity < required)

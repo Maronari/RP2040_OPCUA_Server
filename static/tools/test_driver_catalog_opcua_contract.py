@@ -23,6 +23,8 @@ import tempfile
 import re
 import sys
 
+from verify_opcua_public_contract import assert_channel_capabilities
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DRIVER_CATALOG_HEADER = ROOT / "services" / "include" / "services" / "driver_catalog.h"
@@ -52,7 +54,12 @@ def check_buffers(source: str) -> None:
         path = pathlib.Path(directory)
         harness = path / "format.c"
         harness.write_text('''
-#include "services/config_service.h"
+#define FIRMWARE_ENABLE_COMPUTED_CHANNELS 1
+#include "computed_profile.h"
+static device_profile_config_t profile;
+static computed_table_t table = {.records = {[7] = {.op=1, .arity=1, .a=2, .b=1, .input={"A"}}}};
+const device_profile_config_t *config_service_get_staged(void) { return &profile; }
+const computed_table_t *config_service_definitions(const device_profile_config_t *p) { return p == &profile ? &table : NULL; }
 #include <assert.h>
 #include <float.h>
 #include <math.h>
@@ -73,7 +80,7 @@ const driver_catalog_entry_t *driver_catalog_get_by_id(uint8_t id)
 ''' + functions + '''
 int main(void)
 {
-    char catalog[768], slot[512];
+    char catalog[896], slot[512];
     assert(model_format_driver_catalog_json(catalog, sizeof(catalog)));
     puts(catalog);
     assert(!model_format_driver_catalog_json(catalog, strlen(catalog)));
@@ -92,15 +99,25 @@ int main(void)
     assert(!model_format_channel_config_json(15, &c, slot, strlen(slot)));
     assert(model_format_channel_config_json(15, &c, slot, sizeof(slot)));
     puts(slot);
+    c.driver_id = 13;
+    c.settings.scale = 1;
+    c.settings.offset = 0;
+    assert(model_format_channel_config_json(15, &c, slot, sizeof(slot)));
+    assert(!model_format_channel_config_json(15, &c, slot, strlen(slot)));
+    assert(model_format_channel_config_json(15, &c, slot, sizeof(slot)));
+    puts(slot);
     return 0;
 }
 ''', encoding="utf-8")
         exe = path / "format.exe"
         subprocess.run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I" + str(ROOT / "services/include"), str(harness), "-o", str(exe)], check=True)
-        catalog, slot, tcp = subprocess.check_output([str(exe)], text=True).splitlines()
+                        "-I" + str(ROOT / "services/include"), "-I" + str(ROOT / "services/src"),
+                        "-I" + str(ROOT / "drivers/include"), str(harness), "-o", str(exe)], check=True)
+        catalog, slot, tcp, computed = subprocess.check_output([str(exe)], text=True).splitlines()
         require([entry["id"] for entry in json.loads(catalog)] == [entry["driverId"] for entry in descriptors],
                 "catalog truncated")
+        require(json.loads(computed)["computed"] == dict(index=7, op=1, x="A", y="", n=0, a=2, b=1),
+                "bad computed slot descriptor")
         require(json.loads(tcp)["driver"] == "modbus_tcp", "bad TCP slot descriptor")
         fields = json.loads(slot)
         require(set(fields) == {"slot", "inUse", "enabled", "driverId", "driver", "sourceIndex",
@@ -109,6 +126,30 @@ int main(void)
                 "slot field contract changed")
         require(fields["name"] == chr(34) + chr(92) and fields["scale"] == 1e-7, "slot JSON lost data")
         require(fields["driver"] == "modbus_rtu", "bad RTU slot descriptor")
+
+
+def check_capability_drift() -> None:
+    with tempfile.TemporaryDirectory() as work:
+        root = pathlib.Path(work)
+        for name in ("services/include/services/driver_catalog.h", "services/include/services/config_wire.h",
+                     "services/src/driver_catalog.c"):
+            dest = root / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes((ROOT / name).read_bytes())
+        assert_channel_capabilities(root)
+        for name, old, new in (("driver_catalog.h", "DRIVER_COMPUTED = 13", "DRIVER_COMPUTED = 14"),
+                               ("config_wire.h", "VERSION_COMPUTED 4u", "VERSION_COMPUTED 5u")):
+            path = root / "services/include/services" / name
+            original = path.read_text(encoding="utf-8")
+            require(original.count(old) == 1, f"invalid drift fixture for {name}")
+            path.write_text(original.replace(old, new), encoding="utf-8")
+            try:
+                assert_channel_capabilities(root)
+            except SystemExit as exc:
+                require("computed driver or schema" in str(exc), f"unexpected rejection for {name}")
+            else:
+                raise AssertionError(f"unreviewed drift accepted in {name}")
+            path.write_text(original, encoding="utf-8")
 
 
 def main() -> int:
@@ -136,6 +177,7 @@ def main() -> int:
     )
 
     check_buffers(source_text)
+    check_capability_drift()
     print(f"driver-catalog-opcua-contract: PASS ({len(resource_types)} resource types mapped)")
     return 0
 

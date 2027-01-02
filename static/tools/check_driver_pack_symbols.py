@@ -118,10 +118,38 @@ def check(pack: str, symbols: set[str]) -> str:
     raise AssertionError("unreachable")
 
 
+COMPUTED_SYMBOLS = {
+    "computed_driver", "computed_evaluate", "computed_evaluate_frame",
+    "computed_graph_compile", "computed_bank_create", "computed_profile_decode",
+    "computed_profile_encode", "config_service_apply_computed", "channel_manager_commit_computed",
+}
+
+
+def check_computed(enabled: bool, symbols: set[str]) -> None:
+    if enabled:
+        missing = COMPUTED_SYMBOLS - symbols
+        if missing:
+            fail(f"missing computed symbols {sorted(missing)}")
+    else:
+        leaked = sorted(name for name in symbols if "computed" in name.split(".")[0].split("_"))
+        if leaked:
+            fail(f"computed code present in disabled image {leaked}")
+
+
+def read_elf(path: pathlib.Path, nm: str) -> set[str]:
+    if not path.is_file():
+        fail(f"missing ELF {path}")
+    output = subprocess.run([nm, "--defined-only", str(path)], check=True,
+                            capture_output=True, text=True, timeout=60).stdout
+    return parse_nm(output)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--driver-pack", required=True)
     parser.add_argument("--cmake-cache", type=pathlib.Path)
+    parser.add_argument("--bootloader", type=pathlib.Path, help="Require a separate computed-free boot ELF")
+    parser.add_argument("--expect-computed", choices=("ON", "OFF"))
     parser.add_argument("--expect-tcp", choices=("ON", "OFF"))
     parser.add_argument("--expect-rtu", choices=("ON", "OFF"),
                         help="Require a matching CMake option and linked image")
@@ -131,15 +159,17 @@ def main() -> int:
     parser.add_argument("--nm", default="arm-none-eabi-nm")
     args = parser.parse_args()
 
-    if args.elf is not None:
-        if not args.elf.is_file():
-            fail(f"missing ELF {args.elf}")
-        text = subprocess.run([args.nm, str(args.elf)], check=True, capture_output=True, text=True).stdout
-    else:
-        text = args.nm_output.read_text(encoding="utf-8")
-    symbols = parse_nm(text)
+    if args.bootloader:
+        boot = read_elf(args.bootloader, args.nm)
+        if "main" not in boot:
+            fail("bootloader missing main")
+        check_computed(False, boot)
+    symbols = (read_elf(args.elf, args.nm) if args.elf is not None
+               else parse_nm(args.nm_output.read_text(encoding="utf-8")))
     if not symbols:
         fail("no symbols read")
+    if args.expect_computed and not args.cmake_cache:
+        fail("--expect-computed requires --cmake-cache")
     if args.expect_tcp and not args.cmake_cache:
         fail("--expect-tcp requires --cmake-cache")
     if args.expect_rtu and not args.cmake_cache:
@@ -156,6 +186,11 @@ def main() -> int:
         if not tcp or (args.expect_tcp and tcp[1] != args.expect_tcp):
             fail("unexpected TCP setting")
         check_tcp(tcp[1] == "ON", symbols)
+        computed = re.search(r"^FIRMWARE_ENABLE_COMPUTED_CHANNELS:BOOL=(ON|OFF)$", cache, re.M)
+        if args.expect_computed and (not computed or computed[1] != args.expect_computed):
+            fail("unexpected computed setting")
+        if computed:
+            check_computed(computed[1] == "ON", symbols)
     elif args.driver_pack == "base":
         check_tcp(False, symbols)
     print(check(args.driver_pack, symbols))

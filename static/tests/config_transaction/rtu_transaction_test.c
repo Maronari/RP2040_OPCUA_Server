@@ -36,6 +36,10 @@ static bool preempt;
 bool history_service_clear_channel(const char *id)
 {
     assert(id && config_service_transaction_active());
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (!strcmp(id, "derived"))
+        (void)ring_clear(id);
+#endif
     ++history_clears;
     if (preempt)
     {
@@ -445,9 +449,376 @@ static void tcp_transaction(void)
 }
 #endif
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+#include "computed_runtime.h"
+#include "computed_profile.h"
+void test_computed_profiles(void);
+void check_computed_writer(void);
+
+static void mixed_graph(void)
+{
+    configure(1);
+    profile.opcua_port = 4840;
+    profile.network_mode = NETWORK_MODE_DHCP;
+    strcpy(profile.hw_revision, CONFIG_RTU_HW_REVISION);
+    profile.modbus_rtu = map;
+    profile.channels[1].settings.sample_period_ms = 500;
+    profile.modbus_tcp.devices[0] = (mb_device_t){{192,168,10,20},502,255,0};
+    profile.modbus_tcp.devices[1] = (mb_device_t){{192,168,10,21},502,255,0};
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        config_channel_definition_t *slot = &profile.channels[2+i];
+        *slot = profile.channels[0];
+        slot->driver_id = 12;
+        slot->source_index = i;
+        snprintf(slot->id, sizeof(slot->id), "tcp%u", i);
+        profile.modbus_tcp.points[i] = (mb_mapping_t){i%2,i/2,3,0,1,0,0};
+    }
+    computed_table_t table = {.records = {
+        {.op=COMPUTED_SUM,.arity=2,.input={"point0","tcp0"}},
+        {.op=COMPUTED_SUM,.arity=2,.input={"point1","tcp2"}},
+        {.op=COMPUTED_LINEAR,.arity=1,.a=2,.input={"point1"}}}};
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        config_channel_definition_t *c = &profile.channels[6+i];
+        *c = profile.channels[0];
+        c->driver_id = COMPUTED_DRIVER_ID;
+        c->source_index = i;
+        c->kind = TELEMETRY_CHANNEL_KIND_COMPUTED;
+        c->settings.sample_period_ms = 100;
+        snprintf(c->id, sizeof(c->id), "C%u", i);
+    }
+    computed_profile_t request = {&profile, &table, 128, false};
+    const uint32_t revision = config_service_get_acquisition_revision();
+    offline = 2;
+    silent = 0;
+    fail_alloc = true;
+    assert(!sensor_manager_activate_graph(&request, revision));
+    fail_alloc = false;
+    assert(sensor_manager_activate_graph(&request, revision));
+    const unsigned before = local;
+    run(451);
+    assert(snapshot(6).quality == SERVICE_QUALITY_GOOD && snapshot(6).value.f64 == 8);
+    assert(snapshot(6).sample_count == 1 && snapshot(7).quality == SERVICE_QUALITY_BAD);
+    assert(snapshot(8).sample_count == 1 && snapshot(8).value.f64 == 2 * local);
+    assert(local == before + 1);
+    offline = 0;
+    run(8500);
+    assert(snapshot(7).quality == SERVICE_QUALITY_GOOD);
+    assert(snapshot(7).value.f64 == snapshot(1).value.f32 + 7);
+    configure(0);
+    assert(sensor_manager_activate_config(&profile, revision));
+    puts("Mixed computed, local, TCP and RTU deadlines and isolation: PASS");
+}
+
+static uint32_t floor_value;
+
+static bool advance(uint32_t sequence)
+{
+    if (sequence <= floor_value)
+        return false;
+    floor_value = sequence;
+    return true;
+}
+
+static char document[CONFIG_PROFILE_EXPORT_CAPACITY];
+
+static void check_codec(computed_table_t table)
+{
+
+    static uint8_t bytes[COMPUTED_WIRE_BYTES];
+    static device_profile_config_t parsed;
+    computed_table_t decoded;
+    assert(computed_profile_encode(&candidate, &table, bytes, sizeof(bytes)));
+    assert(bytes[5768] == COMPUTED_MOVING_AVERAGE && bytes[5770] == 2);
+    assert(computed_profile_decode(bytes, sizeof(bytes), &parsed, &decoded));
+    assert(!memcmp(&decoded, &table, sizeof(table)));
+    assert(!computed_profile_decode(bytes, sizeof(bytes)-1, &parsed, &decoded));
+    assert(!computed_profile_decode(bytes, sizeof(bytes)+1, &parsed, &decoded));
+    bytes[offsetof(device_profile_config_t, channels[1].settings.enabled)] = 2;
+    assert(!computed_profile_decode(bytes, sizeof(bytes), &parsed, &decoded));
+    assert(computed_profile_encode(&candidate, &table, bytes, sizeof(bytes)));
+    bytes[offsetof(device_profile_config_t, enable_mqtt_pubsub)] = 255;
+    assert(!computed_profile_decode(bytes, sizeof(bytes), &parsed, &decoded));
+    assert(computed_profile_encode(&candidate, &table, bytes, sizeof(bytes)));
+    bytes[5771] = 1;
+    assert(!computed_profile_decode(bytes, sizeof(bytes), &parsed, &decoded));
+    assert(computed_profile_export(&candidate, &table, document, sizeof(document)));
+    assert(strstr(document, "\"schemaVersion\":4") && strstr(document, "\"computed\":["));
+    const size_t json_length = strlen(document);
+    assert(!computed_profile_export(&candidate, &table, document, json_length));
+    assert(computed_profile_export(&candidate, &table, document, json_length + 1));
+    char message[128];
+    int status = computed_profile_parse((uint8_t *)document, strlen(document), &parsed, &decoded, message, sizeof(message));
+    if (status != CONFIG_VALIDATE_RESULT_OK) fprintf(stderr, "schema 4 parse: %d %s\n", status, message);
+    assert(status == CONFIG_VALIDATE_RESULT_OK && !memcmp(&table, &decoded, sizeof(table)));
+}
+
+static void check_allocations(const computed_table_t *table, uint32_t sequence)
+{
+    const unsigned live = allocations, writes = medium.program_count;
+    const uint32_t revision = config_service_get_running_revision(), floor = floor_value;
+    for (unsigned n = 1; n <= 3; ++n)
+    {
+        fail_nth = n;
+        assert(!config_service_apply_computed(&candidate, table, sequence, advance));
+        assert(!fail_nth && live == allocations && medium.program_count == writes);
+        assert(floor_value == floor && revision == config_service_get_running_revision());
+        assert(!config_service_transaction_active());
+    }
+}
+
+static void check_ring(size_t count)
+{
+    history_service_channel_sample_t samples[8];
+    uint32_t generation;
+    bool more, busy_read;
+    assert(history_service_read_channel_samples("derived", 0, 0, false, 8, 0, samples, 8,
+                                                &generation, &more, &busy_read) == count);
+    assert(!more && !busy_read);
+    for (size_t i = 0; i < count; ++i)
+    {
+        assert(samples[i].value_type == TELEMETRY_CHANNEL_VALUE_DOUBLE);
+        assert(samples[i].quality == SERVICE_QUALITY_GOOD);
+        if (i) assert(samples[i-1].source_timestamp_unix_us < samples[i].source_timestamp_unix_us);
+    }
+    if (count)
+    {
+        assert(samples[count-1].value.f64 == snapshot(1).value.f64);
+        assert(samples[count-1].source_timestamp_unix_us == snapshot(1).source_timestamp_unix_us);
+    }
+}
+
+static uint32_t forced_identity;
+uint32_t test_source_identity(const device_profile_config_t *p, unsigned slot,
+                              const computed_record_t *record, const uint32_t inputs[2])
+{
+    if (forced_identity && record)
+        return forced_identity;
+    return config_service_computed_identity(p, slot, record, inputs);
+}
+
+static void check_reindex(computed_table_t table)
+{
+    run(301);
+    check_ring(3);
+    const uint32_t identity = config_service_history_source("derived");
+    const unsigned clears = history_clears;
+    table.records[7] = table.records[0];
+    table.records[0] = (computed_record_t){0};
+    candidate.channels[1].source_index = 7;
+    assert(config_service_apply_computed(&candidate, &table, floor_value + 1, advance));
+    assert(config_service_history_source("derived") == identity && clears == history_clears);
+    history_service_channel_sample_t first;
+    uint32_t generation;
+    bool more, busy_read;
+    assert(history_service_read_channel_samples("derived", 0, 0, false, 1, 0, &first, 1,
+                                                &generation, &more, &busy_read) == 1);
+    assert(more && !busy_read);
+    forced_identity = identity;
+    candidate.channels[0].settings.sample_period_ms = 200;
+    const unsigned writes = medium.program_count;
+    const uint32_t floor = floor_value;
+    assert(!config_service_apply_computed(&candidate, &table, floor + 1, advance));
+    assert(writes == medium.program_count && floor == floor_value && clears == history_clears);
+    forced_identity = 0;
+    candidate.channels[0].settings.sample_period_ms = 100;
+    candidate.channels[1].source_index = 0;
+}
+
+static void check_promotion_cuts(computed_table_t table, uint32_t id)
+{
+    captured = 0;
+    capture = true;
+    assert(config_service_apply_computed(&candidate, &table, 3, advance));
+    capture = false;
+    check_ring(0);
+    assert(captured == 3 * ((COMPUTED_WIRE_BYTES + 255)/256 + 2));
+    const uint32_t replacement = config_service_history_source("derived");
+    assert(replacement && replacement != id);
+    for (unsigned i = 0; i < captured; ++i)
+    {
+        assert(boot(&cuts[i]));
+        const uint32_t restored = config_service_history_source("derived");
+        assert(restored == id || restored == replacement);
+        const computed_table_t *stored = config_service_definitions(config_service_get());
+        assert(stored && stored->records[0].window == (restored == id ? 2 : 3));
+    }
+    assert(boot(&medium) && sensor_manager_init());
+    assert(config_service_history_source("derived") == replacement);
+    printf("Schema 4 promotion, %u simulated cuts: PASS\n", captured);
+    assert(config_service_rollback_running_to_last_known_good() == CONFIG_SERVICE_ROLLBACK_OK);
+    assert(config_service_history_source("derived") == id);
+}
+
+static void check_boot_faults(void)
+{
+    const unsigned writes = medium.program_count;
+    for (unsigned n = 1; n <= 2; ++n)
+    {
+        fail_nth = n;
+        assert(!boot(&medium) && !fail_nth);
+        assert(writes == medium.program_count);
+    }
+    assert(boot(&medium) && sensor_manager_init());
+}
+
+static void check_legacy_rejection(void)
+{
+    /* A legacy prefix must never convey ownership of the schema-4 sidecar. */
+    memset(candidate.channels[4].description, 0x55, sizeof(candidate.channels[4].description) - 1);
+    assert(config_store_save_payload(&candidate, CONFIG_PROFILE_V1_BYTES,
+                                     CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY, 1, NULL));
+    const unsigned writes = medium.program_count;
+    assert(!boot(&medium));
+    assert(!boot(&medium));
+    assert(writes == medium.program_count);
+    init_media(&medium);
+    assert(boot(&medium) && sensor_manager_init());
+}
+
+static void check_idle_graph(const computed_table_t *table)
+{
+    config_channel_definition_t *c = &candidate.channels[1];
+    const uint32_t flags = c->flags;
+    const unsigned before = allocations;
+    c->settings.enabled = false;
+    c->flags &= ~TELEMETRY_CHANNEL_FLAG_ENABLED;
+    const computed_profile_t request = {&candidate, table, COMPUTED_WINDOW_BUDGET, false};
+    computed_bank_t *bank = NULL;
+    fail_nth = 1;
+    assert(computed_bank_create(&request, config_service_get_acquisition_revision(), &bank));
+    assert(!bank && fail_nth == 1 && allocations == before);
+    fail_nth = 0;
+    c->settings.enabled = true;
+    c->flags = flags;
+}
+
+static void schema_four(void)
+{
+    configure(0);
+    profile.opcua_port = 4840;
+    profile.network_mode = NETWORK_MODE_DHCP;
+    strcpy(profile.hw_revision, CONFIG_RTU_HW_REVISION);
+    init_media(&medium);
+    assert(boot(&medium) && sensor_manager_init());
+    candidate = *config_service_get();
+    config_channel_definition_t *c = &candidate.channels[1];
+    *c = candidate.channels[0];
+    c->driver_id = COMPUTED_DRIVER_ID;
+    c->kind = TELEMETRY_CHANNEL_KIND_COMPUTED;
+    c->value_type = TELEMETRY_CHANNEL_VALUE_DOUBLE;
+    strcpy(c->id, "derived");
+    computed_table_t table = {.records = {
+        {.op=COMPUTED_MOVING_AVERAGE,.arity=1,.window=2,.input={"point0"}}}};
+    c->flags |= TELEMETRY_CHANNEL_FLAG_HISTORIZED;
+    c->settings.history_interval_ms = 100;
+    c->settings.publish_period_ms = 750;
+    assert(history_service_init());
+    check_idle_graph(&table);
+    check_codec(table);
+    assert(!config_service_apply_computed(&candidate, &table, 0, advance));
+    check_allocations(&table, 1);
+    unconfirmed = true;
+    assert(!config_service_apply_computed(&candidate, &table, 1, advance) && !floor_value);
+    unconfirmed = false;
+    channel_manager_driver_operation_t busy_input;
+    assert(channel_manager_acquire_driver_operation(0, &busy_input));
+    assert(!config_service_apply_computed(&candidate, &table, 1, advance) && !floor_value);
+    channel_manager_release_driver_operation(&busy_input);
+    assert(config_service_apply_computed(&candidate, &table, 1, advance));
+    assert(!config_service_apply_computed(&candidate, &table, 1, advance));
+    config_store_record_info_t info;
+    assert(config_store_get_active_info(&info) && info.schema_version == 4 && info.payload_size == 6472);
+    fail_nth = 1;
+    run(1);
+    check_ring(0);
+    run(300);
+    check_ring(3);
+    assert(fail_nth == 1);
+    fail_nth = 0;
+    check_computed_writer();
+    assert(snapshot(1).sample_count == 3 && snapshot(1).value.f64 == local - 0.5);
+    assert(config_export_service_write_running_json(document, sizeof(document)));
+    const uint32_t id = config_service_history_source("derived");
+    assert(id);
+    check_boot_faults();
+    assert(config_service_history_source("derived") == id && !snapshot(1).sample_count);
+    run(101);
+    assert(snapshot(1).sample_count == 1);
+    check_allocations(&table, 2);
+    check_ring(4);
+    table.records[0].window = 3;
+    const unsigned pages = (6472 + 255)/256 + 2;
+    medium.fail_program_number = medium.program_count + pages + 1;
+    assert(!config_service_apply_computed(&candidate, &table, 2, advance));
+    medium.fail_program_number = 0;
+    assert(snapshot(1).sample_count == 1 && config_service_history_source("derived") == id);
+    run(1);
+    assert(snapshot(1).sample_count == 1);
+    check_ring(4);
+    check_promotion_cuts(table, id);
+    assert(config_service_set_asset_id("test-device"));
+    assert(config_store_get_active_info(&info) && info.schema_version == 4);
+    assert(!config_service_stage_clear_channel(0));
+    assert(config_service_save() && config_service_apply());
+    assert(config_store_get_active_info(&info) && info.schema_version == 4);
+    assert(config_service_replace_and_save(&profile, true));
+    check_record(1);
+    assert(config_service_rollback_running_to_last_known_good() == CONFIG_SERVICE_ROLLBACK_OK);
+    assert(config_service_history_source("derived") == id);
+    assert(config_service_replace_and_save(&profile, true));
+    const unsigned baseline = allocations;
+    assert(config_service_apply_computed(&candidate, &table, floor_value + 1, advance));
+    table.records[0].window = 2;
+    assert(config_service_apply_computed(&candidate, &table, floor_value + 1, advance));
+    check_reindex(table);
+    assert(config_service_replace_and_save(&profile, true));
+    for (unsigned i = 0; i < 32; ++i)
+    {
+        assert(config_service_apply_computed(&candidate, &table, floor_value + 1, advance));
+        assert(!snapshot(1).sample_count);
+        assert(config_service_replace_and_save(&profile, true));
+        assert(allocations == baseline);
+    }
+    check_legacy_rejection();
+    puts("Schema 4 JSON, media, allocation, floor, reboot and promotion: PASS");
+}
+
+static void check_graph_isolation(void)
+{
+    const device_profile_config_t running = *config_service_get();
+    const device_profile_config_t staged = *config_service_get_staged();
+    const uint32_t revision = config_service_get_running_revision();
+    const uint32_t staged_revision = config_service_get_staged_revision();
+    const unsigned saved_histories = histories, clears = history_clears, alarms = alarm_clears;
+    const unsigned saved_allocations = allocations;
+    static simulated_media_t before;
+    before = medium;
+    telemetry_channel_runtime_t samples[2] = {snapshot(0), snapshot(1)};
+    test_computed_profiles();
+    assert(channel_manager_count() == 2 && !config_service_transaction_active());
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        const telemetry_channel_runtime_t current = snapshot(i);
+        assert(!memcmp(&samples[i], &current, sizeof(current)));
+    }
+    assert(config_service_get_running_revision() == revision);
+    assert(config_service_get_staged_revision() == staged_revision);
+    assert(!memcmp(&running, config_service_get(), sizeof(running)));
+    assert(!memcmp(&staged, config_service_get_staged(), sizeof(staged)));
+    assert(!memcmp(&before, &medium, sizeof(medium)));
+    assert(histories == saved_histories && history_clears == clears && alarm_clears == alarms);
+    assert(allocations == saved_allocations);
+}
+#endif
+
 int main(void)
 {
     first_activation();
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    check_graph_isolation();
+#endif
     change_source();
     recover_profile();
     failed_restore();
@@ -457,5 +828,11 @@ int main(void)
     full_rollback();
 #endif
     accept_saved_slot();
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    extern void test_computed_runtime(void);
+    mixed_graph();
+    schema_four();
+    test_computed_runtime();
+#endif
     return 0;
 }

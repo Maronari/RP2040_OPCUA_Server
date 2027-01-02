@@ -1,0 +1,1074 @@
+{
+  "sourceHead": "0e2ebdd1d4d92dc3a9baf42a7a7f3464a5479c73",
+  "dirty": true,
+  "version": "0.7.2",
+  "scope": "Local ARM cross-builds, static bytes only",
+  "toolchain": "arm-none-eabi-gcc (GCC) 16.2.0",
+  "profiles": [
+    {
+      "profile": "base Debug local",
+      "binDeltaBytes": 16256,
+      "staticSramDeltaBytes": 12,
+      "images": {
+        "ON": {
+          "cache": "build-72-ref",
+          "board": "waveshare_core2350b_16mb_psram8mb",
+          "flags": {
+            "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+            "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+            "CMAKE_C_FLAGS_RELEASE": "-g -DNDEBUG -Os",
+            "CMAKE_EXE_LINKER_FLAGS": "",
+            "FIRMWARE_DRIVER_PACK": "base",
+            "FIRMWARE_ENABLE_COMPUTED_CHANNELS": "ON",
+            "FIRMWARE_ENABLE_MODBUS_RTU": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_TCP": "OFF",
+            "OTA_BUILD_BOOTLOADER": "ON",
+            "OTA_ROM_PRIMARY_APP": "ON",
+            "PICO_BOARD": "waveshare_core2350b_16mb_psram8mb",
+            "WIZNET_CHIP": "W5500"
+          },
+          "textBytes": 3276552,
+          "totals": {
+            "BinFileBytes": 3626456,
+            "ElfFileBytes": 9647024,
+            "ExternalFlashLoadBytes": 3626456,
+            "PsramStaticBytes": 0,
+            "SramBssBytes": 433220,
+            "SramDataBytes": 89036,
+            "SramReservedHeapBytes": 368640,
+            "SramReservedTaskStackBytes": null,
+            "SramStaticTotalBytes": 530096,
+            "Uf2FileBytes": 7253504
+          },
+          "files": {
+            "device_profile_basic.elf": {
+              "bytes": 9647024,
+              "sha256": "2ae52b88be6a98a550a2de528094d9f7819799e03320e4fd4ba1c0afffaac789"
+            },
+            "device_profile_basic.bin": {
+              "bytes": 3626456,
+              "sha256": "c77848bfc392db224e04a355026243e0c26106aea2e15cace5657e63dfec302d"
+            },
+            "device_profile_basic.uf2": {
+              "bytes": 7253504,
+              "sha256": "261d53b5f239e88dfc0fd13318184ff6c0c70fca17264bad4a4c0c74ffb02bd5"
+            },
+            "device_profile_basic_bank_a.elf": {
+              "bytes": 9647296,
+              "sha256": "3c44ce32a50b8e6f989d89ca466b2e6d994a4cd6dc0be5aa0cb53b668f8c2a31"
+            },
+            "device_profile_basic_bank_a.bin": {
+              "bytes": 3626464,
+              "sha256": "00bf609e54a96d56058080841dd487a41149fa0433122e11c92e4a262acfd287"
+            },
+            "device_profile_basic_bank_a.uf2": {
+              "bytes": 7253504,
+              "sha256": "5360f19dbc89369e4db18706beb5decb0fac5fee9de2ec3719f853339a511447"
+            },
+            "ota_bootloader.elf": {
+              "bytes": 1080592,
+              "sha256": "1f7b11efe57cddd787297784981db3fd4d2c4232d464f54b2f7ca3039e5546fa"
+            },
+            "ota_bootloader.bin": {
+              "bytes": 74656,
+              "sha256": "16b31aba25fa3fac722f3006d9dd7eae824a0d7960982edb9db6ab6c1673133d"
+            },
+            "ota_bootloader.uf2": {
+              "bytes": 150016,
+              "sha256": "daf6c5cb7ddbae661f533bdbe6c159c526c966af71c906e0dbe44985797951fe"
+            },
+            "ota_payload.bin": {
+              "bytes": 3626464,
+              "sha256": "00bf609e54a96d56058080841dd487a41149fa0433122e11c92e4a262acfd287"
+            }
+          }
+        },
+        "OFF": {
+          "cache": "build-t6-ota",
+          "board": "waveshare_core2350b_16mb_psram8mb",
+          "flags": {
+            "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+            "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+            "CMAKE_C_FLAGS_RELEASE": "-g -DNDEBUG -Os",
+            "CMAKE_EXE_LINKER_FLAGS": "",
+            "FIRMWARE_DRIVER_PACK": "base",
+            "FIRMWARE_ENABLE_COMPUTED_CHANNELS": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_RTU": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_TCP": "OFF",
+            "OTA_BUILD_BOOTLOADER": "ON",
+            "OTA_ROM_PRIMARY_APP": "ON",
+            "PICO_BOARD": "waveshare_core2350b_16mb_psram8mb",
+            "WIZNET_CHIP": "W5500"
+          },
+          "textBytes": 3261424,
+          "totals": {
+            "BinFileBytes": 3610200,
+            "ElfFileBytes": 19782720,
+            "ExternalFlashLoadBytes": 3610200,
+            "PsramStaticBytes": 0,
+            "SramBssBytes": 433208,
+            "SramDataBytes": 89036,
+            "SramReservedHeapBytes": 368640,
+            "SramReservedTaskStackBytes": null,
+            "SramStaticTotalBytes": 530084,
+            "Uf2FileBytes": 7221248
+          },
+          "files": {
+            "device_profile_basic.elf": {
+              "bytes": 19782720,
+              "sha256": "da5e54b9aa47f573c109519d56f83546767bcd8cb174e9a85717028aca3a47eb"
+            },
+            "device_profile_basic.bin": {
+              "bytes": 3610200,
+              "sha256": "9c5625e0cf8c9e80cd3e6d3a9667c68fe8cbd1ccf2834d0b20a247e856f70ae2"
+            },
+            "device_profile_basic.uf2": {
+              "bytes": 7221248,
+              "sha256": "afe83923568ca566bc6c9829a7cf150008439f0a28051bd6d91c3f598c1c7114"
+            },
+            "device_profile_basic_bank_a.elf": {
+              "bytes": 19782728,
+              "sha256": "b9270d277d0b9ace0c0719e4c6881f29d636a18062b75496b6d0f8e2240e47d6"
+            },
+            "device_profile_basic_bank_a.bin": {
+              "bytes": 3610208,
+              "sha256": "dcad23754150cc679a14c826903b963299b4a2311643968e67627315fb7ab913"
+            },
+            "device_profile_basic_bank_a.uf2": {
+              "bytes": 7221248,
+              "sha256": "18a5023a53b9dbee9a68373c4fb4afc32d6f2036f29a2fc44dec0caeb8e11fef"
+            },
+            "ota_bootloader.elf": {
+              "bytes": 1080592,
+              "sha256": "77fbde8dfbf0f522dbd51c2bdb571ca5dfc70f2bcf4c30537448ccee965d1b85"
+            },
+            "ota_bootloader.bin": {
+              "bytes": 74656,
+              "sha256": "1aeb93ff99f0b5331e6e14519437e00f240a4136ce6e48f6c6ab409544b2869a"
+            },
+            "ota_bootloader.uf2": {
+              "bytes": 150016,
+              "sha256": "269d0da027da416cbcde9adc2a87a6804d1c8259046dda1e5e3a3c30862bd14d"
+            },
+            "ota_payload.bin": {
+              "bytes": 3610208,
+              "sha256": "dcad23754150cc679a14c826903b963299b4a2311643968e67627315fb7ab913"
+            }
+          }
+        }
+      }
+    },
+    {
+      "profile": "base Release local",
+      "binDeltaBytes": 14528,
+      "staticSramDeltaBytes": 12,
+      "images": {
+        "OFF": {
+          "cache": "build-72-b",
+          "board": "waveshare_core2350b_16mb_psram8mb",
+          "flags": {
+            "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+            "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+            "CMAKE_C_FLAGS_RELEASE": "-g -DNDEBUG -Os",
+            "CMAKE_EXE_LINKER_FLAGS": "",
+            "FIRMWARE_DRIVER_PACK": "base",
+            "FIRMWARE_ENABLE_COMPUTED_CHANNELS": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_RTU": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_TCP": "OFF",
+            "OTA_BUILD_BOOTLOADER": "ON",
+            "OTA_ROM_PRIMARY_APP": "ON",
+            "PICO_BOARD": "waveshare_core2350b_16mb_psram8mb",
+            "WIZNET_CHIP": "W5500"
+          },
+          "textBytes": 2783896,
+          "totals": {
+            "BinFileBytes": 3108544,
+            "ElfFileBytes": 19816380,
+            "ExternalFlashLoadBytes": 3108544,
+            "PsramStaticBytes": 0,
+            "SramBssBytes": 433140,
+            "SramDataBytes": 88028,
+            "SramReservedHeapBytes": 368640,
+            "SramReservedTaskStackBytes": null,
+            "SramStaticTotalBytes": 529008,
+            "Uf2FileBytes": 6217728
+          },
+          "files": {
+            "device_profile_basic.elf": {
+              "bytes": 19816380,
+              "sha256": "59a66660d7376c9a8fe2a0a32212f9f1ab69c210d03b05b136bff1d0b757d496"
+            },
+            "device_profile_basic.bin": {
+              "bytes": 3108544,
+              "sha256": "45d32a3bad4451f947f620fc3d3b9f4a6d884d4d1d227bef71baea7598a4cf30"
+            },
+            "device_profile_basic.uf2": {
+              "bytes": 6217728,
+              "sha256": "83e8db9f8cfb5b6cf30df7704dfa4ad9eb2e7890d7833dcfca05ebbd38728e85"
+            },
+            "device_profile_basic_bank_a.elf": {
+              "bytes": 19816388,
+              "sha256": "c6c9cd4fc0334dbb345ea831ca5268eb71bb1eb7063574b2bc2a20a4f27befd6"
+            },
+            "device_profile_basic_bank_a.bin": {
+              "bytes": 3108552,
+              "sha256": "7fe7be2e5103317d70080edfadaeb010130143d7d906d6a6def61e12d16403e6"
+            },
+            "device_profile_basic_bank_a.uf2": {
+              "bytes": 6217728,
+              "sha256": "0a79565ae0186b333d253aa562334a74101e18e4f828a12730f17d7f1294009d"
+            },
+            "ota_bootloader.elf": {
+              "bytes": 1049772,
+              "sha256": "318f5b1454303a2f0aba17e85d1d468328acdafcb974e378228f61acf10ca285"
+            },
+            "ota_bootloader.bin": {
+              "bytes": 63768,
+              "sha256": "2d9f41974b21bdc74cc8fe1558f896d1fdc989e74343354d25cca8f8a5095e96"
+            },
+            "ota_bootloader.uf2": {
+              "bytes": 128512,
+              "sha256": "7bb2cb7d081ab595d74a3ebbd0194f7b4bd59c320c5f6647d48f367c5856ff1a"
+            },
+            "ota_payload.bin": {
+              "bytes": 3108552,
+              "sha256": "7fe7be2e5103317d70080edfadaeb010130143d7d906d6a6def61e12d16403e6"
+            }
+          }
+        },
+        "ON": {
+          "cache": "build-71-release",
+          "board": "waveshare_core2350b_16mb_psram8mb",
+          "flags": {
+            "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+            "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+            "CMAKE_C_FLAGS_RELEASE": "-g -DNDEBUG -Os",
+            "CMAKE_EXE_LINKER_FLAGS": "",
+            "FIRMWARE_DRIVER_PACK": "base",
+            "FIRMWARE_ENABLE_COMPUTED_CHANNELS": "ON",
+            "FIRMWARE_ENABLE_MODBUS_RTU": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_TCP": "OFF",
+            "OTA_BUILD_BOOTLOADER": "ON",
+            "PICO_BOARD": "waveshare_core2350b_16mb_psram8mb",
+            "WIZNET_CHIP": "W5500"
+          },
+          "textBytes": 2797376,
+          "totals": {
+            "BinFileBytes": 3123072,
+            "ElfFileBytes": 9155612,
+            "ExternalFlashLoadBytes": 3123072,
+            "PsramStaticBytes": 0,
+            "SramBssBytes": 433152,
+            "SramDataBytes": 88028,
+            "SramReservedHeapBytes": 368640,
+            "SramReservedTaskStackBytes": null,
+            "SramStaticTotalBytes": 529020,
+            "Uf2FileBytes": 6246912
+          },
+          "files": {
+            "device_profile_basic.elf": {
+              "bytes": 9155612,
+              "sha256": "37f9feca139451e5fdd21fb74992282f6ce6ed0d0e638f86bf61866d6bdc78b1"
+            },
+            "device_profile_basic.bin": {
+              "bytes": 3123072,
+              "sha256": "d0f514af7eb7b6624d1da853aada77f1fe1912660b95a9348f31dddb7097b768"
+            },
+            "device_profile_basic.uf2": {
+              "bytes": 6246912,
+              "sha256": "91a3d316635ef426eda2931845b28327fc4ba598421550ab58d06c11b9284649"
+            },
+            "device_profile_basic_bank_a.elf": {
+              "bytes": 9155780,
+              "sha256": "b9c4ab9b79d83879baadb471b0c8e2e6d40295ef43da417264827ee0a222b82d"
+            },
+            "device_profile_basic_bank_a.bin": {
+              "bytes": 3123080,
+              "sha256": "9d43bd14dcef463809b15f1e20b17cdcc37e6f36aa16cd7f59f64b680ca5d5b7"
+            },
+            "device_profile_basic_bank_a.uf2": {
+              "bytes": 6246912,
+              "sha256": "08b997842017aea24715e627dd8010fdccf1f27f697259d023dc572a23727a79"
+            },
+            "ota_bootloader.elf": {
+              "bytes": 1049784,
+              "sha256": "047e1128cec13c43fbac4a989dbcca9662fb924c8ae6ed7047cbbbad0c58506a"
+            },
+            "ota_bootloader.bin": {
+              "bytes": 63768,
+              "sha256": "5f01ab3ad11b6a7b86b2495848365feeb23fdad58826c03c2a7205f4abfd2fcb"
+            },
+            "ota_bootloader.uf2": {
+              "bytes": 128512,
+              "sha256": "e70d6a198138e45c9a97d4a3399a1e18ced5f521decee45d76d5230fd0cc5705"
+            },
+            "ota_payload.bin": {
+              "bytes": 3123080,
+              "sha256": "9d43bd14dcef463809b15f1e20b17cdcc37e6f36aa16cd7f59f64b680ca5d5b7"
+            }
+          }
+        }
+      }
+    },
+    {
+      "profile": "industrial Debug local",
+      "binDeltaBytes": 16256,
+      "staticSramDeltaBytes": 12,
+      "images": {
+        "OFF": {
+          "cache": "build-72-n",
+          "board": "rp2350_industrial_mvp_v1",
+          "flags": {
+            "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+            "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+            "CMAKE_C_FLAGS_RELEASE": "-g -DNDEBUG -Os",
+            "CMAKE_EXE_LINKER_FLAGS": "",
+            "FIRMWARE_DRIVER_PACK": "industrial",
+            "FIRMWARE_ENABLE_COMPUTED_CHANNELS": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_RTU": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_TCP": "OFF",
+            "OTA_BUILD_BOOTLOADER": "ON",
+            "OTA_ROM_PRIMARY_APP": "ON",
+            "PICO_BOARD": "rp2350_industrial_mvp_v1",
+            "WIZNET_CHIP": "W5500"
+          },
+          "textBytes": 3269296,
+          "totals": {
+            "BinFileBytes": 3624712,
+            "ElfFileBytes": 19926412,
+            "ExternalFlashLoadBytes": 3624712,
+            "PsramStaticBytes": 0,
+            "SramBssBytes": 433384,
+            "SramDataBytes": 89116,
+            "SramReservedHeapBytes": 368640,
+            "SramReservedTaskStackBytes": null,
+            "SramStaticTotalBytes": 530340,
+            "Uf2FileBytes": 7249920
+          },
+          "files": {
+            "device_profile_basic.elf": {
+              "bytes": 19926412,
+              "sha256": "20f05074e744e9abd5aed298276153688c2480af57145f8716d880a48d4375ff"
+            },
+            "device_profile_basic.bin": {
+              "bytes": 3624712,
+              "sha256": "94152d1b32129ec976c3cc54b378568d1227461951c5f639e179d76bf74ef4a4"
+            },
+            "device_profile_basic.uf2": {
+              "bytes": 7249920,
+              "sha256": "68fbf0fc1d2946e22e6eae37409268039ad39fdee6d16296ea88d3532fb013df"
+            },
+            "device_profile_basic_bank_a.elf": {
+              "bytes": 19926412,
+              "sha256": "d499b14ae380eab0ceaf220527ba1fae29ea2c3340b1648df41bc40a414e24d7"
+            },
+            "device_profile_basic_bank_a.bin": {
+              "bytes": 3624712,
+              "sha256": "6bef04fa291cc05e44f4565b1ded34cf12509684ba3698769820611556ebc1aa"
+            },
+            "device_profile_basic_bank_a.uf2": {
+              "bytes": 7249920,
+              "sha256": "1ae96505fed3eb5b9e8c3556dbdba55a75c5d63d3639022580ac1bb7ace4a4aa"
+            },
+            "ota_bootloader.elf": {
+              "bytes": 1064636,
+              "sha256": "219746f26ddc6c21b4978b0239ea34c3aa84ee42e99fb8c74338901b3c17124a"
+            },
+            "ota_bootloader.bin": {
+              "bytes": 73056,
+              "sha256": "8ac1d7a3e8b329e33335059f072781a01ece79687b2885dccfefa4e119e48422"
+            },
+            "ota_bootloader.uf2": {
+              "bytes": 146432,
+              "sha256": "6a282e58c6942c52bed6aebdcad11085d15562ffb2e6e3ccf68a97b23aa0fe9e"
+            },
+            "ota_payload.bin": {
+              "bytes": 3624712,
+              "sha256": "6bef04fa291cc05e44f4565b1ded34cf12509684ba3698769820611556ebc1aa"
+            }
+          }
+        },
+        "ON": {
+          "cache": "build-t1-OFF-OFF",
+          "board": "rp2350_industrial_mvp_v1",
+          "flags": {
+            "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+            "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+            "CMAKE_C_FLAGS_RELEASE": "-g -DNDEBUG -Os",
+            "CMAKE_EXE_LINKER_FLAGS": "",
+            "FIRMWARE_DRIVER_PACK": "industrial",
+            "FIRMWARE_ENABLE_COMPUTED_CHANNELS": "ON",
+            "FIRMWARE_ENABLE_MODBUS_RTU": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_TCP": "OFF",
+            "OTA_BUILD_BOOTLOADER": "ON",
+            "PICO_BOARD": "rp2350_industrial_mvp_v1",
+            "WIZNET_CHIP": "W5500"
+          },
+          "textBytes": 3284424,
+          "totals": {
+            "BinFileBytes": 3640968,
+            "ElfFileBytes": 9715096,
+            "ExternalFlashLoadBytes": 3640968,
+            "PsramStaticBytes": 0,
+            "SramBssBytes": 433396,
+            "SramDataBytes": 89116,
+            "SramReservedHeapBytes": 368640,
+            "SramReservedTaskStackBytes": null,
+            "SramStaticTotalBytes": 530352,
+            "Uf2FileBytes": 7282176
+          },
+          "files": {
+            "device_profile_basic.elf": {
+              "bytes": 9715096,
+              "sha256": "150cb1ba480f4b909f85a4731625e51dce367dea11308a4fd95a68885e95cb69"
+            },
+            "device_profile_basic.bin": {
+              "bytes": 3640968,
+              "sha256": "618fd1090924c28b091677cd35ce5d486ea68b92e82c7828c3f6b187b75cc49b"
+            },
+            "device_profile_basic.uf2": {
+              "bytes": 7282176,
+              "sha256": "83ddfa87973573cc014bd1413355a4cc3ae71224046caff777a75a60301826aa"
+            },
+            "device_profile_basic_bank_a.elf": {
+              "bytes": 9715468,
+              "sha256": "b8949054416e62dfbe3ed7925a259731219131ae2d90071f93b264a04d31353c"
+            },
+            "device_profile_basic_bank_a.bin": {
+              "bytes": 3640968,
+              "sha256": "a7674c7672efd681a4c3fd6af50ae61949fa4d55a5ca565d1fabd958489435b3"
+            },
+            "device_profile_basic_bank_a.uf2": {
+              "bytes": 7282176,
+              "sha256": "1e72fb5d9ddb109d1920a8a6e22708709b3619d53798391632b3763b6c40241e"
+            },
+            "ota_bootloader.elf": {
+              "bytes": 1064644,
+              "sha256": "ff470f4aea5a83b8c96db0e8221d35461b93b0702a731bc3a444878bf710f21f"
+            },
+            "ota_bootloader.bin": {
+              "bytes": 73056,
+              "sha256": "77589b84cfac3b31f3eeb8e6e5a84a40e388b83395bb6519c964f7a288ba676e"
+            },
+            "ota_bootloader.uf2": {
+              "bytes": 146432,
+              "sha256": "ffb2dd3ad3fb591a18495a785c9aab90bff29c048b74783e4c84eb888d593ac7"
+            },
+            "ota_payload.bin": {
+              "bytes": 3640968,
+              "sha256": "a7674c7672efd681a4c3fd6af50ae61949fa4d55a5ca565d1fabd958489435b3"
+            }
+          }
+        }
+      }
+    },
+    {
+      "profile": "industrial Debug TCP",
+      "binDeltaBytes": 15536,
+      "staticSramDeltaBytes": 4,
+      "images": {
+        "OFF": {
+          "cache": "build-72-t",
+          "board": "rp2350_industrial_mvp_v1",
+          "flags": {
+            "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+            "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+            "CMAKE_C_FLAGS_RELEASE": "-g -DNDEBUG -Os",
+            "CMAKE_EXE_LINKER_FLAGS": "",
+            "FIRMWARE_DRIVER_PACK": "industrial",
+            "FIRMWARE_ENABLE_COMPUTED_CHANNELS": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_RTU": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_TCP": "ON",
+            "OTA_BUILD_BOOTLOADER": "ON",
+            "OTA_ROM_PRIMARY_APP": "ON",
+            "PICO_BOARD": "rp2350_industrial_mvp_v1",
+            "WIZNET_CHIP": "W5500"
+          },
+          "textBytes": 3281808,
+          "totals": {
+            "BinFileBytes": 3638496,
+            "ElfFileBytes": 9725708,
+            "ExternalFlashLoadBytes": 3638496,
+            "PsramStaticBytes": 0,
+            "SramBssBytes": 433948,
+            "SramDataBytes": 89268,
+            "SramReservedHeapBytes": 368640,
+            "SramReservedTaskStackBytes": null,
+            "SramStaticTotalBytes": 531056,
+            "Uf2FileBytes": 7277056
+          },
+          "files": {
+            "device_profile_basic.elf": {
+              "bytes": 9725708,
+              "sha256": "ebe0e0609df5caf1754ffc89c686dc82fba7b11a3d087c4fd3613ec80d3e0f66"
+            },
+            "device_profile_basic.bin": {
+              "bytes": 3638496,
+              "sha256": "b49f793f8dd63fe440bfc9147bc3f7540e1288b0d3e3059dd51ed23ce1429d55"
+            },
+            "device_profile_basic.uf2": {
+              "bytes": 7277056,
+              "sha256": "4c2e84a7fc63d0bb7ecaaab41e57629b8738221cdbe62105eec5c3f84e8793b5"
+            },
+            "device_profile_basic_bank_a.elf": {
+              "bytes": 9726092,
+              "sha256": "845540f30e7a8beb8d5ff4f755afb60cdadaebb2b3646f3215e30eb6be4395ac"
+            },
+            "device_profile_basic_bank_a.bin": {
+              "bytes": 3638496,
+              "sha256": "5a6ee341d77a0602eb75fe5a0eb32d5ad541812bc4257f5567c595a3683be32a"
+            },
+            "device_profile_basic_bank_a.uf2": {
+              "bytes": 7277056,
+              "sha256": "e2a1f29ab3318f1321e37d02244b5135c32226e15952700134f3910ffa0ca47e"
+            },
+            "ota_bootloader.elf": {
+              "bytes": 1064636,
+              "sha256": "40347bd12edb2ba52e143303c2b4f23720cf745828154275e167d0fed18caae2"
+            },
+            "ota_bootloader.bin": {
+              "bytes": 73056,
+              "sha256": "8ac1d7a3e8b329e33335059f072781a01ece79687b2885dccfefa4e119e48422"
+            },
+            "ota_bootloader.uf2": {
+              "bytes": 146432,
+              "sha256": "6a282e58c6942c52bed6aebdcad11085d15562ffb2e6e3ccf68a97b23aa0fe9e"
+            },
+            "ota_payload.bin": {
+              "bytes": 3638496,
+              "sha256": "5a6ee341d77a0602eb75fe5a0eb32d5ad541812bc4257f5567c595a3683be32a"
+            }
+          }
+        },
+        "ON": {
+          "cache": "build-t1-OFF-ON",
+          "board": "rp2350_industrial_mvp_v1",
+          "flags": {
+            "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+            "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+            "CMAKE_C_FLAGS_RELEASE": "-g -DNDEBUG -Os",
+            "CMAKE_EXE_LINKER_FLAGS": "",
+            "FIRMWARE_DRIVER_PACK": "industrial",
+            "FIRMWARE_ENABLE_COMPUTED_CHANNELS": "ON",
+            "FIRMWARE_ENABLE_MODBUS_RTU": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_TCP": "ON",
+            "OTA_BUILD_BOOTLOADER": "ON",
+            "PICO_BOARD": "rp2350_industrial_mvp_v1",
+            "WIZNET_CHIP": "W5500"
+          },
+          "textBytes": 3296224,
+          "totals": {
+            "BinFileBytes": 3654032,
+            "ElfFileBytes": 9785496,
+            "ExternalFlashLoadBytes": 3654032,
+            "PsramStaticBytes": 0,
+            "SramBssBytes": 433952,
+            "SramDataBytes": 89268,
+            "SramReservedHeapBytes": 368640,
+            "SramReservedTaskStackBytes": null,
+            "SramStaticTotalBytes": 531060,
+            "Uf2FileBytes": 7308288
+          },
+          "files": {
+            "device_profile_basic.elf": {
+              "bytes": 9785496,
+              "sha256": "ae7d824fe985678d8779ea53e8478138ca4f7434999ca6bd67f7a001f7019105"
+            },
+            "device_profile_basic.bin": {
+              "bytes": 3654032,
+              "sha256": "9b53856b8ac82f79820369d0bbcf344c42388530ecdeb45eb8fa8c3496c8ad0c"
+            },
+            "device_profile_basic.uf2": {
+              "bytes": 7308288,
+              "sha256": "587c86a781f25231d9037b3804fc696ba0c7e121d6ee9ef86f4518b4ba1854d1"
+            },
+            "device_profile_basic_bank_a.elf": {
+              "bytes": 9785888,
+              "sha256": "0c85a47a13cc1e2bd07f89b000e6985222b8ecfcabd9000d7d133e0afde2eb01"
+            },
+            "device_profile_basic_bank_a.bin": {
+              "bytes": 3654032,
+              "sha256": "33b97e4873a879386930a3c5ae6c6e93bbc0f9f398808d64ddd42d97e627320b"
+            },
+            "device_profile_basic_bank_a.uf2": {
+              "bytes": 7308288,
+              "sha256": "bcec408d67713cbe169a16722c9610c0a829b2f1d9fd17ae90545f8121a7bf2c"
+            },
+            "ota_bootloader.elf": {
+              "bytes": 1064644,
+              "sha256": "56a2f68804d204971c9b9179f1d646f69834bd3d185634000312b09eeed90180"
+            },
+            "ota_bootloader.bin": {
+              "bytes": 73056,
+              "sha256": "8ac1d7a3e8b329e33335059f072781a01ece79687b2885dccfefa4e119e48422"
+            },
+            "ota_bootloader.uf2": {
+              "bytes": 146432,
+              "sha256": "6a282e58c6942c52bed6aebdcad11085d15562ffb2e6e3ccf68a97b23aa0fe9e"
+            },
+            "ota_payload.bin": {
+              "bytes": 3654032,
+              "sha256": "33b97e4873a879386930a3c5ae6c6e93bbc0f9f398808d64ddd42d97e627320b"
+            }
+          }
+        }
+      }
+    },
+    {
+      "profile": "industrial Debug RTU",
+      "binDeltaBytes": 15544,
+      "staticSramDeltaBytes": 4,
+      "images": {
+        "OFF": {
+          "cache": "build-72-r",
+          "board": "rp2350_industrial_mvp_v1",
+          "flags": {
+            "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+            "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+            "CMAKE_C_FLAGS_RELEASE": "-g -DNDEBUG -Os",
+            "CMAKE_EXE_LINKER_FLAGS": "",
+            "FIRMWARE_DRIVER_PACK": "industrial",
+            "FIRMWARE_ENABLE_COMPUTED_CHANNELS": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_RTU": "ON",
+            "FIRMWARE_ENABLE_MODBUS_TCP": "OFF",
+            "OTA_BUILD_BOOTLOADER": "ON",
+            "OTA_ROM_PRIMARY_APP": "ON",
+            "PICO_BOARD": "rp2350_industrial_mvp_v1",
+            "WIZNET_CHIP": "W5500"
+          },
+          "textBytes": 3282560,
+          "totals": {
+            "BinFileBytes": 3639112,
+            "ElfFileBytes": 9719252,
+            "ExternalFlashLoadBytes": 3639112,
+            "PsramStaticBytes": 0,
+            "SramBssBytes": 433412,
+            "SramDataBytes": 89188,
+            "SramReservedHeapBytes": 368640,
+            "SramReservedTaskStackBytes": null,
+            "SramStaticTotalBytes": 530440,
+            "Uf2FileBytes": 7278592
+          },
+          "files": {
+            "device_profile_basic.elf": {
+              "bytes": 9719252,
+              "sha256": "b34822a9e5e6c58c85bddaa6b059d4b19a2fa6c74cea1a51910d9f1438ee0059"
+            },
+            "device_profile_basic.bin": {
+              "bytes": 3639112,
+              "sha256": "f94cd22d8f92cd1dddbde3cd03c9c7b39f258dd5a5fb8c6fad39bf2f0e9394d9"
+            },
+            "device_profile_basic.uf2": {
+              "bytes": 7278592,
+              "sha256": "df924ecbd5d394b862f8a71ad62cbf1ec6197a76d4833cc7ce7b8a27499ae677"
+            },
+            "device_profile_basic_bank_a.elf": {
+              "bytes": 9719608,
+              "sha256": "62bf802f444c9f1826e4eb0987453da6f2df96f94fbcc4f2e8770195a5c63223"
+            },
+            "device_profile_basic_bank_a.bin": {
+              "bytes": 3639112,
+              "sha256": "4fa42ce4040e4e720932f21104c7d8303d30eaefe249e911acaf94aa9f13375f"
+            },
+            "device_profile_basic_bank_a.uf2": {
+              "bytes": 7278592,
+              "sha256": "0613c1a476331ba48b3b05aee7367702ba0f90022f394a94f467118b688003a2"
+            },
+            "ota_bootloader.elf": {
+              "bytes": 1064636,
+              "sha256": "164716c440e471f956723af4a2fa9bf26ebcccd4706965ecf9c0ab6c0df6ce56"
+            },
+            "ota_bootloader.bin": {
+              "bytes": 73056,
+              "sha256": "8ac1d7a3e8b329e33335059f072781a01ece79687b2885dccfefa4e119e48422"
+            },
+            "ota_bootloader.uf2": {
+              "bytes": 146432,
+              "sha256": "6a282e58c6942c52bed6aebdcad11085d15562ffb2e6e3ccf68a97b23aa0fe9e"
+            },
+            "ota_payload.bin": {
+              "bytes": 3639112,
+              "sha256": "4fa42ce4040e4e720932f21104c7d8303d30eaefe249e911acaf94aa9f13375f"
+            }
+          }
+        },
+        "ON": {
+          "cache": "build-t1-ON-OFF",
+          "board": "rp2350_industrial_mvp_v1",
+          "flags": {
+            "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+            "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+            "CMAKE_C_FLAGS_RELEASE": "-g -DNDEBUG -Os",
+            "CMAKE_EXE_LINKER_FLAGS": "",
+            "FIRMWARE_DRIVER_PACK": "industrial",
+            "FIRMWARE_ENABLE_COMPUTED_CHANNELS": "ON",
+            "FIRMWARE_ENABLE_MODBUS_RTU": "ON",
+            "FIRMWARE_ENABLE_MODBUS_TCP": "OFF",
+            "OTA_BUILD_BOOTLOADER": "ON",
+            "PICO_BOARD": "rp2350_industrial_mvp_v1",
+            "WIZNET_CHIP": "W5500"
+          },
+          "textBytes": 3296976,
+          "totals": {
+            "BinFileBytes": 3654656,
+            "ElfFileBytes": 9781724,
+            "ExternalFlashLoadBytes": 3654656,
+            "PsramStaticBytes": 0,
+            "SramBssBytes": 433416,
+            "SramDataBytes": 89188,
+            "SramReservedHeapBytes": 368640,
+            "SramReservedTaskStackBytes": null,
+            "SramStaticTotalBytes": 530444,
+            "Uf2FileBytes": 7309312
+          },
+          "files": {
+            "device_profile_basic.elf": {
+              "bytes": 9781724,
+              "sha256": "942d48806a6957a608c27435a5a97213f900c1de60a945bede4a35d5cc5d3571"
+            },
+            "device_profile_basic.bin": {
+              "bytes": 3654656,
+              "sha256": "34ba27ba3a51372cde4637f1b414094e0da602f247e3c3486c44727ed71c3068"
+            },
+            "device_profile_basic.uf2": {
+              "bytes": 7309312,
+              "sha256": "de68fc75690075a97272957392f41097249f08ede598ac546037d526819dce3d"
+            },
+            "device_profile_basic_bank_a.elf": {
+              "bytes": 9782060,
+              "sha256": "afbcdad531d31799c8d649f5d776692606eb8921987f534f8a8af133ca73c923"
+            },
+            "device_profile_basic_bank_a.bin": {
+              "bytes": 3654656,
+              "sha256": "4a860bfe683a774abad52f21d314c46cbba466296270bef0c13ad30f4cb37694"
+            },
+            "device_profile_basic_bank_a.uf2": {
+              "bytes": 7309312,
+              "sha256": "a8959ba733acc5f1febab5ff08dec051250f9afdee92c4919a2bae6c08ee4806"
+            },
+            "ota_bootloader.elf": {
+              "bytes": 1064644,
+              "sha256": "6e65654232e5867109382d64c01beb45b89fbe9c4177ce2856f3e627375f667b"
+            },
+            "ota_bootloader.bin": {
+              "bytes": 73056,
+              "sha256": "77589b84cfac3b31f3eeb8e6e5a84a40e388b83395bb6519c964f7a288ba676e"
+            },
+            "ota_bootloader.uf2": {
+              "bytes": 146432,
+              "sha256": "ffb2dd3ad3fb591a18495a785c9aab90bff29c048b74783e4c84eb888d593ac7"
+            },
+            "ota_payload.bin": {
+              "bytes": 3654656,
+              "sha256": "4a860bfe683a774abad52f21d314c46cbba466296270bef0c13ad30f4cb37694"
+            }
+          }
+        }
+      }
+    },
+    {
+      "profile": "industrial Debug both",
+      "binDeltaBytes": 15640,
+      "staticSramDeltaBytes": 4,
+      "images": {
+        "OFF": {
+          "cache": "build-t1-ON-ON",
+          "board": "rp2350_industrial_mvp_v1",
+          "flags": {
+            "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+            "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+            "CMAKE_C_FLAGS_RELEASE": "-g -DNDEBUG -Os",
+            "CMAKE_EXE_LINKER_FLAGS": "",
+            "FIRMWARE_DRIVER_PACK": "industrial",
+            "FIRMWARE_ENABLE_COMPUTED_CHANNELS": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_RTU": "ON",
+            "FIRMWARE_ENABLE_MODBUS_TCP": "ON",
+            "OTA_BUILD_BOOTLOADER": "ON",
+            "PICO_BOARD": "rp2350_industrial_mvp_v1",
+            "WIZNET_CHIP": "W5500"
+          },
+          "textBytes": 3292328,
+          "totals": {
+            "BinFileBytes": 3649784,
+            "ElfFileBytes": 9769240,
+            "ExternalFlashLoadBytes": 3649784,
+            "PsramStaticBytes": 0,
+            "SramBssBytes": 433968,
+            "SramDataBytes": 89268,
+            "SramReservedHeapBytes": 368640,
+            "SramReservedTaskStackBytes": null,
+            "SramStaticTotalBytes": 531076,
+            "Uf2FileBytes": 7299584
+          },
+          "files": {
+            "device_profile_basic.elf": {
+              "bytes": 9769240,
+              "sha256": "7a5377530ccbe1c94970879aea78efe53b9ce3638e20ed0a429aa45490c91c49"
+            },
+            "device_profile_basic.bin": {
+              "bytes": 3649784,
+              "sha256": "ec7bf7a38dcb807693d52fc86455eee601069381700097b67375419f91d19612"
+            },
+            "device_profile_basic.uf2": {
+              "bytes": 7299584,
+              "sha256": "2e29e981054c8a71ad1c4a3e2eca52374f8e03fda73a28fe15b6dcc2351db6ee"
+            },
+            "device_profile_basic_bank_a.elf": {
+              "bytes": 9769600,
+              "sha256": "b005ce70ef480b92388c85d4fe6a5a38ee8ce62b5ed7f36be33d847dcdc472f8"
+            },
+            "device_profile_basic_bank_a.bin": {
+              "bytes": 3649792,
+              "sha256": "80d3baca574a297c1d9352affb8edfc016c70c41eeb97a300a1cf338f76ba391"
+            },
+            "device_profile_basic_bank_a.uf2": {
+              "bytes": 7299584,
+              "sha256": "97032b918686be6aaa3878db4ba350818b30bcf8684c96cb44d957dfbd1ba241"
+            },
+            "ota_bootloader.elf": {
+              "bytes": 1064644,
+              "sha256": "11d6be8597a508535dd8b80fab45c458924151057b3b79a9e5ae886853bc971a"
+            },
+            "ota_bootloader.bin": {
+              "bytes": 73056,
+              "sha256": "8ac1d7a3e8b329e33335059f072781a01ece79687b2885dccfefa4e119e48422"
+            },
+            "ota_bootloader.uf2": {
+              "bytes": 146432,
+              "sha256": "6a282e58c6942c52bed6aebdcad11085d15562ffb2e6e3ccf68a97b23aa0fe9e"
+            },
+            "ota_payload.bin": {
+              "bytes": 3649792,
+              "sha256": "80d3baca574a297c1d9352affb8edfc016c70c41eeb97a300a1cf338f76ba391"
+            }
+          }
+        },
+        "ON": {
+          "cache": "build-t7-industrial",
+          "board": "rp2350_industrial_mvp_v1",
+          "flags": {
+            "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+            "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+            "CMAKE_C_FLAGS_RELEASE": "-g -DNDEBUG -Os",
+            "CMAKE_EXE_LINKER_FLAGS": "",
+            "FIRMWARE_DRIVER_PACK": "industrial",
+            "FIRMWARE_ENABLE_COMPUTED_CHANNELS": "ON",
+            "FIRMWARE_ENABLE_MODBUS_RTU": "ON",
+            "FIRMWARE_ENABLE_MODBUS_TCP": "ON",
+            "OTA_BUILD_BOOTLOADER": "ON",
+            "OTA_ROM_PRIMARY_APP": "ON",
+            "PICO_BOARD": "rp2350_industrial_mvp_v1",
+            "WIZNET_CHIP": "W5500"
+          },
+          "textBytes": 3306840,
+          "totals": {
+            "BinFileBytes": 3665424,
+            "ElfFileBytes": 9828524,
+            "ExternalFlashLoadBytes": 3665424,
+            "PsramStaticBytes": 0,
+            "SramBssBytes": 433972,
+            "SramDataBytes": 89268,
+            "SramReservedHeapBytes": 368640,
+            "SramReservedTaskStackBytes": null,
+            "SramStaticTotalBytes": 531080,
+            "Uf2FileBytes": 7331328
+          },
+          "files": {
+            "device_profile_basic.elf": {
+              "bytes": 9828524,
+              "sha256": "215e0db34742f7024a8f10fa71744cd5ce190089f79024dbdede794f23d65bac"
+            },
+            "device_profile_basic.bin": {
+              "bytes": 3665424,
+              "sha256": "0271a30964184eb0feb67784f79575d643a2e8c10c8329aa2486cc9e5bbca0e6"
+            },
+            "device_profile_basic.uf2": {
+              "bytes": 7331328,
+              "sha256": "1158933530f3d4e3f9f14e13f559864fc4e5a79c4a2a9113e3288162beae39d4"
+            },
+            "device_profile_basic_bank_a.elf": {
+              "bytes": 9828872,
+              "sha256": "21fc211de3737118d2bc65a787a1d9421e909c3215dda7ae2ff940ed2ae58620"
+            },
+            "device_profile_basic_bank_a.bin": {
+              "bytes": 3665432,
+              "sha256": "57f1ceb60d5cf1c4f0d727a7790823ee0a7987ef785d81044f56259c6b187527"
+            },
+            "device_profile_basic_bank_a.uf2": {
+              "bytes": 7331328,
+              "sha256": "2071667cffea4085e72f88f61f60184b2db6d740531691d79c29922081ec261e"
+            },
+            "ota_bootloader.elf": {
+              "bytes": 1064652,
+              "sha256": "b4e1393d12059e54a4a648f4215d95485e6fc1f60ad232fd39cdd53dca998843"
+            },
+            "ota_bootloader.bin": {
+              "bytes": 73056,
+              "sha256": "77589b84cfac3b31f3eeb8e6e5a84a40e388b83395bb6519c964f7a288ba676e"
+            },
+            "ota_bootloader.uf2": {
+              "bytes": 146432,
+              "sha256": "ffb2dd3ad3fb591a18495a785c9aab90bff29c048b74783e4c84eb888d593ac7"
+            },
+            "ota_payload.bin": {
+              "bytes": 3665432,
+              "sha256": "57f1ceb60d5cf1c4f0d727a7790823ee0a7987ef785d81044f56259c6b187527"
+            }
+          }
+        }
+      }
+    },
+    {
+      "profile": "industrial Release both",
+      "binDeltaBytes": 13848,
+      "staticSramDeltaBytes": 4,
+      "images": {
+        "OFF": {
+          "cache": "build-72-i",
+          "board": "rp2350_industrial_mvp_v1",
+          "flags": {
+            "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+            "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+            "CMAKE_C_FLAGS_RELEASE": "-g -DNDEBUG -Os",
+            "CMAKE_EXE_LINKER_FLAGS": "",
+            "FIRMWARE_DRIVER_PACK": "industrial",
+            "FIRMWARE_ENABLE_COMPUTED_CHANNELS": "OFF",
+            "FIRMWARE_ENABLE_MODBUS_RTU": "ON",
+            "FIRMWARE_ENABLE_MODBUS_TCP": "ON",
+            "OTA_BUILD_BOOTLOADER": "ON",
+            "OTA_ROM_PRIMARY_APP": "ON",
+            "PICO_BOARD": "rp2350_industrial_mvp_v1",
+            "WIZNET_CHIP": "W5500"
+          },
+          "textBytes": 2810080,
+          "totals": {
+            "BinFileBytes": 3143064,
+            "ElfFileBytes": 9285280,
+            "ExternalFlashLoadBytes": 3143064,
+            "PsramStaticBytes": 0,
+            "SramBssBytes": 433896,
+            "SramDataBytes": 88236,
+            "SramReservedHeapBytes": 368640,
+            "SramReservedTaskStackBytes": null,
+            "SramStaticTotalBytes": 529972,
+            "Uf2FileBytes": 6286336
+          },
+          "files": {
+            "device_profile_basic.elf": {
+              "bytes": 9285280,
+              "sha256": "bc8c0ba7eb447364c17603f54f7c42e0ed41f72f3b6fe3048c3b8ed64cbd694a"
+            },
+            "device_profile_basic.bin": {
+              "bytes": 3143064,
+              "sha256": "dc190c4ed0aecd8efbc350573af4234bdc0af01a0fbdfb3628a2eb699177af2a"
+            },
+            "device_profile_basic.uf2": {
+              "bytes": 6286336,
+              "sha256": "3bfaad98f35f297a10fb4eacbdad00fdc6b5d0e07c687eb902ada75e5007c080"
+            },
+            "device_profile_basic_bank_a.elf": {
+              "bytes": 9285364,
+              "sha256": "e483dafbb48fc95eddd3f47d25932cd03f6ab37585a811f026f7108655487d59"
+            },
+            "device_profile_basic_bank_a.bin": {
+              "bytes": 3143072,
+              "sha256": "af90866833b3c0a2e3614917a5793845220451d3d16533ce818b2839e2939c27"
+            },
+            "device_profile_basic_bank_a.uf2": {
+              "bytes": 6286336,
+              "sha256": "a40119f1d293a7411fb1bedf8db23cc7207cf6139d2478754127d15dcd3f0c73"
+            },
+            "ota_bootloader.elf": {
+              "bytes": 1038320,
+              "sha256": "59ddb1504a279332697fdee52dbad9bed792260a82c1a36eecf0e2651b14f291"
+            },
+            "ota_bootloader.bin": {
+              "bytes": 62544,
+              "sha256": "f843f87b3498531312fb69dd732586c53c71854bd3c4ea0fc2814488bba5fc82"
+            },
+            "ota_bootloader.uf2": {
+              "bytes": 125440,
+              "sha256": "685f3ccec0de3513f4039918f55d8fcb302495dcdc5da3388d63c7e5118b0df7"
+            },
+            "ota_payload.bin": {
+              "bytes": 3143072,
+              "sha256": "af90866833b3c0a2e3614917a5793845220451d3d16533ce818b2839e2939c27"
+            }
+          }
+        },
+        "ON": {
+          "cache": "build-71-industrial",
+          "board": "rp2350_industrial_mvp_v1",
+          "flags": {
+            "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+            "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+            "CMAKE_C_FLAGS_RELEASE": "-g -DNDEBUG -Os",
+            "CMAKE_EXE_LINKER_FLAGS": "",
+            "FIRMWARE_DRIVER_PACK": "industrial",
+            "FIRMWARE_ENABLE_COMPUTED_CHANNELS": "ON",
+            "FIRMWARE_ENABLE_MODBUS_RTU": "ON",
+            "FIRMWARE_ENABLE_MODBUS_TCP": "ON",
+            "OTA_BUILD_BOOTLOADER": "ON",
+            "PICO_BOARD": "rp2350_industrial_mvp_v1",
+            "WIZNET_CHIP": "W5500"
+          },
+          "textBytes": 2822888,
+          "totals": {
+            "BinFileBytes": 3156912,
+            "ElfFileBytes": 9341076,
+            "ExternalFlashLoadBytes": 3156912,
+            "PsramStaticBytes": 0,
+            "SramBssBytes": 433900,
+            "SramDataBytes": 88236,
+            "SramReservedHeapBytes": 368640,
+            "SramReservedTaskStackBytes": null,
+            "SramStaticTotalBytes": 529976,
+            "Uf2FileBytes": 6313984
+          },
+          "files": {
+            "device_profile_basic.elf": {
+              "bytes": 9341076,
+              "sha256": "a0f2701ff1af7bc33817ec623e7c9893369ae674d7f2d70dbe535b822cdf588b"
+            },
+            "device_profile_basic.bin": {
+              "bytes": 3156912,
+              "sha256": "6c1fddbd2df7aa90dfe78c93f69d9bc83384569f547e897c9dcfd7614556cb4e"
+            },
+            "device_profile_basic.uf2": {
+              "bytes": 6313984,
+              "sha256": "42947be0542f1d3bb5da7b48b66471f5bd32dae13054d067f322b6bd68a56316"
+            },
+            "device_profile_basic_bank_a.elf": {
+              "bytes": 9341272,
+              "sha256": "db324850e8f5bccc7017f35fec5bd8af800fd7dfaaebdd38693a84bf97fc6143"
+            },
+            "device_profile_basic_bank_a.bin": {
+              "bytes": 3156920,
+              "sha256": "8299993d8991f158cee3f98186ed0f8b6cfe8bbf790c9c95468787d8c096c28a"
+            },
+            "device_profile_basic_bank_a.uf2": {
+              "bytes": 6313984,
+              "sha256": "8aa75f7405f32500bec78be986f5ffb1c08ccabf13384d2b4cd3f9b5198a4a99"
+            },
+            "ota_bootloader.elf": {
+              "bytes": 1038336,
+              "sha256": "dbbcada15e47c8dd704f82e7f2564b9063f14cc1f9ed3e4303d28cca72ed5c38"
+            },
+            "ota_bootloader.bin": {
+              "bytes": 62544,
+              "sha256": "d4e33ab436c89e317bd895fd5c0fcfd4ffb441ce90076cbb304e77cdb0f2bce8"
+            },
+            "ota_bootloader.uf2": {
+              "bytes": 125440,
+              "sha256": "82202e7efc352d8dc95296f757f0ead02e80a1f8d8351f85f5f8a0d1a5ea17a7"
+            },
+            "ota_payload.bin": {
+              "bytes": 3156920,
+              "sha256": "8299993d8991f158cee3f98186ed0f8b6cfe8bbf790c9c95468787d8c096c28a"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -364,3 +364,47 @@ the final TCP slot removes the TCP extension and restores schema 2
 with RTU or schema 1 without it. Before firmware downgrade verify both
 RUNNING and LAST_KNOWN_GOOD with the target decoder. Period changes
 preserve history. Endpoint, mapping or scaling changes start a new source.
+
+## Computed channels (v0.7.2)
+
+Check ListDrivers for driver 13 before preparing a signed profile.
+A computed channel has ChannelKind 4, ValueType 1 (Double), Writable false,
+scale 1 and offset 0. Its sourceIndex addresses a definition. Use existing
+channel IDs as inputs. NodeIds, BrowseNames and the Value, status, timestamp,
+alarm and history paths follow the ordinary channel model. The ListDrivers
+buffer accommodates 896 bytes including the terminator. GetChannelConfig
+still has a 512-byte buffer and adds one computed object for driver 13.
+
+Schema 4 retains the existing signed package format. Append the computed
+array to the exported profile after any Modbus sections. For example, a
+linear result L = 2 * A + 1 and a moving average of its last four samples
+use sourceIndex 0 and 1 respectively. This fragment needs matching channel
+slots and an existing numeric source A.
+
+The [worked example](examples/computed_channels.json) supplies slots 8 and
+9 for L and M. Start with a current full export with those slots free and
+an enabled numeric A sampled every 1,000 ms. Set schemaVersion to 4, replace
+the two matching slots and add the computed array. Preserve every other
+slot and device field. If A has a different ID, update x in definition 0.
+Sign the complete document with sign_config.py and use stage_config.py
+with --package. The example alone is a fragment and cannot be uploaded.
+
+```json
+{"computed":[{"index":0,"op":1,"x":"A","y":"","n":0,"a":2,"b":1},{"index":1,"op":7,"x":"L","y":"","n":4,"a":0,"b":0}]}
+```
+
+Operations 1-10 are linear, sum, difference, ratio, minimum, maximum,
+moving average, RMS, delta and rate. Use an empty y for unary operations.
+Only linear uses a and b. Only average and RMS use n (2-32).
+At most eight definitions share 128 window samples and the existing
+16 channel slots. Activation validates dependencies and rejects cycles,
+missing sources and oversized escaped responses. A firmware image without
+computed support rejects schema 4. Before downgrading, verify that both
+RUNNING and LAST_KNOWN_GOOD are readable by the target firmware.
+
+Windows restart empty after reboot. Warm-up and quality-only changes
+do not create good history samples. Changes to a dependency can change the
+derived history identity even when the channel ID stays the same. See
+[the design](releases/v0.7.2-t0-design.md) for quality, freshness and
+source-time rules and [T5 evidence](releases/v0.7.2-t5-verification.md)
+for test coverage.

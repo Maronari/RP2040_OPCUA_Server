@@ -631,6 +631,9 @@ V070_SCHEMA_SELECTION = (b'#if FIRMWARE_ENABLE_MODBUS_RTU\n'
 V071_SCHEMA_SELECTION = (b'#if FIRMWARE_ENABLE_MODBUS_TCP\n'
                          b'    const UA_UInt32 schema_version = CONFIG_STORE_SCHEMA_VERSION_TCP;\n'
                          + V070_SCHEMA_SELECTION.replace(b'#if ', b'#elif ', 1))
+V072_SCHEMA_SELECTION = (b'#if FIRMWARE_ENABLE_COMPUTED_CHANNELS\n'
+                         b'    const UA_UInt32 schema_version = CONFIG_STORE_SCHEMA_VERSION_COMPUTED;\n'
+                         + V071_SCHEMA_SELECTION.replace(b'#if ', b'#elif ', 1))
 V070_UART_CASE = (b'#if FIRMWARE_ENABLE_MODBUS_RTU\n'
                   b'    case DRIVER_CATALOG_RESOURCE_UART_PERIPHERAL: return "uart_peripheral";\n'
                   b'#endif\n')
@@ -998,10 +1001,15 @@ def assert_v061_authorization_inventory(source_dir: pathlib.Path, inventory: dic
         raise SystemExit("opcua-contract: FAIL: unreviewed v0.6.1 authorization inventory")
 
 
-def assert_tcp_capabilities(source_dir: pathlib.Path) -> None:
+def assert_channel_capabilities(source_dir: pathlib.Path) -> None:
     header = (source_dir / "services/include/services/driver_catalog.h").read_text(encoding="utf-8")
     wire = (source_dir / "services/include/services/config_wire.h").read_text(encoding="utf-8")
     catalog = (source_dir / "services/src/driver_catalog.c").read_text(encoding="utf-8")
+    if (not re.search(r"^\s*CONFIG_CHANNEL_DRIVER_COMPUTED\s*=\s*13\s*$", header, re.M)
+            or not re.search(r"^#define CONFIG_STORE_SCHEMA_VERSION_COMPUTED\s+4u$", wire, re.M)
+            or len(re.findall(r'#if FIRMWARE_ENABLE_COMPUTED_CHANNELS\s*\{\s*\.driver_id = COMPUTED_DRIVER_ID,'
+                              r'\s*\.name = "computed",', catalog)) != 1):
+        raise SystemExit("opcua-contract: FAIL: changed computed driver or schema")
     for adapter, number, schema in (("RTU", 11, 2), ("TCP", 12, 3)):
         identifier = "CONFIG_CHANNEL_DRIVER_MODBUS_" + adapter
         if not re.search(rf"^\s*{identifier}\s*=\s*{number}\s*,?\s*$", header, re.M):
@@ -1016,9 +1024,6 @@ def assert_tcp_capabilities(source_dir: pathlib.Path) -> None:
 
 def assert_v070_rtu_inventory(source_dir: pathlib.Path, inventory: dict) -> None:
     source = aggregate_current_source(source_dir)
-    assert_tcp_capabilities(source_dir)
-    if source.count(V071_SCHEMA_SELECTION) != 1:
-        raise SystemExit("opcua-contract: FAIL: unexpected TCP/RTU schema selection")
     if source.count(V070_UART_CASE) != 1 or inventory != public_inventory(source):
         raise SystemExit("opcua-contract: FAIL: unexpected UART mapping or inventory")
     if inventory["sha256"] != EXPECTED_V070_RTU_INVENTORY_SHA256:
@@ -1136,6 +1141,7 @@ def main() -> int:
                 # capability assertions below independent of this source check.
                 before = baseline_bytes(source_dir, args.baseline, relative).replace(b"\r\n", b"\n")
                 after = (source_dir / relative).read_bytes().replace(b"\r\n", b"\n")
+                after = after.replace(V072_SCHEMA_SELECTION, V071_SCHEMA_SELECTION, 1)
                 if hashlib.sha256(before + b"\0" + after).hexdigest() == (
                         "49be9cdd49acfd929397781147634da8dec03f0533e5ec3797f03eeaaae1f968"):
                     continue
@@ -1170,7 +1176,11 @@ def main() -> int:
 
     baseline_inventory = public_inventory(aggregate_baseline_source(source_dir, args.baseline))
     assert_closed_registration_coverage(source_dir)
-    current_inventory = public_inventory(aggregate_current_source(source_dir))
+    current_source = aggregate_current_source(source_dir)
+    assert_channel_capabilities(source_dir)
+    if current_source.count(V072_SCHEMA_SELECTION) != 1:
+        raise SystemExit("opcua-contract: FAIL: unexpected computed/TCP/RTU schema selection")
+    current_inventory = public_inventory(current_source)
     if args.allow_v060_ota and not args.allow_v061_authorization:
         assert_v060_ota_inventory(source_dir, current_inventory)
     if args.allow_v070_rtu:
@@ -1300,6 +1310,7 @@ def main() -> int:
             EXPECTED_V061_AUTHORIZATION_INVENTORY_SHA256
             if args.allow_v061_authorization else None
         ),
+        "reviewed_v072_capabilities": {"driver": "computed", "id": 13, "maximumSchema": 4},
         "reviewed_v071_capabilities": {"driver": "modbus_tcp", "id": 12, "maximumSchema": 3}
         if args.allow_v070_rtu else None,
         "reviewed_v070_rtu_public_inventory_sha256": (

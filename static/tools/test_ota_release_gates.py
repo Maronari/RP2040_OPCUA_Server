@@ -3,6 +3,7 @@
 import json
 import os
 import pathlib
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -85,6 +86,27 @@ class ReleaseGates(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Malformed UF2"):
                 build_inputs(build, "a" * 40, "toolchain", False)
 
+
+    def test_only_one_release_input_producer(self):
+        workflow = (pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/build.yml").read_text(
+            encoding="utf-8")
+        firmware = workflow.split("\n  firmware:", 1)[1].split("\n  authorize_ota_signing:", 1)[0]
+        rows = [dict(re.findall(r'(\w+): "?([\w-]+)"?', row))
+                for row in re.findall(r"^ +- \{label: (.+)\}$", firmware, re.M)]
+        self.assertEqual(len(rows), 14)
+        self.assertEqual(len({r["artifact"] for r in rows}), len(rows))
+        expected = {("base", kind, "OFF", "OFF") for kind in ("Debug", "Release")}
+        expected.add(("industrial", "Release", "ON", "ON"))
+        expected.update(("industrial", "Debug", rtu, tcp)
+                        for rtu in ("OFF", "ON") for tcp in ("OFF", "ON"))
+        for flag in ("OFF", "ON"):
+            self.assertEqual({(r["driver_pack"], r["build_type"], r["rtu"], r["tcp"])
+                              for r in rows if r["computed"] == flag}, expected)
+        upload = firmware.split("- name: Upload signing inputs from this workflow run", 1)[1]
+        condition = upload.split("if:", 1)[1].splitlines()[0]
+        self.assertIn("matrix.driver_pack == 'base' && matrix.build_type == 'Release' && matrix.computed == 'OFF'",
+                      condition)
+        self.assertEqual(firmware.count("name: ota-release-inputs"), 1)
 
     def test_tag_build_embeds_both_public_policies(self):
         workflow = (pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/build.yml").read_text(

@@ -138,7 +138,7 @@ bool config_store_load_active(void *buffer, size_t buffer_size, size_t *out_payl
            read_role(backend, role, buffer, buffer_size, out_payload_size, out_info);
 }
 
-#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP || FIRMWARE_ENABLE_COMPUTED_CHANNELS
 bool config_store_load_last_known_good(void *buffer, size_t capacity, size_t *size, config_store_record_info_t *info)
 {
     return read_role(config_store_backend(), CONFIG_TXN_ROLE_LAST_KNOWN_GOOD, buffer, capacity, size, info);

@@ -2,6 +2,28 @@
 
 Annotated tag SHAs are reported as the target commit.
 
+## v0.7.2 — Unreleased
+
+- Added [T6 verification](docs/releases/v0.7.2-verification.md) for seven
+  firmware configurations with computed channels enabled and disabled.
+  The existing base Release image with the feature disabled remains the
+  sole input for protected OTA signing.
+
+- Added optional read-only Double channels (driver 13), signed schema-4
+  profiles, dependency-aware history ownership and volatile windows.
+  [T4](docs/releases/v0.7.2-t4-verification.md) and
+  [T5](docs/releases/v0.7.2-t5-verification.md) describe host evidence
+  and outstanding board checks.
+
+- Added in-memory validation and deterministic dependency ordering for
+  computed profiles. Failed preparation preserves the working graph.
+  See [T2 verification](docs/releases/v0.7.2-t2-verification.md).
+
+- Added the optional computed-channel arithmetic kernel with ten fixed
+  operations, bounded caller-owned windows and staged updates. See
+  [T1 verification](docs/releases/v0.7.2-t1-verification.md) for host
+  coverage and ARM size measurements.
+
 ## v0.7.1 — Unreleased
 
 - Added read-only Modbus TCP driver 12, shared RTU register conversion,

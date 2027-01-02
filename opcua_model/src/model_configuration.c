@@ -1440,7 +1440,7 @@ UA_StatusCode model_list_drivers(UA_Server *server,
                                         UA_Variant *output)
 {
     UA_StatusCode status;
-    char payload[768] = {0};
+    char payload[896] = {0}; /* Bounded catalog including driver 13. */
     (void)server;
     (void)session_id;
     (void)method_context;

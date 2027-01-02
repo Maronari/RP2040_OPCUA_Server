@@ -150,8 +150,41 @@ static alarm_condition_status_t must_find(const char *channel_id)
     return condition;
 }
 
+static void computed_quality(void)
+{
+    assert(alarm_service_init());
+    g_test_channel_count = 1;
+    set_numeric_channel(0, "derived", "Derived", TELEMETRY_CHANNEL_VALUE_DOUBLE,
+                        60, 75, 0, 0, 2, 100, 70, SERVICE_QUALITY_BAD, true);
+    telemetry_channel_t *c = &g_test_channels[0].channel;
+    c->metadata.kind = TELEMETRY_CHANNEL_KIND_COMPUTED;
+    c->metadata.source.driver_id = 13;
+    alarm_service_evaluate_all(100);
+    assert(must_find("derived").quality_fault == ALARM_QUALITY_FAULT_BAD);
+    assert(!must_find("derived").trip_count);
+    c->runtime.quality = SERVICE_QUALITY_GOOD;
+    alarm_service_evaluate_all(200);
+    c->runtime.quality = SERVICE_QUALITY_UNCERTAIN;
+    alarm_service_evaluate_all(250);
+    assert(must_find("derived").quality_fault == ALARM_QUALITY_FAULT_UNCERTAIN);
+    c->runtime.quality = SERVICE_QUALITY_GOOD;
+    alarm_service_evaluate_all(400);
+    assert(!must_find("derived").trip_count);
+    alarm_service_evaluate_all(500);
+    assert(must_find("derived").process_state == ALARM_CONDITION_STATE_HIGH);
+    assert(alarm_service_acknowledge_channel("derived"));
+    c->runtime.value.f64 = 59;
+    alarm_service_evaluate_all(700);
+    assert(must_find("derived").acknowledged && must_find("derived").trip_count == 1);
+    c->runtime.value.f64 = 57;
+    alarm_service_evaluate_all(800);
+    alarm_service_evaluate_all(900);
+    assert(must_find("derived").process_state == ALARM_CONDITION_STATE_NORMAL);
+}
+
 int main(void)
 {
+    computed_quality();
     assert(alarm_service_init());
 
     /* Migrated pre-v0.4.3 high-only configurations use DBL_MAX for the

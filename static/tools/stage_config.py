@@ -478,6 +478,49 @@ def canonicalize_tcp(bus, channels, network):
     return dict(endpoints=[endpoints[i] for i in sorted(endpoints)], mappings=sorted(rows, key=lambda m: m['index']))
 
 
+def canonicalize_computed(records, channels):
+    from graphlib import TopologicalSorter
+    occupied = [c for c in channels if c['inUse']]
+    sources = {c['id']: c for c in occupied}
+    outputs = [c for c in occupied if c['driverId'] == 13]
+    indices = {c['sourceIndex']: c for c in outputs}
+    if (len(channels) != 16 or len(sources) != len(occupied) or len(indices) != len(outputs)
+            or not isinstance(records, list) or not 1 <= len(records) == len(outputs) <= 8):
+        raise ValueError('invalid computed profile size or duplicate ID')
+    dependencies, canonical = {}, []
+    budget = 0
+    keys = ('index', 'op', 'x', 'y', 'n', 'a', 'b')
+    for record in records:
+        if not isinstance(record, dict) or set(record) != set(keys):
+            raise ValueError('invalid computed definition fields')
+        i, op, x, y, n, a, b = (record[k] for k in keys)
+        if any(type(v) is not int for v in (i, op, n)) or i not in indices or i not in range(8):
+            raise ValueError('invalid computed index or integer')
+        c = indices.pop(i)
+        if (c['kind'] != 4 or c['valueType'] != 1 or c['sourceFlags'] or c['flags'] & ~7
+                or bool(c['flags'] & 1) != c['enabled'] or c['scale'] != 1 or c['offset'] != 0
+                or not 100 <= c['samplePeriodMs'] <= 60000 or c['samplePeriodMs'] % 10):
+            raise ValueError('invalid computed output settings')
+        if op not in range(1, 11) or not (2 <= n <= 32 if op in (7, 8) else n == 0):
+            raise ValueError('invalid computed operation or window')
+        if any(type(v) not in (int, float) or not math.isfinite(v) or (op != 1 and v)
+               or (v == 0 and math.copysign(1, v) < 0) for v in (a, b)):
+            raise ValueError('invalid computed coefficients')
+        operands = (x, y) if 2 <= op <= 6 else (x,)
+        if (len(operands) == 1 and y != '') or any(
+                not isinstance(k, str) or not k or k not in sources or not sources[k]['enabled']
+                or not sources[k]['flags'] & 1 or sources[k]['valueType'] > 5
+                or not 0 < sources[k]['samplePeriodMs'] < 2**30 for k in operands):
+            raise ValueError('invalid computed input')
+        dependencies[c['id']] = operands
+        budget += n
+        canonical.append({k: record[k] for k in keys})
+    if budget > 128:
+        raise ValueError('computed window budget exceeded')
+    TopologicalSorter(dependencies).prepare()
+    return sorted(canonical, key=lambda r: r['index'])
+
+
 def canonicalize_config_document(document):
     root = require_dict(document, 'root')
     device = require_dict(require_key(root, 'device', 'root'), 'device')
@@ -498,7 +541,7 @@ def canonicalize_config_document(document):
 
     # Schema 2 always carries all slots of the target build. Smaller
     # targets must not be padded to the reference board's channel count.
-    slot_count = len(channels_input) if root.get('schemaVersion') in (2, 3) else CONFIG_MAX_CHANNELS
+    slot_count = len(channels_input) if root.get('schemaVersion') in (2, 3, 4) else CONFIG_MAX_CHANNELS
     if not 1 <= slot_count <= CONFIG_MAX_CHANNELS:
         raise ValueError('invalid channel table size')
     expected_slots = set(range(slot_count))
@@ -562,10 +605,14 @@ def canonicalize_config_document(document):
 
     drivers = {c['driverId'] for c in canonical['channels'] if c['inUse']}
     schema = canonical['schemaVersion']
-    if schema in (2, 3):
+    if schema in (2, 3, 4):
         extra = {'modbusRtu'} if 11 in drivers else set()
-        if schema == 3:
+        if schema == 3 or (schema == 4 and 12 in drivers):
             extra.add('modbusTcp')
+        if schema == 4:
+            extra.add('computed')
+        if (13 in drivers) != (schema == 4):
+            raise ValueError('computed definitions require schema 4')
         if set(root) != set(canonical) | extra or (schema == 2 and (11 not in drivers or 12 in drivers)):
             raise ValueError('invalid extended schema top-level fields')
         for section in ('device', 'network', 'time', 'mqtt', 'diagnostics', 'opcua'):
@@ -575,15 +622,17 @@ def canonicalize_config_document(document):
             raise ValueError('invalid extended schema channel fields')
         if 11 in drivers:
             canonical['modbusRtu'] = canonicalize_rtu(root['modbusRtu'], canonical['channels'])
-        if schema == 3:
+        if 'modbusTcp' in extra:
             canonical['modbusTcp'] = canonicalize_tcp(root['modbusTcp'], canonical['channels'], canonical['network'])
-    elif 'modbusRtu' in root or 'modbusTcp' in root or drivers & {11, 12}:
+        if schema == 4:
+            canonical['computed'] = canonicalize_computed(root['computed'], canonical['channels'])
+    elif 'computed' in root or 13 in drivers or 'modbusRtu' in root or 'modbusTcp' in root or drivers & {11, 12}:
         raise ValueError('Modbus requires an extended schema')
     return canonical
 
 
 def serialize_canonical_document(document, pretty=False):
-    if document.get('schemaVersion') in (2, 3):
+    if document.get('schemaVersion') in (2, 3, 4):
         return json.dumps(document, indent=2 if pretty else None, separators=None if pretty else (',', ':'),
                           ensure_ascii=False, allow_nan=False)
     if pretty:
@@ -621,7 +670,7 @@ def load_and_prepare_config(config_path, schema_override=None):
     schema_version = schema_override if schema_override is not None else int(canonical_document['schemaVersion'])
     payload_text = serialize_canonical_document(canonical_document, pretty=False)
     payload_bytes = payload_text.encode('utf-8')
-    if canonical_document['schemaVersion'] in (2, 3) and (schema_version != canonical_document['schemaVersion'] or len(payload_bytes) > 40160):
+    if canonical_document['schemaVersion'] in (2, 3, 4) and (schema_version != canonical_document['schemaVersion'] or len(payload_bytes) > 40160):
         raise ValueError('invalid Modbus schema override or signed payload length')
     payload_crc32 = zlib.crc32(payload_bytes) & 0xFFFFFFFF
     return {
@@ -702,8 +751,8 @@ async def run_import(args):
         f"schema={config_info['schema_version']}"
     )
 
-    if not args.package and config_info['schema_version'] in (2, 3):
-        raise ValueError('schema 2 or 3 requires a signed RP2CFG01 file with --package')
+    if not args.package and config_info['schema_version'] in (2, 3, 4):
+        raise ValueError('schema 2, 3 or 4 requires a signed RP2CFG01 file with --package')
     client = await connect_client(args)
     upload_started = False
     keep_session = False

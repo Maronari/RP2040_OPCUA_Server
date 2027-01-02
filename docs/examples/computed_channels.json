@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 4,
+  "channels": [
+    {
+      "slot": 8, "inUse": true, "driverId": 13, "kind": 4, "valueType": 1,
+      "id": "L", "name": "Linear", "description": "Twice A plus one", "unit": "",
+      "sourceIndex": 0, "sourceFlags": 0, "flags": 1, "enabled": true,
+      "samplePeriodMs": 1000, "publishPeriodMs": 1000, "historyIntervalMs": 1000,
+      "scale": 1, "offset": 0, "hasMinimum": false, "hasMaximum": false,
+      "minimum": 0, "maximum": 0, "warningThreshold": 0, "criticalThreshold": 0,
+      "lowThreshold": 0, "lowLowThreshold": 0, "alarmHysteresis": 0, "alarmDebounceMs": 0
+    },
+    {
+      "slot": 9, "inUse": true, "driverId": 13, "kind": 4, "valueType": 1,
+      "id": "M", "name": "Mean", "description": "Mean of four fresh L samples", "unit": "",
+      "sourceIndex": 1, "sourceFlags": 0, "flags": 3, "enabled": true,
+      "samplePeriodMs": 1000, "publishPeriodMs": 1000, "historyIntervalMs": 1000,
+      "scale": 1, "offset": 0, "hasMinimum": false, "hasMaximum": false,
+      "minimum": 0, "maximum": 0, "warningThreshold": 0, "criticalThreshold": 0,
+      "lowThreshold": 0, "lowLowThreshold": 0, "alarmHysteresis": 0, "alarmDebounceMs": 0
+    }
+  ],
+  "computed": [
+    {"index": 0, "op": 1, "x": "A", "y": "", "n": 0, "a": 2, "b": 1},
+    {"index": 1, "op": 7, "x": "L", "y": "", "n": 4, "a": 0, "b": 0}
+  ]
+}

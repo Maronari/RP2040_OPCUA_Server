@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from datetime import datetime, timedelta, timezone
 from contextlib import suppress
 import pathlib
 import socket
 import sys
 import unittest
 
-from asyncua import Server, ua
+from asyncua import Client, Server, ua
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -193,6 +194,55 @@ class VerifyChannelModelE2E(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self) -> None:
         await self.server.stop()
         opcua_common.configure_client_security = self._orig_configure
+
+    async def test_computed_subscription_and_history_after_reconnect(self) -> None:
+        """Exercise client wire semantics on localhost. No firmware or board is involved."""
+        ns = await self.server.get_namespace_index(CHANNEL_NAMESPACE_URI)
+        channels = self.server.get_node(ua.NodeId("Device.Channels", 1))
+        await build_channel(self.server, channels, ns, "derived", value=1.5,
+                            variant_type=ua.VariantType.Double, writable=False)
+
+        def node_id(field):
+            return ua.NodeId(channel_node_id("derived", field), ns)
+
+        await self.server.get_node(node_id("DriverId")).write_value(ua.UInt32(13), ua.VariantType.UInt32)
+        await self.server.get_node(node_id("ChannelKind")).write_value(ua.UInt32(4), ua.VariantType.UInt32)
+        source = self.server.get_node(node_id("Value"))
+        await self.server.historize_node_data_change(source, count=8)
+        events = asyncio.Queue(maxsize=8)
+
+        class Handler:
+            def datachange_notification(self, node, value, data):
+                events.put_nowait(data.monitored_item.Value)
+
+        stamp = datetime.now(timezone.utc)
+        async with Client(self.endpoint) as client:
+            value = client.get_node(node_id("Value"))
+            with self.assertRaises(ua.UaStatusCodeError) as denied:
+                await value.write_value(7.5, ua.VariantType.Double)
+            self.assertIn(denied.exception.code, (ua.StatusCodes.BadUserAccessDenied, ua.StatusCodes.BadNotWritable))
+            sub = await client.create_subscription(50, Handler())
+            try:
+                await sub.subscribe_data_change(value)
+                initial = await asyncio.wait_for(events.get(), 5)
+                self.assertEqual(initial.Value.Value, 1.5)
+                await source.write_value(ua.DataValue(ua.Variant(2.5, ua.VariantType.Double),
+                                                      SourceTimestamp=stamp))
+                event = await asyncio.wait_for(events.get(), 5)
+                self.assertEqual(event.Value.VariantType, ua.VariantType.Double)
+                self.assertEqual(event.Value.Value, 2.5)
+                self.assertEqual(event.SourceTimestamp, stamp)
+                self.assertTrue(event.StatusCode.is_good())
+            finally:
+                await sub.delete()
+
+        async with Client(self.endpoint) as client:
+            value = client.get_node(node_id("Value"))
+            self.assertEqual(await client.get_node(node_id("DriverId")).read_value(), 13)
+            self.assertEqual((await value.read_data_value()).SourceTimestamp, stamp)
+            rows = await value.read_raw_history(stamp - timedelta(seconds=2), stamp + timedelta(seconds=2))
+            self.assertEqual([(r.Value.Value, r.StatusCode.is_good()) for r in rows
+                              if r.SourceTimestamp == stamp], [(2.5, True)])
 
     async def test_live_client_verifier_covers_mixed_types_and_writes(self) -> None:
         args = argparse.Namespace(

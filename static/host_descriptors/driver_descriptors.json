@@ -243,6 +243,23 @@
         "samplePeriodMs": 2000
       },
       "capabilities": ["start", "stop", "read"]
+    },
+    {
+      "driverId": 13,
+      "name": "computed",
+      "wiring": "Read-only local calculation from one or two numeric channel IDs. No physical wiring.",
+      "connectionConstraints": {
+        "sourceIndex": {"min": 0, "max": 7, "note": "Unique definition index in a signed schema 4 profile."},
+        "sourceFlags": {"allowed": [0]}
+      },
+      "defaultChannelTemplate": {
+        "kind": "computed",
+        "valueType": "double",
+        "unit": "",
+        "flags": ["enabled"],
+        "samplePeriodMs": 1000
+      },
+      "capabilities": ["start", "stop", "read"]
     }
   ]
 }

@@ -106,13 +106,41 @@ static bool package_matches_profile(const config_package_view_t *view, const con
            strcmp(view->firmware_profile_id, policy->firmware_profile_id) == 0;
 }
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+#include "computed_profile.h"
+#include "psram_allocator.h"
+
+static config_validate_service_result_t validate_graph_json(const config_package_view_t *view,
+    config_import_identity_t identity, config_validate_service_report_t *report,
+    device_profile_config_t *candidate, computed_table_t *table)
+{
+    char message[CONFIG_VALIDATE_SERVICE_MESSAGE_MAX_LEN] = "computed profile unavailable";
+    device_profile_config_t *profile = candidate ? candidate : psram_calloc(1, sizeof(*profile));
+    computed_table_t *definitions = table ? table : psram_calloc(1, sizeof(*definitions));
+    config_validate_service_result_t result = CONFIG_VALIDATE_RESULT_INTERNAL_ERROR;
+    if (profile && definitions)
+        result = computed_profile_parse(view->payload, view->payload_size, profile, definitions,
+                                        message, sizeof(message));
+    if (!candidate && profile)
+        psram_free(profile);
+    if (!table && definitions)
+        psram_free(definitions);
+    config_validate_service_set_import_report(report, result, CONFIG_STORE_SCHEMA_VERSION_COMPUTED,
+                                              identity.size, identity.crc32, message);
+    return result;
+}
+#else
+typedef void computed_table_t;
+#endif
+
 static config_validate_service_result_t config_package_validate_signed(const uint8_t *package,
                                                                        size_t package_size,
                                                                        uint32_t package_crc32,
                                                                        config_validate_service_report_t *out_report,
                                                                        device_profile_config_t *out_candidate,
-                                                                       uint32_t *out_sequence)
+                                                                       uint32_t *out_sequence, computed_table_t *table)
 {
+    (void)table;
     config_signing_policy_t policy;
     config_package_view_t view;
     config_package_parse_result_t parse_result;
@@ -190,6 +218,12 @@ static config_validate_service_result_t config_package_validate_signed(const uin
                                      package_crc32, "configuration package payload is not a JSON object");
     }
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (view.payload_schema_version == CONFIG_STORE_SCHEMA_VERSION_COMPUTED)
+        result = validate_graph_json(&view, (config_import_identity_t){(uint32_t)package_size, package_crc32},
+                                     out_report, out_candidate, table);
+    else
+#endif
     result = config_validate_service_validate_payload(view.payload,
                                                       view.payload_size,
                                                       view.payload_schema_version,
@@ -225,7 +259,7 @@ config_validate_service_result_t config_package_service_validate_imported(config
     if (schema_version == CONFIG_PACKAGE_IMPORT_SCHEMA_VERSION)
     {
         return config_package_validate_signed(payload, payload_size, payload_crc32, out_report, out_candidate,
-                                              out_sequence);
+                                              out_sequence, NULL);
     }
 
     /* Only the legacy schema may use a commissioning exception. Reject
@@ -240,6 +274,33 @@ config_validate_service_result_t config_package_service_validate_imported(config
         (config_import_identity_t){(uint32_t)payload_size, payload_crc32}, out_report, out_candidate);
 }
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+/* Re-open the signed bytes at commit, so a detached or edited candidate
+ * cannot supply a different definition table or bypass authorization. */
+static config_package_commit_result_t commit_graph(const device_profile_config_t *candidate, uint32_t sequence)
+{
+    const uint8_t *payload = NULL;
+    size_t size = 0;
+    uint32_t crc, marker, verified = 0;
+    config_validate_service_report_t report;
+    if (!sequence || config_validate_service_check_import_session(&report, &payload, &size, &crc, &marker) !=
+        CONFIG_VALIDATE_RESULT_OK || marker != CONFIG_PACKAGE_IMPORT_SCHEMA_VERSION)
+        return CONFIG_PACKAGE_COMMIT_INVALID_ARGUMENT;
+    computed_table_t *table = psram_calloc(1, sizeof(*table));
+    device_profile_config_t *copy = psram_calloc(1, sizeof(*copy));
+    bool ok = table && copy &&
+        config_package_validate_signed(payload, size, crc, &report, copy, &verified, table) == CONFIG_VALIDATE_RESULT_OK &&
+        verified == sequence && !memcmp(copy, candidate, sizeof(*copy));
+    if (copy)
+        psram_free(copy);
+    if (ok)
+        ok = config_service_apply_computed(candidate, table, sequence, security_service_advance_config_sequence_floor);
+    if (table)
+        psram_free(table);
+    return ok ? CONFIG_PACKAGE_COMMIT_OK : CONFIG_PACKAGE_COMMIT_CONFIG_FAILED;
+}
+#endif
+
 config_package_commit_result_t config_package_service_commit(const device_profile_config_t *candidate,
                                                              uint32_t sequence)
 {
@@ -249,6 +310,10 @@ config_package_commit_result_t config_package_service_commit(const device_profil
     }
     if (ota_boot_window_is_unconfirmed())
         return CONFIG_PACKAGE_COMMIT_CONFIG_FAILED;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (computed_profile_uses(candidate, COMPUTED_DRIVER_ID))
+        return commit_graph(candidate, sequence);
+#endif
     /* Floor first: an interruption burns the sequence but never re-enables
      * an accepted package (D5). */
     if (sequence != 0u && !security_service_advance_config_sequence_floor(sequence))

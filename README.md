@@ -7,6 +7,18 @@ industrial OPC UA device with PSRAM and W5500 Ethernet. The reference target is
 
 ## Release Status
 
+The v0.7.2 development build supports optional read-only
+[computed channels](docs/channel_model.md#computed-channels-v072).
+Set `FIRMWARE_ENABLE_COMPUTED_CHANNELS=ON` to install driver 13. The default is OFF.
+Signed profiles that use it require schema 4. Existing profiles keep schemas 1-3.
+The default OTA signing input also has computed channels OFF.
+See the [profile example](docs/examples/computed_channels.json) and
+[T6 build results and open checks](docs/releases/v0.7.2-verification.md).
+See the [numeric kernel](docs/releases/v0.7.2-t1-verification.md),
+[dependency graph](docs/releases/v0.7.2-t2-verification.md),
+[transaction tests](docs/releases/v0.7.2-t4-verification.md) and
+[consumer checks and measurement limits](docs/releases/v0.7.2-t5-verification.md).
+
 The [v0.7.1 development build](docs/releases/v0.7.1-verification.md)
 adds a read-only Modbus TCP client for up to two IPv4 endpoints and
 eight mappings. The industrial pack enables TCP and RTU independently.

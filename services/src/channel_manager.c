@@ -66,6 +66,23 @@ static channel_manager_slot_t *g_slots;
 static channel_manager_slot_t g_host_slots[PLATFORM_CHANNEL_LIMIT];
 #endif
 static size_t g_count;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+#include "computed_runtime.h"
+static computed_bank_t *g_computed;
+
+static void note_publication(unsigned index, const telemetry_channel_runtime_t *runtime)
+{
+    if (!g_computed)
+        return;
+    if (runtime->quality != SERVICE_QUALITY_GOOD)
+        g_computed->losses |= 1u << index;
+    else if (runtime->sample_count != g_slots[index].channel.runtime.sample_count)
+    {
+        g_computed->seen |= 1u << index;
+        g_computed->pending |= 1u << index;
+    }
+}
+#endif
 
 static bool strings_equal(const char *lhs, const char *rhs)
 {
@@ -158,6 +175,10 @@ static void snapshot_from_slot(const channel_manager_slot_t *slot,
 {
     memset(snapshot, 0, sizeof(*snapshot));
     snapshot->channel = slot->channel;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (g_computed && (g_computed->masked & (1u << (slot - g_slots))))
+        snapshot->channel.runtime.quality = SERVICE_QUALITY_BAD;
+#endif
     (void)memcpy(snapshot->id, slot->id, sizeof(snapshot->id));
     (void)memcpy(snapshot->name, slot->name, sizeof(snapshot->name));
     (void)memcpy(snapshot->description, slot->description, sizeof(snapshot->description));
@@ -325,6 +346,9 @@ bool channel_manager_reset(void)
     {
         memset(g_slots, 0, PLATFORM_CHANNEL_LIMIT * sizeof(*g_slots));
         g_count = 0u;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+        g_computed = NULL;
+#endif
     }
     taskEXIT_CRITICAL();
     return may_reset;
@@ -389,6 +413,10 @@ bool channel_manager_register(const telemetry_channel_t *channel,
     if (channel->driver && channel->driver->asynchronous)
         g_slots[free_index].channel.runtime.quality = SERVICE_QUALITY_BAD;
 #endif
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (channel->driver == &computed_driver)
+        g_slots[free_index].channel.runtime.quality = SERVICE_QUALITY_BAD;
+#endif
     g_slots[free_index].generation++;
     if (g_slots[free_index].generation == 0u)
     {
@@ -416,6 +444,10 @@ bool channel_manager_copy_snapshot_by_id(const char *id, telemetry_channel_snaps
     }
     taskENTER_CRITICAL();
     found = find_slot_by_id_locked(id, &index);
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (config_service_transaction_active())
+        found = false;
+#endif
     if (found)
     {
         snapshot_from_slot(&g_slots[index], out_snapshot);
@@ -434,6 +466,10 @@ bool channel_manager_copy_snapshot_by_index(size_t index, telemetry_channel_snap
     }
     taskENTER_CRITICAL();
     found = g_slots[index].in_use;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (config_service_transaction_active())
+        found = false;
+#endif
     if (found)
     {
         snapshot_from_slot(&g_slots[index], out_snapshot);
@@ -457,6 +493,18 @@ bool channel_manager_update_settings(const char *id, const telemetry_channel_set
     /* A changed schedule must go through bank preparation and handover. */
     if (found && g_slots[index].channel.driver && g_slots[index].channel.driver->asynchronous)
         found = false;
+#endif
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (found && g_computed)
+    {
+        /* Only graph vertices require replacement. Preserve unrelated edits. */
+        for (unsigned i = 0; i < g_computed->graph.count; ++i)
+        {
+            const computed_route_t *r = &g_computed->graph.routes[i];
+            if (r->destination == index || (r->leaves & (1u << index)))
+                found = false;
+        }
+    }
 #endif
     if (found)
     {
@@ -516,6 +564,13 @@ channel_manager_write_result_t channel_manager_write_value(const char *id,
     }
 
     taskENTER_CRITICAL();
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (config_service_transaction_active())
+    {
+        taskEXIT_CRITICAL();
+        return CHANNEL_MANAGER_WRITE_RESULT_RESOURCE_FAILURE;
+    }
+#endif
     found = find_slot_by_id_locked(id, &index);
     if (!found)
     {
@@ -531,6 +586,13 @@ channel_manager_write_result_t channel_manager_write_value(const char *id,
     {
         return CHANNEL_MANAGER_WRITE_RESULT_RESOURCE_FAILURE;
     }
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (config_service_transaction_active())
+    {
+        channel_manager_release_driver_operation(&operation);
+        return CHANNEL_MANAGER_WRITE_RESULT_RESOURCE_FAILURE;
+    }
+#endif
     /* The settings/type checks above may have raced a reconfiguration.  Do
      * not invoke a driver with a lease that no longer describes this request. */
     if (!strings_equal(operation.snapshot.channel.metadata.id, id) ||
@@ -641,6 +703,9 @@ bool channel_manager_publish_driver_operation(const channel_manager_driver_opera
         taskEXIT_CRITICAL();
         return false;
     }
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    note_publication(operation->handle.index, &operation->snapshot.channel.runtime);
+#endif
     slot->channel.runtime = operation->snapshot.channel.runtime;
     taskEXIT_CRITICAL();
     return true;
@@ -663,6 +728,10 @@ void channel_manager_release_driver_operation(const channel_manager_driver_opera
 
 static bool matches_poll(const telemetry_channel_t *channel, const void *async_context)
 {
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (channel->driver == &computed_driver)
+        return false;
+#endif
     if (!channel->settings.enabled || !channel->driver || !channel->driver->read)
         return false;
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
@@ -770,3 +839,198 @@ bool channel_manager_poll_all(uint32_t now_ms)
 {
     return channel_manager_poll_all_observed(now_ms, NULL);
 }
+
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+bool channel_manager_activation_sample(size_t index)
+{
+    taskENTER_CRITICAL();
+    const bool good = index < g_count && g_slots[index].channel.runtime.quality == SERVICE_QUALITY_GOOD &&
+        g_slots[index].channel.runtime.source_timestamp_unix_us != TELEMETRY_CHANNEL_SOURCE_TIMESTAMP_INVALID;
+    taskEXIT_CRITICAL();
+    return good;
+}
+
+bool channel_manager_graph_idle(void)
+{
+    bool idle = true;
+    taskENTER_CRITICAL();
+    for (size_t i = 0; i < g_count; ++i)
+        if (g_slots[i].operation_active)
+            idle = false;
+    taskEXIT_CRITICAL();
+    return idle;
+}
+
+void channel_manager_bind_computed(computed_bank_t *bank)
+{
+    taskENTER_CRITICAL();
+    g_computed = bank;
+    if (bank && !bank->started)
+    {
+        for (unsigned i = 0; i < g_count; ++i)
+            if (g_slots[i].channel.runtime.quality == SERVICE_QUALITY_GOOD)
+                bank->seen |= 1u << i;
+        bank->pending |= bank->seen;
+    }
+    taskEXIT_CRITICAL();
+}
+
+static bool current_bank(const computed_bank_t *bank)
+{
+    return bank && bank == g_computed && !config_service_transaction_active() &&
+           bank->revision == config_service_get_acquisition_revision();
+}
+
+static void capture_source(computed_bank_t *bank, unsigned i, uint32_t now)
+{
+    channel_manager_slot_t *slot = &g_slots[i];
+    const telemetry_channel_t *channel = &slot->channel;
+    const telemetry_channel_runtime_t *r = &channel->runtime;
+    computed_frame_t *f = &bank->frame[i];
+    memcpy(&f->bits, &r->value, sizeof(f->bits));
+    f->type = channel->metadata.value_type;
+    f->generation = slot->generation;
+    f->tick = r->last_update_ms;
+    f->count = r->sample_count;
+    f->utc = r->source_timestamp_unix_us;
+    f->quality = r->quality;
+    f->present = (bank->seen & (1u << i)) != 0;
+    f->blocked = false;
+    f->token = 0;
+    if (channel->driver == &computed_driver)
+        return;
+    const uint32_t lifetime = 2u * channel->settings.sample_period_ms;
+    f->expiry = f->tick + lifetime;
+    if (now - f->tick >= lifetime || !channel->settings.enabled)
+        bank->stale |= 1u << i;
+    if (bank->stale & (1u << i))
+        f->quality = SERVICE_QUALITY_BAD;
+}
+
+bool channel_manager_capture_computed(computed_bank_t *bank, uint32_t now)
+{
+    taskENTER_CRITICAL();
+    if (!current_bank(bank))
+    {
+        taskEXIT_CRITICAL();
+        return false;
+    }
+    bank->overrun = false;
+    bank->fresh = bank->captured = bank->pending;
+    bank->lost = bank->captured_losses = bank->losses;
+    bank->pending = bank->losses = 0;
+    bank->stale = bank->expired & ~bank->fresh;
+    if (bank->started && now - bank->last >= 0x80000000u)
+    {
+        bank->stale = (uint16_t)~bank->fresh;
+        bank->lost = UINT16_MAX;
+    }
+    for (unsigned i = 0; i < g_count; ++i)
+        capture_source(bank, i, now);
+    for (unsigned i = 0; i < bank->graph.count; ++i)
+    {
+        const unsigned k = bank->graph.routes[i].destination;
+        channel_manager_slot_t *slot = &g_slots[k];
+        computed_frame_t *f = &bank->frame[k];
+        f->blocked = slot->operation_active;
+        if (!f->blocked)
+        {
+            slot->operation_active = true;
+            if (++slot->operation_token == 0)
+                ++slot->operation_token;
+            f->token = slot->operation_token;
+        }
+    }
+    taskEXIT_CRITICAL();
+    return true;
+}
+
+static bool reservations_valid(const computed_bank_t *bank)
+{
+    if (!current_bank(bank))
+        return false;
+    for (unsigned i = 0; i < g_count; ++i)
+    {
+        const computed_frame_t *f = &bank->frame[i];
+        if (f->generation != g_slots[i].generation ||
+            (f->token && (!g_slots[i].operation_active || f->token != g_slots[i].operation_token)))
+            return false;
+    }
+    return true;
+}
+
+static void publish_node(computed_bank_t *bank, unsigned i)
+{
+    const computed_route_t *r = &bank->graph.routes[i];
+    const unsigned k = r->destination;
+    const computed_frame_t *f = &bank->frame[k];
+    const computed_change_t *c = &bank->changes[i];
+    if (f->blocked)
+    {
+        bank->masked |= 1u << k;
+        bank->nodes[i] = c->state; /* Retain edge events, without advancing the kernel. */
+        return;
+    }
+    bank->masked &= ~(1u << k);
+    bank->nodes[i] = c->state;
+    if (c->insert)
+        bank->ring[r->offset + c->index] = c->insertion;
+    telemetry_channel_runtime_t *runtime = &g_slots[k].channel.runtime;
+    runtime->quality = f->quality;
+    if (c->error)
+        ++runtime->error_count;
+    if (c->publish)
+    {
+        memcpy(&runtime->value.f64, &f->bits, sizeof(double));
+        runtime->sample_count = f->count;
+        runtime->source_timestamp_unix_us = f->utc;
+        runtime->last_update_ms = f->tick;
+    }
+}
+
+bool channel_manager_commit_computed(computed_bank_t *bank, uint32_t now,
+                                     channel_manager_sample_observer_t observer)
+{
+    taskENTER_CRITICAL();
+    const bool reserved = reservations_valid(bank);
+    const bool valid = reserved && !bank->overrun;
+    if (valid)
+    {
+        for (unsigned i = 0; i < bank->graph.count; ++i)
+            publish_node(bank, i);
+        bank->last = now;
+        bank->started = true;
+        bank->expired = bank->stale;
+    }
+    else if (bank == g_computed)
+    {
+        bank->pending |= bank->captured;
+        bank->losses |= bank->captured_losses;
+        for (unsigned i = 0; i < bank->graph.count; ++i)
+        {
+            const computed_route_t *r = &bank->graph.routes[i];
+            bank->masked |= 1u << r->destination;
+            if (reserved && bank->overrun)
+            {
+                bank->nodes[i].scheduled = true;
+                bank->nodes[i].deadline = now + r->period_ms;
+                bank->frame[r->destination].quality = SERVICE_QUALITY_BAD;
+            }
+        }
+    }
+    taskEXIT_CRITICAL();
+    for (unsigned i = 0; i < bank->graph.count; ++i)
+    {
+        const unsigned k = bank->graph.routes[i].destination;
+        const uint32_t token = bank->frame[k].token;
+        if (valid && observer && bank->changes[i].publish &&
+            channel_manager_copy_snapshot_by_index(k, &bank->observer))
+            observer(k, &bank->observer.channel);
+        taskENTER_CRITICAL();
+        if (token && g_slots[k].operation_token == token)
+            g_slots[k].operation_active = false;
+        taskEXIT_CRITICAL();
+    }
+    return valid;
+}
+#endif

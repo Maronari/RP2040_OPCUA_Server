@@ -57,6 +57,10 @@ if(NOT W5X00_DIAGNOSTIC_NO_OPCUA)
             )
 endif()
 
+if(FIRMWARE_ENABLE_COMPUTED_CHANNELS)
+    list(APPEND FIRMWARE_SERVICES_SOURCES src/computed_graph.c src/computed_runtime.c src/computed_profile.c)
+endif()
+
 add_library(FIRMWARE_SERVICES STATIC
         ${FIRMWARE_SERVICES_SOURCES}
         )
@@ -76,6 +80,10 @@ target_include_directories(FIRMWARE_SERVICES PRIVATE
         )
 
 ota_layout_apply_to_target(FIRMWARE_SERVICES)
+
+if(FIRMWARE_ENABLE_COMPUTED_CHANNELS)
+    target_compile_definitions(FIRMWARE_SERVICES PUBLIC FIRMWARE_ENABLE_COMPUTED_CHANNELS=1)
+endif()
 
 if(FIRMWARE_ENABLE_MODBUS_RTU OR FIRMWARE_ENABLE_MODBUS_TCP)
     target_compile_definitions(FIRMWARE_SERVICES PRIVATE CONFIG_RTU_HW_REVISION="${PROFILE_HARDWARE_ID}")

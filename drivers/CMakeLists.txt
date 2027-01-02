@@ -13,6 +13,10 @@ option(FIRMWARE_ENABLE_NATIVE_TPS3851_WATCHDOG_DRIVER "Build the TPS3851 externa
 option(FIRMWARE_ENABLE_NATIVE_BOARD_DIAGNOSTICS_SERVICE "Build the board-level diagnostics collection service (requires FIRMWARE_ENABLE_NATIVE_IPS2050_DRIVER; pre-hardware: compile/mock validated only)" ON)
 
 set(FIRMWARE_NATIVE_CHANNEL_DRIVER_SOURCES)
+if(FIRMWARE_ENABLE_COMPUTED_CHANNELS)
+    list(APPEND FIRMWARE_NATIVE_CHANNEL_DRIVER_SOURCES src/computed_channel.c src/computed_driver.c)
+    set_source_files_properties(src/computed_channel.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
 if(FIRMWARE_ENABLE_NATIVE_BOARD_DIAGNOSTICS_SERVICE)
     list(APPEND FIRMWARE_NATIVE_CHANNEL_DRIVER_SOURCES src/board_fault_inputs.c)
 endif()

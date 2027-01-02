@@ -13,6 +13,7 @@
  * Prints: validate=<RESULT> seq=<n> commit=<n|-> floor=<n> saved=<0|1> uri=<running uri>
  */
 #include <stdio.h>
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -61,8 +62,71 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
     g_saved = true;
     return true;
 }
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+#include "computed_profile.h"
+#include "services/telemetry_driver.h"
+static computed_table_t test_table;
+const telemetry_driver_vtbl_t computed_driver = {0};
+static unsigned remaining, outstanding;
+void *psram_calloc(size_t count, size_t size)
+{
+    if (remaining && !--remaining)
+        return NULL;
+    void *p = calloc(count, size);
+    if (p) ++outstanding;
+    return p;
+}
+void psram_free(void *memory)
+{
+    assert(memory && outstanding);
+    --outstanding;
+    free(memory);
+}
+const computed_table_t *config_service_definitions(const device_profile_config_t *p)
+{
+    return computed_profile_uses(p, COMPUTED_DRIVER_ID) ? &test_table : NULL;
+}
+uint32_t config_service_computed_identity(const device_profile_config_t *profile, unsigned slot,
+                                         const computed_record_t *record, const uint32_t inputs[2])
+{
+    (void)profile; (void)record; (void)inputs;
+    return slot + 1;
+}
+bool config_service_apply_computed(const device_profile_config_t *p, const computed_table_t *table,
+                                    uint32_t sequence, bool (*advance)(uint32_t))
+{
+    uint8_t bytes[COMPUTED_WIRE_BYTES];
+    device_profile_config_t decoded;
+    computed_table_t records;
+    assert(computed_profile_encode(p, table, bytes, sizeof(bytes)));
+    assert(computed_profile_decode(bytes, sizeof(bytes), &decoded, &records));
+    assert(!memcmp(p, &decoded, sizeof(decoded)) && !memcmp(table, &records, sizeof(records)));
+#if !FIRMWARE_ENABLE_MODBUS_RTU
+    bytes[5616] = 1;
+    assert(!computed_profile_decode(bytes, sizeof(bytes), &decoded, &records));
+    bytes[5616] = 0;
+#endif
+#if !FIRMWARE_ENABLE_MODBUS_TCP
+    bytes[5767] = 1;
+    assert(!computed_profile_decode(bytes, sizeof(bytes), &decoded, &records));
+#endif
+    if (!advance(sequence) || !config_service_replace_and_save(p, true))
+        return false;
+    test_table = *table;
+    return true;
+}
+#endif
 void *pvPortMalloc(size_t size) { return malloc(size); }
 void vPortFree(void *pointer) { free(pointer); }
+
+#include "drivers/native_channel_driver.h"
+bool native_internal_temperature_source_is_valid(uint8_t index, uint8_t flags) { return !index && !flags; }
+telemetry_driver_result_t native_internal_temperature_start(telemetry_channel_t *c) { (void)c; abort(); }
+telemetry_driver_result_t native_internal_temperature_stop(telemetry_channel_t *c) { (void)c; abort(); }
+telemetry_driver_result_t native_internal_temperature_read(telemetry_channel_t *c, uint32_t now)
+{
+    (void)c; (void)now; abort();
+}
 
 /* Real RTU catalog, no physical bus during package validation. */
 #include "drivers/modbus_rtu_channel_driver.h"
@@ -237,6 +301,10 @@ int main(int argc, char **argv)
         if (config_import_service_write_chunk(package + offset, chunk) != CONFIG_IMPORT_RESULT_OK) return 7;
     }
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    const char *fault = getenv("TEST_PACKAGE_FAIL_NTH");
+    remaining = fault ? (unsigned)strtoul(fault, NULL, 10) : 0;
+#endif
     memset(&candidate, 0, sizeof(candidate));
     validate_result = config_package_service_validate_imported(&report, &candidate, &sequence);
     if (report.result != validate_result || report.valid != (validate_result == CONFIG_VALIDATE_RESULT_OK))
@@ -289,6 +357,9 @@ int main(int argc, char **argv)
         printf(" commit=-");
     }
     printf(" floor=%lu saved=%d uri=%s\n", (unsigned long)g_floor, g_saved ? 1 : 0, g_running.product_instance_uri);
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    assert(!remaining && !outstanding);
+#endif
     free(key);
     free(package);
     return 0;

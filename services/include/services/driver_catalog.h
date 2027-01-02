@@ -31,7 +31,8 @@ typedef enum
     CONFIG_CHANNEL_DRIVER_UIC = 9,
     CONFIG_CHANNEL_DRIVER_SYNTHETIC = 10,
     CONFIG_CHANNEL_DRIVER_MODBUS_RTU = 11,
-    CONFIG_CHANNEL_DRIVER_MODBUS_TCP = 12
+    CONFIG_CHANNEL_DRIVER_MODBUS_TCP = 12,
+    CONFIG_CHANNEL_DRIVER_COMPUTED = 13
 } config_channel_driver_id_t;
 
 /** @brief Bitmask helper: the single bit representing a telemetry_channel_value_type_t in a driver_catalog_entry_t::supported_value_types mask. */

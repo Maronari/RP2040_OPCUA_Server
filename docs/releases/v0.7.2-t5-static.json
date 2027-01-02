@@ -1,0 +1,685 @@
+{
+  "kind": "Local static main images",
+  "units": "bytes",
+  "compiler": "arm-none-eabi-gcc 16.2.0",
+  "builds": [
+    {
+      "directory": "build-t6-ota",
+      "options": {
+        "COMPUTED_CHANNELS": "OFF",
+        "MODBUS_RTU": "OFF",
+        "MODBUS_TCP": "OFF"
+      },
+      "provenance": {
+        "benchmarkProfile": "off",
+        "benchmarkProfileId": null,
+        "boardRevision": "waveshare_core2350b_16mb_psram8mb",
+        "buildFlags": {
+          "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+          "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+          "CMAKE_EXE_LINKER_FLAGS": "",
+          "FIRMWARE_BENCHMARK_CHANNELS": "1",
+          "FIRMWARE_BENCHMARK_CLIENTS": "1",
+          "FIRMWARE_BENCHMARK_EVENTS": "ON",
+          "FIRMWARE_BENCHMARK_HISTORY": "ON",
+          "FIRMWARE_BENCHMARK_PROFILE": "off",
+          "FIRMWARE_BENCHMARK_RATE_HZ": "1",
+          "FIRMWARE_BENCHMARK_SECURITY": "basic256sha256-signandencrypt",
+          "FIRMWARE_DRIVER_PACK": "base",
+          "OTA_BUILD_BOOTLOADER": "ON",
+          "OTA_ROM_PRIMARY_APP": "ON",
+          "PICO_BOARD": "waveshare_core2350b_16mb_psram8mb",
+          "WIZNET_CHIP": "W5500"
+        },
+        "buildType": "Debug",
+        "driverPack": "base",
+        "firmwareVersion": "0.7.2",
+        "gitCommit": "0e2ebdd1d4d92dc3a9baf42a7a7f3464a5479c73",
+        "gitDirty": true,
+        "namespaceZero": "full",
+        "profileId": "static-base-waveshare_core2350b_16mb_psram8mb-debug",
+        "profileSchemaVersion": 1,
+        "securityMode": "SignAndEncrypt",
+        "securityPolicy": "Basic256Sha256",
+        "toolchain": "C:/msys64/ucrt64/bin/arm-none-eabi-gcc.exe"
+      },
+      "artifacts": {
+        "bin": {
+          "name": "device_profile_basic.bin",
+          "sha256": "9c5625e0cf8c9e80cd3e6d3a9667c68fe8cbd1ccf2834d0b20a247e856f70ae2",
+          "sizeBytes": 3610200
+        },
+        "elf": {
+          "name": "device_profile_basic.elf",
+          "sha256": "da5e54b9aa47f573c109519d56f83546767bcd8cb174e9a85717028aca3a47eb",
+          "sizeBytes": 19782720
+        },
+        "map": {
+          "name": "device_profile_basic.elf.map",
+          "sha256": "4831fa4bcbed56a21a7f18544bf7dbeabfa7cb7dbf9051a65f463ef10f7b568c",
+          "sizeBytes": 4838676
+        },
+        "uf2": {
+          "name": "device_profile_basic.uf2",
+          "sha256": "afe83923568ca566bc6c9829a7cf150008439f0a28051bd6d91c3f598c1c7114",
+          "sizeBytes": 7221248
+        }
+      },
+      "totals": {
+        "BinFileBytes": 3610200,
+        "ElfFileBytes": 19782720,
+        "ExternalFlashLoadBytes": 3610200,
+        "PsramStaticBytes": 0,
+        "SramBssBytes": 433208,
+        "SramDataBytes": 89036,
+        "SramReservedHeapBytes": 368640,
+        "SramReservedTaskStackBytes": null,
+        "SramStaticTotalBytes": 530084,
+        "Uf2FileBytes": 7221248
+      },
+      "textBytes": 3261424
+    },
+    {
+      "directory": "build",
+      "options": {
+        "COMPUTED_CHANNELS": "ON",
+        "MODBUS_RTU": "OFF",
+        "MODBUS_TCP": "OFF"
+      },
+      "provenance": {
+        "benchmarkProfile": "off",
+        "benchmarkProfileId": null,
+        "boardRevision": "waveshare_core2350b_16mb_psram8mb",
+        "buildFlags": {
+          "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+          "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+          "CMAKE_EXE_LINKER_FLAGS": "",
+          "FIRMWARE_BENCHMARK_CHANNELS": "1",
+          "FIRMWARE_BENCHMARK_CLIENTS": "1",
+          "FIRMWARE_BENCHMARK_EVENTS": "ON",
+          "FIRMWARE_BENCHMARK_HISTORY": "ON",
+          "FIRMWARE_BENCHMARK_PROFILE": "off",
+          "FIRMWARE_BENCHMARK_RATE_HZ": "1",
+          "FIRMWARE_BENCHMARK_SECURITY": "basic256sha256-signandencrypt",
+          "FIRMWARE_DRIVER_PACK": "base",
+          "OTA_BUILD_BOOTLOADER": "OFF",
+          "OTA_ROM_PRIMARY_APP": "ON",
+          "PICO_BOARD": "waveshare_core2350b_16mb_psram8mb",
+          "WIZNET_CHIP": "W5500"
+        },
+        "buildType": "Debug",
+        "driverPack": "base",
+        "firmwareVersion": "0.7.2",
+        "gitCommit": "0e2ebdd1d4d92dc3a9baf42a7a7f3464a5479c73",
+        "gitDirty": true,
+        "namespaceZero": "full",
+        "profileId": "static-base-waveshare_core2350b_16mb_psram8mb-debug",
+        "profileSchemaVersion": 1,
+        "securityMode": "SignAndEncrypt",
+        "securityPolicy": "Basic256Sha256",
+        "toolchain": "C:/msys64/ucrt64/bin/arm-none-eabi-gcc.exe"
+      },
+      "artifacts": {
+        "bin": {
+          "name": "device_profile_basic.bin",
+          "sha256": "2abe9fc78226e026a160f4be2c6972074ce462c78ee8a3506a7ae1790dd55fd3",
+          "sizeBytes": 3626456
+        },
+        "elf": {
+          "name": "device_profile_basic.elf",
+          "sha256": "6193db5a24c065c2c1dbee88b7bcc262b7bd282d01cdb39572fec152efa71ad8",
+          "sizeBytes": 9647084
+        },
+        "map": {
+          "name": "device_profile_basic.elf.map",
+          "sha256": "1ccf428f76b0ee5d2741a95122e69fd13a7daf7bdb04f44b3c4073f6bb095ab8",
+          "sizeBytes": 4863446
+        },
+        "uf2": {
+          "name": "device_profile_basic.uf2",
+          "sha256": "585bc3d066147257a9d546f2c2066cf76742e90bd15774af1fc0abe071a0bfa7",
+          "sizeBytes": 7253504
+        }
+      },
+      "totals": {
+        "BinFileBytes": 3626456,
+        "ElfFileBytes": 9647084,
+        "ExternalFlashLoadBytes": 3626456,
+        "PsramStaticBytes": 0,
+        "SramBssBytes": 433220,
+        "SramDataBytes": 89036,
+        "SramReservedHeapBytes": 368640,
+        "SramReservedTaskStackBytes": null,
+        "SramStaticTotalBytes": 530096,
+        "Uf2FileBytes": 7253504
+      },
+      "textBytes": 3276552
+    },
+    {
+      "directory": "build-t1-ON-ON",
+      "options": {
+        "COMPUTED_CHANNELS": "OFF",
+        "MODBUS_RTU": "ON",
+        "MODBUS_TCP": "ON"
+      },
+      "provenance": {
+        "benchmarkProfile": "off",
+        "benchmarkProfileId": null,
+        "boardRevision": "rp2350_industrial_mvp_v1",
+        "buildFlags": {
+          "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+          "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+          "CMAKE_EXE_LINKER_FLAGS": "",
+          "FIRMWARE_BENCHMARK_CHANNELS": "1",
+          "FIRMWARE_BENCHMARK_CLIENTS": "1",
+          "FIRMWARE_BENCHMARK_EVENTS": "ON",
+          "FIRMWARE_BENCHMARK_HISTORY": "ON",
+          "FIRMWARE_BENCHMARK_PROFILE": "off",
+          "FIRMWARE_BENCHMARK_RATE_HZ": "1",
+          "FIRMWARE_BENCHMARK_SECURITY": "basic256sha256-signandencrypt",
+          "FIRMWARE_DRIVER_PACK": "industrial",
+          "OTA_BUILD_BOOTLOADER": "OFF",
+          "PICO_BOARD": "rp2350_industrial_mvp_v1",
+          "WIZNET_CHIP": "W5500"
+        },
+        "buildType": "Debug",
+        "driverPack": "industrial",
+        "firmwareVersion": "0.7.2",
+        "gitCommit": "0e2ebdd1d4d92dc3a9baf42a7a7f3464a5479c73",
+        "gitDirty": true,
+        "namespaceZero": "full",
+        "profileId": "static-industrial-rp2350_industrial_mvp_v1-debug",
+        "profileSchemaVersion": 1,
+        "securityMode": "SignAndEncrypt",
+        "securityPolicy": "Basic256Sha256",
+        "toolchain": "C:/msys64/ucrt64/bin/arm-none-eabi-gcc.exe"
+      },
+      "artifacts": {
+        "bin": {
+          "name": "device_profile_basic.bin",
+          "sha256": "b999cd170a2b765969ec86f1c4d8799da14463a58a1857aabfdf46cbb0b46c1f",
+          "sizeBytes": 3649784
+        },
+        "elf": {
+          "name": "device_profile_basic.elf",
+          "sha256": "83efcf85df73ed586bb9ade8d27819d035fd7ec348e19e6b2fa2a5799b33f5fd",
+          "sizeBytes": 9769240
+        },
+        "map": {
+          "name": "device_profile_basic.elf.map",
+          "sha256": "bb3d2fa5c8d4c79c026335ab4cb039ea8795760000c1b2c0b2c2df4275ec48e5",
+          "sizeBytes": 4922401
+        },
+        "uf2": {
+          "name": "device_profile_basic.uf2",
+          "sha256": "5cc04663eae5e6bb6210fafa7f252e64d68e25ddb61f301dde564e5530a21a1a",
+          "sizeBytes": 7299584
+        }
+      },
+      "totals": {
+        "BinFileBytes": 3649784,
+        "ElfFileBytes": 9769240,
+        "ExternalFlashLoadBytes": 3649784,
+        "PsramStaticBytes": 0,
+        "SramBssBytes": 433968,
+        "SramDataBytes": 89268,
+        "SramReservedHeapBytes": 368640,
+        "SramReservedTaskStackBytes": null,
+        "SramStaticTotalBytes": 531076,
+        "Uf2FileBytes": 7299584
+      },
+      "textBytes": 3292328
+    },
+    {
+      "directory": "build-t7-industrial",
+      "options": {
+        "COMPUTED_CHANNELS": "ON",
+        "MODBUS_RTU": "ON",
+        "MODBUS_TCP": "ON"
+      },
+      "provenance": {
+        "benchmarkProfile": "off",
+        "benchmarkProfileId": null,
+        "boardRevision": "rp2350_industrial_mvp_v1",
+        "buildFlags": {
+          "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+          "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+          "CMAKE_EXE_LINKER_FLAGS": "",
+          "FIRMWARE_BENCHMARK_CHANNELS": "1",
+          "FIRMWARE_BENCHMARK_CLIENTS": "1",
+          "FIRMWARE_BENCHMARK_EVENTS": "ON",
+          "FIRMWARE_BENCHMARK_HISTORY": "ON",
+          "FIRMWARE_BENCHMARK_PROFILE": "off",
+          "FIRMWARE_BENCHMARK_RATE_HZ": "1",
+          "FIRMWARE_BENCHMARK_SECURITY": "basic256sha256-signandencrypt",
+          "FIRMWARE_DRIVER_PACK": "industrial",
+          "OTA_BUILD_BOOTLOADER": "ON",
+          "OTA_ROM_PRIMARY_APP": "ON",
+          "PICO_BOARD": "rp2350_industrial_mvp_v1",
+          "WIZNET_CHIP": "W5500"
+        },
+        "buildType": "Debug",
+        "driverPack": "industrial",
+        "firmwareVersion": "0.7.2",
+        "gitCommit": "0e2ebdd1d4d92dc3a9baf42a7a7f3464a5479c73",
+        "gitDirty": true,
+        "namespaceZero": "full",
+        "profileId": "static-industrial-rp2350_industrial_mvp_v1-debug",
+        "profileSchemaVersion": 1,
+        "securityMode": "SignAndEncrypt",
+        "securityPolicy": "Basic256Sha256",
+        "toolchain": "C:/msys64/ucrt64/bin/arm-none-eabi-gcc.exe"
+      },
+      "artifacts": {
+        "bin": {
+          "name": "device_profile_basic.bin",
+          "sha256": "0271a30964184eb0feb67784f79575d643a2e8c10c8329aa2486cc9e5bbca0e6",
+          "sizeBytes": 3665424
+        },
+        "elf": {
+          "name": "device_profile_basic.elf",
+          "sha256": "215e0db34742f7024a8f10fa71744cd5ce190089f79024dbdede794f23d65bac",
+          "sizeBytes": 9828524
+        },
+        "map": {
+          "name": "device_profile_basic.elf.map",
+          "sha256": "5b0a88ec48ca7f929cd8e041c83cd3d7ed6092c772040460e66a08937b021327",
+          "sizeBytes": 4945434
+        },
+        "uf2": {
+          "name": "device_profile_basic.uf2",
+          "sha256": "1158933530f3d4e3f9f14e13f559864fc4e5a79c4a2a9113e3288162beae39d4",
+          "sizeBytes": 7331328
+        }
+      },
+      "totals": {
+        "BinFileBytes": 3665424,
+        "ElfFileBytes": 9828524,
+        "ExternalFlashLoadBytes": 3665424,
+        "PsramStaticBytes": 0,
+        "SramBssBytes": 433972,
+        "SramDataBytes": 89268,
+        "SramReservedHeapBytes": 368640,
+        "SramReservedTaskStackBytes": null,
+        "SramStaticTotalBytes": 531080,
+        "Uf2FileBytes": 7331328
+      },
+      "textBytes": 3306840
+    },
+    {
+      "directory": "build-t1-OFF-OFF",
+      "options": {
+        "COMPUTED_CHANNELS": "ON",
+        "MODBUS_RTU": "OFF",
+        "MODBUS_TCP": "OFF"
+      },
+      "provenance": {
+        "benchmarkProfile": "off",
+        "benchmarkProfileId": null,
+        "boardRevision": "rp2350_industrial_mvp_v1",
+        "buildFlags": {
+          "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+          "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+          "CMAKE_EXE_LINKER_FLAGS": "",
+          "FIRMWARE_BENCHMARK_CHANNELS": "1",
+          "FIRMWARE_BENCHMARK_CLIENTS": "1",
+          "FIRMWARE_BENCHMARK_EVENTS": "ON",
+          "FIRMWARE_BENCHMARK_HISTORY": "ON",
+          "FIRMWARE_BENCHMARK_PROFILE": "off",
+          "FIRMWARE_BENCHMARK_RATE_HZ": "1",
+          "FIRMWARE_BENCHMARK_SECURITY": "basic256sha256-signandencrypt",
+          "FIRMWARE_DRIVER_PACK": "industrial",
+          "OTA_BUILD_BOOTLOADER": "ON",
+          "PICO_BOARD": "rp2350_industrial_mvp_v1",
+          "WIZNET_CHIP": "W5500"
+        },
+        "buildType": "Debug",
+        "driverPack": "industrial",
+        "firmwareVersion": "0.7.2",
+        "gitCommit": "0e2ebdd1d4d92dc3a9baf42a7a7f3464a5479c73",
+        "gitDirty": true,
+        "namespaceZero": "full",
+        "profileId": "static-industrial-rp2350_industrial_mvp_v1-debug",
+        "profileSchemaVersion": 1,
+        "securityMode": "SignAndEncrypt",
+        "securityPolicy": "Basic256Sha256",
+        "toolchain": "C:/msys64/ucrt64/bin/arm-none-eabi-gcc.exe"
+      },
+      "artifacts": {
+        "bin": {
+          "name": "device_profile_basic.bin",
+          "sha256": "618fd1090924c28b091677cd35ce5d486ea68b92e82c7828c3f6b187b75cc49b",
+          "sizeBytes": 3640968
+        },
+        "elf": {
+          "name": "device_profile_basic.elf",
+          "sha256": "150cb1ba480f4b909f85a4731625e51dce367dea11308a4fd95a68885e95cb69",
+          "sizeBytes": 9715096
+        },
+        "map": {
+          "name": "device_profile_basic.elf.map",
+          "sha256": "1f1d18ab3864ea7d86d5ac222277e94d5126a398dc123d4ced5e39e51dfafef0",
+          "sizeBytes": 4906781
+        },
+        "uf2": {
+          "name": "device_profile_basic.uf2",
+          "sha256": "83ddfa87973573cc014bd1413355a4cc3ae71224046caff777a75a60301826aa",
+          "sizeBytes": 7282176
+        }
+      },
+      "totals": {
+        "BinFileBytes": 3640968,
+        "ElfFileBytes": 9715096,
+        "ExternalFlashLoadBytes": 3640968,
+        "PsramStaticBytes": 0,
+        "SramBssBytes": 433396,
+        "SramDataBytes": 89116,
+        "SramReservedHeapBytes": 368640,
+        "SramReservedTaskStackBytes": null,
+        "SramStaticTotalBytes": 530352,
+        "Uf2FileBytes": 7282176
+      },
+      "textBytes": 3284424
+    },
+    {
+      "directory": "build-t1-ON-OFF",
+      "options": {
+        "COMPUTED_CHANNELS": "ON",
+        "MODBUS_RTU": "ON",
+        "MODBUS_TCP": "OFF"
+      },
+      "provenance": {
+        "benchmarkProfile": "off",
+        "benchmarkProfileId": null,
+        "boardRevision": "rp2350_industrial_mvp_v1",
+        "buildFlags": {
+          "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+          "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+          "CMAKE_EXE_LINKER_FLAGS": "",
+          "FIRMWARE_BENCHMARK_CHANNELS": "1",
+          "FIRMWARE_BENCHMARK_CLIENTS": "1",
+          "FIRMWARE_BENCHMARK_EVENTS": "ON",
+          "FIRMWARE_BENCHMARK_HISTORY": "ON",
+          "FIRMWARE_BENCHMARK_PROFILE": "off",
+          "FIRMWARE_BENCHMARK_RATE_HZ": "1",
+          "FIRMWARE_BENCHMARK_SECURITY": "basic256sha256-signandencrypt",
+          "FIRMWARE_DRIVER_PACK": "industrial",
+          "OTA_BUILD_BOOTLOADER": "ON",
+          "PICO_BOARD": "rp2350_industrial_mvp_v1",
+          "WIZNET_CHIP": "W5500"
+        },
+        "buildType": "Debug",
+        "driverPack": "industrial",
+        "firmwareVersion": "0.7.2",
+        "gitCommit": "0e2ebdd1d4d92dc3a9baf42a7a7f3464a5479c73",
+        "gitDirty": true,
+        "namespaceZero": "full",
+        "profileId": "static-industrial-rp2350_industrial_mvp_v1-debug",
+        "profileSchemaVersion": 1,
+        "securityMode": "SignAndEncrypt",
+        "securityPolicy": "Basic256Sha256",
+        "toolchain": "C:/msys64/ucrt64/bin/arm-none-eabi-gcc.exe"
+      },
+      "artifacts": {
+        "bin": {
+          "name": "device_profile_basic.bin",
+          "sha256": "34ba27ba3a51372cde4637f1b414094e0da602f247e3c3486c44727ed71c3068",
+          "sizeBytes": 3654656
+        },
+        "elf": {
+          "name": "device_profile_basic.elf",
+          "sha256": "942d48806a6957a608c27435a5a97213f900c1de60a945bede4a35d5cc5d3571",
+          "sizeBytes": 9781724
+        },
+        "map": {
+          "name": "device_profile_basic.elf.map",
+          "sha256": "5226fa82974084ea2872f1561f938fe84680e4e885bc8613ad874a4146a506c1",
+          "sizeBytes": 4926206
+        },
+        "uf2": {
+          "name": "device_profile_basic.uf2",
+          "sha256": "de68fc75690075a97272957392f41097249f08ede598ac546037d526819dce3d",
+          "sizeBytes": 7309312
+        }
+      },
+      "totals": {
+        "BinFileBytes": 3654656,
+        "ElfFileBytes": 9781724,
+        "ExternalFlashLoadBytes": 3654656,
+        "PsramStaticBytes": 0,
+        "SramBssBytes": 433416,
+        "SramDataBytes": 89188,
+        "SramReservedHeapBytes": 368640,
+        "SramReservedTaskStackBytes": null,
+        "SramStaticTotalBytes": 530444,
+        "Uf2FileBytes": 7309312
+      },
+      "textBytes": 3296976
+    },
+    {
+      "directory": "build-t1-OFF-ON",
+      "options": {
+        "COMPUTED_CHANNELS": "ON",
+        "MODBUS_RTU": "OFF",
+        "MODBUS_TCP": "ON"
+      },
+      "provenance": {
+        "benchmarkProfile": "off",
+        "benchmarkProfileId": null,
+        "boardRevision": "rp2350_industrial_mvp_v1",
+        "buildFlags": {
+          "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+          "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+          "CMAKE_EXE_LINKER_FLAGS": "",
+          "FIRMWARE_BENCHMARK_CHANNELS": "1",
+          "FIRMWARE_BENCHMARK_CLIENTS": "1",
+          "FIRMWARE_BENCHMARK_EVENTS": "ON",
+          "FIRMWARE_BENCHMARK_HISTORY": "ON",
+          "FIRMWARE_BENCHMARK_PROFILE": "off",
+          "FIRMWARE_BENCHMARK_RATE_HZ": "1",
+          "FIRMWARE_BENCHMARK_SECURITY": "basic256sha256-signandencrypt",
+          "FIRMWARE_DRIVER_PACK": "industrial",
+          "OTA_BUILD_BOOTLOADER": "OFF",
+          "PICO_BOARD": "rp2350_industrial_mvp_v1",
+          "WIZNET_CHIP": "W5500"
+        },
+        "buildType": "Debug",
+        "driverPack": "industrial",
+        "firmwareVersion": "0.7.2",
+        "gitCommit": "0e2ebdd1d4d92dc3a9baf42a7a7f3464a5479c73",
+        "gitDirty": true,
+        "namespaceZero": "full",
+        "profileId": "static-industrial-rp2350_industrial_mvp_v1-debug",
+        "profileSchemaVersion": 1,
+        "securityMode": "SignAndEncrypt",
+        "securityPolicy": "Basic256Sha256",
+        "toolchain": "C:/msys64/ucrt64/bin/arm-none-eabi-gcc.exe"
+      },
+      "artifacts": {
+        "bin": {
+          "name": "device_profile_basic.bin",
+          "sha256": "f75cab543f7fe93064dc9a9fc4d9b38402c57f7996e0b7fd4bbb27199f0d6115",
+          "sizeBytes": 3654032
+        },
+        "elf": {
+          "name": "device_profile_basic.elf",
+          "sha256": "9a501ff5b1e566dd638b8d571a4488f238b8282b0563691d5f3c54f8cdc37f5f",
+          "sizeBytes": 9785496
+        },
+        "map": {
+          "name": "device_profile_basic.elf.map",
+          "sha256": "ee4e13932215048754b56532aee9e383dd5a1c7ace7d09297f256efcae655b4d",
+          "sizeBytes": 4930137
+        },
+        "uf2": {
+          "name": "device_profile_basic.uf2",
+          "sha256": "c9b0ba4cd72b9bb5e39820247a7dd0b5f648b6981a20c12aeeeae12e03b2512a",
+          "sizeBytes": 7308288
+        }
+      },
+      "totals": {
+        "BinFileBytes": 3654032,
+        "ElfFileBytes": 9785496,
+        "ExternalFlashLoadBytes": 3654032,
+        "PsramStaticBytes": 0,
+        "SramBssBytes": 433952,
+        "SramDataBytes": 89268,
+        "SramReservedHeapBytes": 368640,
+        "SramReservedTaskStackBytes": null,
+        "SramStaticTotalBytes": 531060,
+        "Uf2FileBytes": 7308288
+      },
+      "textBytes": 3296224
+    },
+    {
+      "directory": "build-71-release",
+      "options": {
+        "COMPUTED_CHANNELS": "ON",
+        "MODBUS_RTU": "OFF",
+        "MODBUS_TCP": "OFF"
+      },
+      "provenance": {
+        "benchmarkProfile": "off",
+        "benchmarkProfileId": null,
+        "boardRevision": "waveshare_core2350b_16mb_psram8mb",
+        "buildFlags": {
+          "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+          "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+          "CMAKE_EXE_LINKER_FLAGS": "",
+          "FIRMWARE_BENCHMARK_CHANNELS": "1",
+          "FIRMWARE_BENCHMARK_CLIENTS": "1",
+          "FIRMWARE_BENCHMARK_EVENTS": "ON",
+          "FIRMWARE_BENCHMARK_HISTORY": "ON",
+          "FIRMWARE_BENCHMARK_PROFILE": "off",
+          "FIRMWARE_BENCHMARK_RATE_HZ": "1",
+          "FIRMWARE_BENCHMARK_SECURITY": "basic256sha256-signandencrypt",
+          "FIRMWARE_DRIVER_PACK": "base",
+          "OTA_BUILD_BOOTLOADER": "ON",
+          "PICO_BOARD": "waveshare_core2350b_16mb_psram8mb",
+          "WIZNET_CHIP": "W5500"
+        },
+        "buildType": "Release",
+        "driverPack": "base",
+        "firmwareVersion": "0.7.2",
+        "gitCommit": "0e2ebdd1d4d92dc3a9baf42a7a7f3464a5479c73",
+        "gitDirty": true,
+        "namespaceZero": "full",
+        "profileId": "static-base-waveshare_core2350b_16mb_psram8mb-release",
+        "profileSchemaVersion": 1,
+        "securityMode": "SignAndEncrypt",
+        "securityPolicy": "Basic256Sha256",
+        "toolchain": "C:/msys64/ucrt64/bin/arm-none-eabi-gcc.exe"
+      },
+      "artifacts": {
+        "bin": {
+          "name": "device_profile_basic.bin",
+          "sha256": "d0f514af7eb7b6624d1da853aada77f1fe1912660b95a9348f31dddb7097b768",
+          "sizeBytes": 3123072
+        },
+        "elf": {
+          "name": "device_profile_basic.elf",
+          "sha256": "37f9feca139451e5fdd21fb74992282f6ce6ed0d0e638f86bf61866d6bdc78b1",
+          "sizeBytes": 9155612
+        },
+        "map": {
+          "name": "device_profile_basic.elf.map",
+          "sha256": "b80026a1d93ac7f595d46d95b753413d9d9c057bc6a6595f1ad33bbc9699d170",
+          "sizeBytes": 3912920
+        },
+        "uf2": {
+          "name": "device_profile_basic.uf2",
+          "sha256": "91a3d316635ef426eda2931845b28327fc4ba598421550ab58d06c11b9284649",
+          "sizeBytes": 6246912
+        }
+      },
+      "totals": {
+        "BinFileBytes": 3123072,
+        "ElfFileBytes": 9155612,
+        "ExternalFlashLoadBytes": 3123072,
+        "PsramStaticBytes": 0,
+        "SramBssBytes": 433152,
+        "SramDataBytes": 88028,
+        "SramReservedHeapBytes": 368640,
+        "SramReservedTaskStackBytes": null,
+        "SramStaticTotalBytes": 529020,
+        "Uf2FileBytes": 6246912
+      },
+      "textBytes": 2797376
+    },
+    {
+      "directory": "build-71-industrial",
+      "options": {
+        "COMPUTED_CHANNELS": "ON",
+        "MODBUS_RTU": "ON",
+        "MODBUS_TCP": "ON"
+      },
+      "provenance": {
+        "benchmarkProfile": "off",
+        "benchmarkProfileId": null,
+        "boardRevision": "rp2350_industrial_mvp_v1",
+        "buildFlags": {
+          "CMAKE_C_FLAGS": "-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse",
+          "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+          "CMAKE_EXE_LINKER_FLAGS": "",
+          "FIRMWARE_BENCHMARK_CHANNELS": "1",
+          "FIRMWARE_BENCHMARK_CLIENTS": "1",
+          "FIRMWARE_BENCHMARK_EVENTS": "ON",
+          "FIRMWARE_BENCHMARK_HISTORY": "ON",
+          "FIRMWARE_BENCHMARK_PROFILE": "off",
+          "FIRMWARE_BENCHMARK_RATE_HZ": "1",
+          "FIRMWARE_BENCHMARK_SECURITY": "basic256sha256-signandencrypt",
+          "FIRMWARE_DRIVER_PACK": "industrial",
+          "OTA_BUILD_BOOTLOADER": "ON",
+          "PICO_BOARD": "rp2350_industrial_mvp_v1",
+          "WIZNET_CHIP": "W5500"
+        },
+        "buildType": "Release",
+        "driverPack": "industrial",
+        "firmwareVersion": "0.7.2",
+        "gitCommit": "0e2ebdd1d4d92dc3a9baf42a7a7f3464a5479c73",
+        "gitDirty": true,
+        "namespaceZero": "full",
+        "profileId": "static-industrial-rp2350_industrial_mvp_v1-release",
+        "profileSchemaVersion": 1,
+        "securityMode": "SignAndEncrypt",
+        "securityPolicy": "Basic256Sha256",
+        "toolchain": "C:/msys64/ucrt64/bin/arm-none-eabi-gcc.exe"
+      },
+      "artifacts": {
+        "bin": {
+          "name": "device_profile_basic.bin",
+          "sha256": "6c1fddbd2df7aa90dfe78c93f69d9bc83384569f547e897c9dcfd7614556cb4e",
+          "sizeBytes": 3156912
+        },
+        "elf": {
+          "name": "device_profile_basic.elf",
+          "sha256": "a0f2701ff1af7bc33817ec623e7c9893369ae674d7f2d70dbe535b822cdf588b",
+          "sizeBytes": 9341076
+        },
+        "map": {
+          "name": "device_profile_basic.elf.map",
+          "sha256": "f7124fb9e859c152e28fc4c6758c891c50005a50898621d572a85cbcbb809f8d",
+          "sizeBytes": 3982537
+        },
+        "uf2": {
+          "name": "device_profile_basic.uf2",
+          "sha256": "42947be0542f1d3bb5da7b48b66471f5bd32dae13054d067f322b6bd68a56316",
+          "sizeBytes": 6313984
+        }
+      },
+      "totals": {
+        "BinFileBytes": 3156912,
+        "ElfFileBytes": 9341076,
+        "ExternalFlashLoadBytes": 3156912,
+        "PsramStaticBytes": 0,
+        "SramBssBytes": 433900,
+        "SramDataBytes": 88236,
+        "SramReservedHeapBytes": 368640,
+        "SramReservedTaskStackBytes": null,
+        "SramStaticTotalBytes": 529976,
+        "Uf2FileBytes": 6313984
+      },
+      "textBytes": 2822888
+    }
+  ]
+}

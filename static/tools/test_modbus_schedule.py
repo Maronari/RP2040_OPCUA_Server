@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 
-def main():
+def main(graph_oracle=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", default="gcc")
     parser.add_argument("--sanitize", action="store_true")
@@ -46,6 +46,32 @@ def main():
         tcp_sources = ["-DFIRMWARE_ENABLE_MODBUS_TCP=1", "-Iport/lwip",
                        "drivers/src/modbus_tcp.c", "drivers/src/modbus_tcp_channel_driver.c"]
         tcp = [*schedule[:-1], *tcp_sources, "static/tests/modbus_tcp/schedule_test.c"]
+        if graph_oracle is not None:
+            # Keep the existing scheduler spies, forwarding derived samples to the actual ring.
+            adapter = (root / "opcua_model/src/model_pubsub.c").read_text(encoding="utf-8")
+            start = adapter.index("UA_StatusCode model_pubsub_add_telemetry_writer_for_channel(")
+            end = adapter.index("\n}", start) + 2
+            (pathlib.Path(directory) / "pubsub_adapter.inc").write_text(adapter[start:end], encoding="utf-8")
+            # Interpose only the graph compiler's identity call for the collision test.
+            compiler = pathlib.Path(directory) / "graph.c"
+            compiler.write_text('#define config_service_computed_identity test_source_identity\n'
+                                '#include "computed_graph.c"\n', encoding="utf-8")
+            history = pathlib.Path(directory) / "history.o"
+            subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", *flags,
+                            "-fshort-enums", "-Istatic/tests/history_service", "-Iservices/include",
+                            "-Idrivers/include", "-Iport/psram",
+                            "-Dhistory_service_record_channel_sample=ring_record",
+                            "-Dhistory_service_poll=ring_poll", "-Dhistory_service_clear_channel=ring_clear",
+                            "-c", "services/src/history_service.c", "-o", str(history)],
+                           cwd=root, check=True, timeout=30)
+            subprocess.run([*common, *rtu, *transaction, *tcp_sources, str(history),
+                            f"-I{directory}", "static/tests/computed/pubsub_test.c",
+                            "-DFIRMWARE_ENABLE_COMPUTED_CHANNELS=1", "-fshort-enums", "-ffp-contract=off",
+                            "drivers/src/computed_channel.c", "drivers/src/computed_driver.c", str(compiler), "services/src/computed_runtime.c", "services/src/computed_profile.c",
+                            "static/tests/computed/computed_graph_test.c", "-o", str(exe)],
+                           cwd=root, check=True, timeout=90)
+            subprocess.run([str(exe)], input=graph_oracle, check=True, timeout=90)
+            return
         tcp_only = [s.replace("config_transaction/rtu_transaction_test.c", "modbus_tcp/tcp_only_test.c").replace("DRIVER=1", "DRIVER=0")
                     for s in transaction]
         for sources in ([*rtu, *schedule], [*rtu, *tcp], [*rtu, *transaction],

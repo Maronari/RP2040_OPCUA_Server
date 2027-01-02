@@ -32,6 +32,9 @@
  * `config_import_service` session).
  */
 #include <services/config_validate_service.h>
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+#include "computed_profile.h"
+#endif
 #if FIRMWARE_ENABLE_MODBUS_RTU
 #include "drivers/modbus_rtu_channel_driver.h"
 #endif
@@ -76,6 +79,9 @@ typedef struct
     char *message;
     size_t message_size;
     bool require_full_profile;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    computed_table_t *table;
+#endif
 } config_json_reader_t;
 
 /**
@@ -1347,7 +1353,11 @@ static config_validate_service_result_t parse_adapters(config_json_reader_t *r, 
     }
 #endif
 #if FIRMWARE_ENABLE_MODBUS_TCP
-    if (schema == CONFIG_STORE_SCHEMA_VERSION_TCP)
+    if (schema == CONFIG_STORE_SCHEMA_VERSION_TCP
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+        || (r->table && computed_profile_uses(cfg, CONFIG_CHANNEL_DRIVER_MODBUS_TCP))
+#endif
+       )
         return parse_tcp(r, &cfg->modbus_tcp);
 #endif
     return CONFIG_VALIDATE_RESULT_OK;
@@ -1439,6 +1449,47 @@ static config_validate_service_result_t parse_profile_channels(config_json_reade
     return finish_channels(reader, channel_count);
 }
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+#define CHECK_FIELD(expr) do { result = (expr); if (result != CONFIG_VALIDATE_RESULT_OK) return result; } while (0)
+static config_validate_service_result_t parse_definition(config_json_reader_t *r, unsigned *next)
+{
+    config_validate_service_result_t result;
+    uint32_t index, op, n;
+    CHECK_FIELD(config_json_reader_expect_char(r, '{', "definition"));
+    CHECK_FIELD(config_json_expect_named_u32(r, true, "index", "index", &index));
+    if (index < *next || index >= COMPUTED_OUTPUT_LIMIT)
+        return config_json_reader_fail(r, CONFIG_VALIDATE_RESULT_INVALID_JSON, "invalid definition index");
+    *next = index + 1;
+    computed_record_t *d = &r->table->records[index];
+    CHECK_FIELD(config_json_expect_named_u32(r, false, "op", "op", &op));
+    CHECK_FIELD(config_json_expect_named_string(r, false, "x", "x", d->input[0], sizeof(d->input[0])));
+    CHECK_FIELD(config_json_expect_named_string(r, false, "y", "y", d->input[1], sizeof(d->input[1])));
+    CHECK_FIELD(config_json_expect_named_u32(r, false, "n", "n", &n));
+    if (op > UINT8_MAX || n > UINT8_MAX)
+        return config_json_reader_fail(r, CONFIG_VALIDATE_RESULT_INVALID_JSON, "definition overflow");
+    d->op = op;
+    d->arity = op >= COMPUTED_SUM && op <= COMPUTED_MAX ? 2 : 1;
+    d->window = n;
+    CHECK_FIELD(config_json_expect_named_double(r, false, "a", "a", &d->a));
+    CHECK_FIELD(config_json_expect_named_double(r, false, "b", "b", &d->b));
+    return config_json_reader_expect_char(r, '}', "definition");
+}
+
+static config_validate_service_result_t parse_definitions(config_json_reader_t *r)
+{
+    config_validate_service_result_t result;
+    unsigned next = 0;
+    CHECK_FIELD(config_json_expect_separator_and_key(r, false, "computed", "computed"));
+    CHECK_FIELD(config_json_reader_expect_char(r, '[', "computed"));
+    do
+    {
+        CHECK_FIELD(parse_definition(r, &next));
+    } while (config_json_reader_consume_char(r, ','));
+    return config_json_reader_expect_char(r, ']', "computed");
+}
+#undef CHECK_FIELD
+#endif
+
 static config_validate_service_result_t parse_document_body(config_json_reader_t *reader,
                                                               device_profile_config_t *candidate,
                                                               uint32_t document_schema_version)
@@ -1450,6 +1501,13 @@ static config_validate_service_result_t parse_document_body(config_json_reader_t
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
     result = parse_adapters(reader, candidate, document_schema_version);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (reader->table)
+    {
+        result = parse_definitions(reader);
+        if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+    }
+#endif
     result = config_json_reader_expect_char(reader, '}', "root object");
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
     config_json_reader_skip_whitespace(reader);
@@ -1513,7 +1571,12 @@ static config_validate_service_result_t config_validate_service_parse_json_paylo
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
     result = config_json_expect_named_u32(&reader, true, "schemaVersion", "schemaVersion", &document_schema_version);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (reader.table ? document_schema_version != CONFIG_STORE_SCHEMA_VERSION_COMPUTED :
+                       !config_compat_schema_version_is_supported(document_schema_version))
+#else
     if (!config_compat_schema_version_is_supported(document_schema_version))
+#endif
     {
         return config_json_reader_fail(&reader,
                                        CONFIG_VALIDATE_RESULT_UNSUPPORTED_SCHEMA,
@@ -1885,6 +1948,39 @@ static config_validate_service_result_t validate_adapter_tables(const device_pro
     return result;
 }
 
+static config_validate_service_result_t missing_driver(config_validate_service_missing_driver_report_t *report,
+                                                       size_t index, uint8_t driver_id, char *message, size_t size)
+{
+    if (!report)
+    {
+        config_validate_service_set_message(message, size, "channel %u references unknown driver_id %u",
+                                            (unsigned)index, (unsigned)driver_id);
+        return CONFIG_VALIDATE_RESULT_UNKNOWN_DRIVER;
+    }
+    if (report->count < PLATFORM_CHANNEL_LIMIT)
+    {
+        report->entries[report->count].channel_index = (uint8_t)index;
+        report->entries[report->count].driver_id = driver_id;
+        ++report->count;
+    }
+    return CONFIG_VALIDATE_RESULT_OK;
+}
+
+/* Each preceding slot used at most its own allowance. Write directly to
+ * the remaining aggregate storage, avoiding another temporary claim array. */
+static bool append_claims(const config_channel_definition_t *channel,
+                          driver_catalog_resource_claim_t *claims, size_t *count)
+{
+    const size_t limit = DRIVER_CATALOG_MAX_RESOURCE_CLAIMS_PER_CHANNEL;
+    size_t added = 0;
+    if (*count > (PLATFORM_CHANNEL_LIMIT - 1u) * limit ||
+        !driver_catalog_get_resource_claims(channel->driver_id, channel->source_index, channel->source_flags,
+                                            claims + *count, limit, &added) || added > limit)
+        return false;
+    *count += added;
+    return true;
+}
+
 /* Checks run in a fixed order and short-circuit on the first failure:
  * timezone -> location paths -> port -> watchdog -> network mode/static
  * completeness -> per-channel unknown-driver/kind/value-type/writable-
@@ -1900,16 +1996,13 @@ static config_validate_service_result_t config_validate_service_validate_candida
     bool saved,
     char *message,
     size_t message_size,
-    config_validate_service_missing_driver_report_t *out_missing_drivers)
+    config_validate_service_missing_driver_report_t *out_missing_drivers,
+    bool with_graph)
 {
+    (void)with_graph;
     driver_catalog_resource_claim_t claims[PLATFORM_CHANNEL_LIMIT * DRIVER_CATALOG_MAX_RESOURCE_CLAIMS_PER_CHANNEL];
     size_t claim_count = 0u;
     unsigned mapped = 0;
-    if (out_missing_drivers != NULL)
-    {
-        out_missing_drivers->count = 0u;
-        out_missing_drivers->resource_conflict = false;
-    }
     config_validate_service_result_t result = validate_device_fields(candidate, message, message_size);
     if (result != CONFIG_VALIDATE_RESULT_OK) return result;
 
@@ -1917,33 +2010,32 @@ static config_validate_service_result_t config_validate_service_validate_candida
     {
         const config_channel_definition_t *channel = &candidate->channels[index];
         const driver_catalog_entry_t *driver = NULL;
-        driver_catalog_resource_claim_t channel_claims[DRIVER_CATALOG_MAX_RESOURCE_CLAIMS_PER_CHANNEL];
-        size_t channel_claim_count = 0u;
 
         if (channel->in_use == 0u)
         {
             continue;
         }
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+        /* The graph compiler checks these virtual slots as a set. They
+         * have no physical claims. Never take this path for bare profiles. */
+        if (with_graph && channel->driver_id == COMPUTED_DRIVER_ID)
+        {
+            result = check_unique_id(candidate, index, message, message_size);
+            if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+            continue;
+        }
+#endif
         driver = driver_catalog_get_by_id(channel->driver_id);
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+        if (channel->driver_id == COMPUTED_DRIVER_ID)
+            driver = NULL; /* No table supplied. */
+#endif
         if (driver == NULL)
         {
-            if (out_missing_drivers != NULL)
-            {
-                if (out_missing_drivers->count < PLATFORM_CHANNEL_LIMIT)
-                {
-                    out_missing_drivers->entries[out_missing_drivers->count].channel_index = (uint8_t)index;
-                    out_missing_drivers->entries[out_missing_drivers->count].driver_id = channel->driver_id;
-                    ++out_missing_drivers->count;
-                }
-                continue;
-            }
-            config_validate_service_set_message(message,
-                                                message_size,
-                                                "channel %u references unknown driver_id %u",
-                                                (unsigned)index,
-                                                (unsigned)channel->driver_id);
-            return CONFIG_VALIDATE_RESULT_UNKNOWN_DRIVER;
+            result = missing_driver(out_missing_drivers, index, channel->driver_id, message, message_size);
+            if (result != CONFIG_VALIDATE_RESULT_OK) return result;
+            continue;
         }
         result = validate_channel_driver(candidate, index, driver, &mapped, message, message_size);
         if (result != CONFIG_VALIDATE_RESULT_OK) return result;
@@ -1951,14 +2043,7 @@ static config_validate_service_result_t config_validate_service_validate_candida
         if (result != CONFIG_VALIDATE_RESULT_OK) return result;
         /* v0.4.3 history owns typed samples. Driver capability validation above
          * is the only value-type restriction needed for historized channels. */
-        if (!driver_catalog_get_resource_claims(channel->driver_id,
-                                                channel->source_index,
-                                                channel->source_flags,
-                                                channel_claims,
-                                                DRIVER_CATALOG_MAX_RESOURCE_CLAIMS_PER_CHANNEL,
-                                                &channel_claim_count) ||
-            channel_claim_count > DRIVER_CATALOG_MAX_RESOURCE_CLAIMS_PER_CHANNEL ||
-            claim_count > (sizeof(claims) / sizeof(claims[0])) - channel_claim_count)
+        if (!append_claims(channel, claims, &claim_count))
         {
             config_validate_service_set_message(message,
                                                 message_size,
@@ -1966,8 +2051,6 @@ static config_validate_service_result_t config_validate_service_validate_candida
                                                 (unsigned)index);
             return CONFIG_VALIDATE_RESULT_INVALID_CHANNEL;
         }
-        memcpy(&claims[claim_count], channel_claims, channel_claim_count * sizeof(channel_claims[0]));
-        claim_count += channel_claim_count;
 
         result = check_unique_id(candidate, index, message, message_size);
         if (result != CONFIG_VALIDATE_RESULT_OK) return result;
@@ -1982,13 +2065,30 @@ config_validate_service_result_t config_validate_service_validate_candidate(cons
                                                                              char *message,
                                                                              size_t message_size)
 {
-    return config_validate_service_validate_candidate_impl(candidate, false, message, message_size, NULL);
+    return config_validate_service_validate_candidate_impl(candidate, false, message, message_size, NULL, false);
 }
 
 config_validate_service_result_t config_validate_service_validate_saved(const device_profile_config_t *profile)
 {
-    return config_validate_service_validate_candidate_impl(profile, true, NULL, 0u, NULL);
+    return config_validate_service_validate_candidate_impl(profile, true, NULL, 0u, NULL, false);
 }
+
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+config_validate_service_result_t config_validate_service_prepare_graph(
+    const computed_profile_t *request, computed_graph_t *out, char *message, size_t size)
+{
+    if (!request || !request->table || !out)
+    {
+        config_validate_service_set_message(message, size, "missing graph definition table or destination");
+        return CONFIG_VALIDATE_RESULT_INVALID_CHANNEL;
+    }
+    config_validate_service_result_t result = config_validate_service_validate_candidate_impl(
+        request->profile, request->saved, message, size, NULL, true);
+    if (result != CONFIG_VALIDATE_RESULT_OK)
+        return result;
+    return computed_graph_compile(request, out, message, size);
+}
+#endif
 
 config_validate_service_result_t config_validate_service_validate_candidate_collect_missing_drivers(
     const device_profile_config_t *candidate,
@@ -1999,10 +2099,13 @@ config_validate_service_result_t config_validate_service_validate_candidate_coll
     /* Always run in collecting mode, even if the caller doesn't want the
      * structured list -- a local report keeps that mode (not stopping at the
      * first missing driver) unconditional for this entry point. */
-    config_validate_service_missing_driver_report_t local_report = {0};
-
+    config_validate_service_missing_driver_report_t local_report;
+    if (!out_missing_drivers)
+        out_missing_drivers = &local_report;
+    out_missing_drivers->count = 0;
+    out_missing_drivers->resource_conflict = false;
     return config_validate_service_validate_candidate_impl(
-        candidate, false, message, message_size, out_missing_drivers != NULL ? out_missing_drivers : &local_report);
+        candidate, false, message, message_size, out_missing_drivers, false);
 }
 
 /**
@@ -2295,3 +2398,29 @@ bool config_validate_service_write_report_json(char *buffer,
 
 
 
+
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+config_validate_service_result_t computed_profile_parse(const uint8_t *data, size_t size,
+    device_profile_config_t *profile, computed_table_t *table, char *message, size_t capacity)
+{
+    if (!data || !size || !profile || !table || memchr(data, 0, size))
+        return CONFIG_VALIDATE_RESULT_INVALID_JSON;
+    memset(profile, 0, sizeof(*profile));
+    memset(table, 0, sizeof(*table));
+    config_json_reader_t reader = {.cursor = (const char *)data, .end = (const char *)data + size,
+                                    .message = message, .message_size = capacity, .table = table};
+    config_validate_service_result_t result = config_validate_service_parse_json_payload(
+        reader, CONFIG_STORE_SCHEMA_VERSION_COMPUTED, profile, NULL);
+    if (result != CONFIG_VALIDATE_RESULT_OK)
+        return result;
+    computed_graph_t graph;
+    const computed_profile_t request = {profile, table, COMPUTED_WINDOW_BUDGET, false};
+    result = config_validate_service_prepare_graph(&request, &graph, message, capacity);
+    if (result == CONFIG_VALIDATE_RESULT_OK && !computed_profile_fits(profile, table))
+    {
+        config_validate_service_set_message(message, capacity, "computed export exceeds capacity");
+        return CONFIG_VALIDATE_RESULT_INVALID_SIZE;
+    }
+    return result;
+}
+#endif

@@ -33,6 +33,11 @@
 #include "services/config_store_service.h"
 #include "services/config_validate_service.h"
 #include "services/driver_catalog.h"
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+#include "computed_profile.h"
+#else
+typedef void computed_table_t;
+#endif
 
 /**
  * @brief Bounded, allocation-free streaming JSON writer state.
@@ -383,9 +388,42 @@ static void config_json_writer_append_mac(config_json_writer_t *writer, const ui
                                      (unsigned)mac[5]);
 }
 
-static bool format_slot_json(size_t index, const config_channel_definition_t *channel,
-                             const char *driver, char *buffer, size_t capacity)
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+static void append_definition(config_json_writer_t *w, const computed_table_t *table, unsigned i)
 {
+    const computed_record_t *d = &table->records[i];
+    config_json_writer_append_format(w, "{\"index\":%u,\"op\":%u,\"x\":", i, (unsigned)d->op);
+    config_json_writer_append_quoted(w, d->input[0], sizeof(d->input[0]));
+    config_json_writer_append_raw(w, ",\"y\":");
+    config_json_writer_append_quoted(w, d->input[1], sizeof(d->input[1]));
+    config_json_writer_append_format(w, ",\"n\":%u,\"a\":", (unsigned)d->window);
+    config_json_writer_append_double(w, d->a);
+    config_json_writer_append_raw(w, ",\"b\":");
+    config_json_writer_append_double(w, d->b);
+    config_json_writer_append_char(w, '}');
+}
+
+static void append_definitions(config_json_writer_t *w, const computed_table_t *table)
+{
+    bool first = true;
+    config_json_writer_append_raw(w, ",\"computed\":[");
+    for (unsigned i = 0; i < COMPUTED_OUTPUT_LIMIT; ++i)
+    {
+        if (!table->records[i].op)
+            continue;
+        if (!first)
+            config_json_writer_append_char(w, ',');
+        append_definition(w, table, i);
+        first = false;
+    }
+    config_json_writer_append_char(w, ']');
+}
+#endif
+
+static bool format_slot_json(size_t index, const config_channel_definition_t *channel,
+                             const char *driver, char *buffer, size_t capacity, const computed_table_t *table)
+{
+    (void)table;
     if (!channel || !driver || !capacity)
         return false;
     config_json_writer_t writer;
@@ -411,6 +449,15 @@ static bool format_slot_json(size_t index, const config_channel_definition_t *ch
     config_json_writer_append_double(&writer, channel->settings.warning_threshold);
     config_json_writer_append_raw(&writer, ",\"criticalThreshold\":");
     config_json_writer_append_double(&writer, channel->settings.critical_threshold);
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (table && channel->driver_id == COMPUTED_DRIVER_ID)
+    {
+        if (channel->source_index >= COMPUTED_OUTPUT_LIMIT)
+            return false;
+        config_json_writer_append_raw(&writer, ",\"computed\":");
+        append_definition(&writer, table, channel->source_index);
+    }
+#endif
     config_json_writer_append_char(&writer, '}');
     return !writer.overflow;
 }
@@ -418,7 +465,16 @@ static bool format_slot_json(size_t index, const config_channel_definition_t *ch
 bool config_export_service_write_slot_json(size_t index, const config_channel_definition_t *channel,
                                            const char *driver, char *buffer, size_t capacity)
 {
-    return buffer && format_slot_json(index, channel, driver, buffer, capacity);
+    const computed_table_t *table = NULL;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (channel && channel->driver_id == COMPUTED_DRIVER_ID)
+    {
+        table = config_service_definitions(config_service_get_staged());
+        if (!table)
+            return false;
+    }
+#endif
+    return buffer && format_slot_json(index, channel, driver, buffer, capacity, table);
 }
 
 static void append_profile_network(config_json_writer_t *writer, const device_profile_config_t *config)
@@ -574,7 +630,7 @@ static void append_profile_tcp(config_json_writer_t *writer, const device_profil
  * @return true if the document fit in @p buffer without any writer
  * overflow; false on NULL/zero-sized arguments or truncation.
  */
-static bool config_export_service_write_profile_json(const device_profile_config_t *config,
+static bool write_profile(const device_profile_config_t *config, const computed_table_t *table,
                                                      char *buffer,
                                                      size_t buffer_size)
 {
@@ -596,7 +652,7 @@ static bool config_export_service_write_profile_json(const device_profile_config
     config_json_writer_init(&writer, buffer, buffer_size);
     config_json_writer_append_raw(&writer, "{");
 
-    config_json_writer_append_format(&writer, "\"schemaVersion\":%u,", (unsigned)config_profile_schema(config));
+    config_json_writer_append_format(&writer, "\"schemaVersion\":%u,", table ? 4u : (unsigned)config_profile_schema(config));
     config_json_writer_append_raw(&writer, "\"device\":{");
     config_json_writer_append_raw(&writer, "\"manufacturer\":");
     config_json_writer_append_quoted(&writer, config->manufacturer, sizeof(config->manufacturer));
@@ -676,6 +732,10 @@ static bool config_export_service_write_profile_json(const device_profile_config
 #if FIRMWARE_ENABLE_MODBUS_TCP
     append_profile_tcp(&writer, config);
 #endif
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (table)
+        append_definitions(&writer, table);
+#endif
     config_json_writer_append_char(&writer, '}');
 
     return !writer.overflow;
@@ -694,7 +754,14 @@ bool config_export_service_slots_fit(const device_profile_config_t *config)
         if (!channel->in_use)
             continue;
         const driver_catalog_entry_t *driver = driver_catalog_get_by_id(channel->driver_id);
-        if (!driver || !format_slot_json(i, channel, driver->name, NULL, 512u))
+        const char *name = driver ? driver->name : NULL;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+        /* Preflight the ordinary part of a mixed graph slot before the
+         * definition-aware schema writer runs. No runtime registration. */
+        if (channel->driver_id == COMPUTED_DRIVER_ID)
+            name = "computed";
+#endif
+        if (!name || !format_slot_json(i, channel, name, NULL, 512u, NULL))
             return false;
     }
     return true;
@@ -703,7 +770,41 @@ bool config_export_service_slots_fit(const device_profile_config_t *config)
 bool config_export_service_profile_fits(const device_profile_config_t *config)
 {
     /* Same escaped output and NUL bound as the OPC UA export buffer. */
-    return config && config_export_service_write_profile_json(config, NULL, CONFIG_PROFILE_EXPORT_CAPACITY);
+    return config && write_profile(config, NULL, NULL, CONFIG_PROFILE_EXPORT_CAPACITY);
+}
+#endif
+
+static bool config_export_service_write_profile_json(const device_profile_config_t *config,
+                                                      char *buffer, size_t capacity)
+{
+    const computed_table_t *table = NULL;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    table = config_service_definitions(config);
+    if (!table && computed_profile_uses(config, COMPUTED_DRIVER_ID))
+        return false;
+#endif
+    return write_profile(config, table, buffer, capacity);
+}
+
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+bool computed_profile_export(const device_profile_config_t *profile, const computed_table_t *table,
+                             char *buffer, size_t capacity)
+{
+    return table && write_profile(profile, table, buffer, capacity);
+}
+
+bool computed_profile_fits(const device_profile_config_t *p, const computed_table_t *table)
+{
+    for (unsigned i = 0; i < PLATFORM_CHANNEL_LIMIT; ++i)
+    {
+        const config_channel_definition_t *c = &p->channels[i];
+        if (!c->in_use)
+            continue;
+        const driver_catalog_entry_t *driver = driver_catalog_get_by_id(c->driver_id);
+        if (!driver || !format_slot_json(i, c, driver->name, NULL, 512, table))
+            return false;
+    }
+    return computed_profile_export(p, table, NULL, CONFIG_PROFILE_EXPORT_CAPACITY);
 }
 #endif
 

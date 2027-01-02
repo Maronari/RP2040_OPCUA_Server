@@ -570,7 +570,7 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
  * was loaded from Flash.
  */
 uint32_t config_service_get_running_revision(void);
-#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP || FIRMWARE_ENABLE_COMPUTED_CHANNELS
 /* Do not pump a candidate or reactivate its predecessor before commit. */
 bool config_service_transaction_active(void);
 /** Temporary PLATFORM_CHANNEL_LIMIT entries, exclusively for the serialized runtime apply callback. */

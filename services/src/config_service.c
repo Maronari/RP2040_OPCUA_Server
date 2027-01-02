@@ -29,6 +29,11 @@
  * Flash write always happen outside the critical section.
  */
 #include "services/config_service.h"
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+#include "computed_profile.h"
+#include "computed_runtime.h"
+#include "psram_allocator.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -68,8 +73,16 @@ _Static_assert(sizeof(device_profile_config_t) <= CONFIG_STORE_MAX_PAYLOAD_SIZE_
 typedef union
 {
     uint8_t payload[sizeof(device_profile_config_t)];
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    struct
+    {
+        telemetry_channel_runtime_t backup[PLATFORM_CHANNEL_LIMIT];
+        computed_table_t *table;
+        uint32_t identities[COMPUTED_OUTPUT_LIMIT];
+    } derived;
+#endif
     device_profile_config_t config;
-#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP || FIRMWARE_ENABLE_COMPUTED_CHANNELS
     /* Decoding is complete before runtime apply. No further decode can run
      * until this transaction commits or restores the previous bank. */
     telemetry_channel_runtime_t rollback_samples[PLATFORM_CHANNEL_LIMIT];
@@ -110,7 +123,7 @@ static config_service_runtime_apply_fn g_runtime_apply_callback;
 static config_service_restart_fn g_restart_callback;
 static bool g_transaction_active;
 
-#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP || FIRMWARE_ENABLE_COMPUTED_CHANNELS
 static uint32_t g_acquisition_revision;
 
 uint32_t config_service_get_acquisition_revision(void)
@@ -120,7 +133,9 @@ uint32_t config_service_get_acquisition_revision(void)
     taskEXIT_CRITICAL();
     return revision;
 }
+#endif
 
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP || FIRMWARE_ENABLE_COMPUTED_CHANNELS
 static uint32_t mix_source(uint32_t hash, const void *data, size_t length)
 {
     const uint8_t *bytes = data;
@@ -128,7 +143,9 @@ static uint32_t mix_source(uint32_t hash, const void *data, size_t length)
         hash = (hash ^ bytes[i]) * 16777619u;
     return hash;
 }
+#endif
 
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 static bool mapped_driver(unsigned driver)
 {
     return driver == CONFIG_CHANNEL_DRIVER_MODBUS_RTU || driver == CONFIG_CHANNEL_DRIVER_MODBUS_TCP;
@@ -164,6 +181,33 @@ static uint32_t mapping_hash(const device_profile_config_t *cfg, const config_ch
     return hash ? hash : 1u;
 }
 
+#endif
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+#define g_derived (g_config_state->persisted.derived)
+
+const computed_table_t *config_service_definitions(const device_profile_config_t *profile)
+{
+    if (!g_config_state || !profile || (profile != &g_running_config && profile != &g_staged_config) ||
+        !computed_profile_uses(profile, COMPUTED_DRIVER_ID))
+        return NULL;
+    return g_derived.table;
+}
+
+static bool prepare_identities(const device_profile_config_t *profile, const computed_table_t *table,
+                               uint32_t ids[COMPUTED_OUTPUT_LIMIT])
+{
+    const computed_profile_t request = {profile, table, COMPUTED_WINDOW_BUDGET, true};
+    computed_graph_t graph;
+    if (config_validate_service_prepare_graph(&request, &graph, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+        return false;
+    memset(ids, 0, sizeof(g_derived.identities));
+    for (unsigned i = 0; i < graph.count; ++i)
+        ids[graph.routes[i].definition] = graph.routes[i].identity;
+    return true;
+}
+#endif
+
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP || FIRMWARE_ENABLE_COMPUTED_CHANNELS
 /* Reconstruct from the committed profile, including on the first boot
  * after promotion. Hash only source fields, never padding or periods. */
 static uint32_t history_source_locked(const char *id)
@@ -172,8 +216,16 @@ static uint32_t history_source_locked(const char *id)
     for (size_t i = 0; i < PLATFORM_CHANNEL_LIMIT; ++i)
     {
         const config_channel_definition_t *c = &cfg->channels[i];
-        if (c->in_use && mapped_driver(c->driver_id) && !strncmp(id, c->id, sizeof(c->id)))
+        if (!c->in_use || strncmp(id, c->id, sizeof(c->id)))
+            continue;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+        if (c->driver_id == COMPUTED_DRIVER_ID && c->source_index < COMPUTED_OUTPUT_LIMIT)
+            return g_derived.identities[c->source_index];
+#endif
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+        if (mapped_driver(c->driver_id))
             return mapping_hash(cfg, c);
+#endif
     }
     return 0;
 }
@@ -191,12 +243,59 @@ telemetry_channel_runtime_t *config_service_rollback_samples(void)
     return g_config_state->persisted.rollback_samples;
 }
 
+#endif
+
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP || FIRMWARE_ENABLE_COMPUTED_CHANNELS
 bool config_service_transaction_active(void)
 {
     taskENTER_CRITICAL();
     const bool active = g_transaction_active;
     taskEXIT_CRITICAL();
     return active;
+}
+#endif
+
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+/* The existing Modbus mapping hash and scalar fields use RP2 little endian. */
+_Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "computed source encoding");
+
+static uint32_t mix_text(uint32_t hash, const char *text)
+{
+    const uint8_t length = (uint8_t)strlen(text); /* bounded ID or unit checked by the graph compiler */
+    return mix_source(mix_source(hash, &length, 1), text, length);
+}
+
+uint32_t config_service_computed_identity(const device_profile_config_t *profile, unsigned slot,
+                                         const computed_record_t *record, const uint32_t inputs[2])
+{
+    const config_channel_definition_t *c = &profile->channels[slot];
+    uint32_t hash = mix_text(mix_source(2166136261u, "CMP4", 4), c->id);
+    hash = mix_text(hash, c->unit);
+    hash = mix_source(hash, &c->value_type, 1);
+    hash = mix_source(hash, &c->settings.sample_period_ms, sizeof(uint32_t));
+    if (record)
+    {
+        hash = mix_source(hash, &record->op, 1);
+        hash = mix_source(hash, &record->window, 1);
+        hash = mix_source(hash, &record->a, sizeof(double));
+        hash = mix_source(hash, &record->b, sizeof(double));
+        hash = mix_source(hash, inputs, record->arity * sizeof(uint32_t));
+    }
+    else
+    {
+        const uint8_t source[] = {c->driver_id, c->source_index, c->source_flags, c->kind};
+        hash = mix_source(hash, source, sizeof(source));
+        hash = mix_source(hash, &c->settings.scale, sizeof(double));
+        hash = mix_source(hash, &c->settings.offset, sizeof(double));
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+        if (mapped_driver(c->driver_id))
+        {
+            const uint32_t mapping = mapping_hash(profile, c);
+            hash = mix_source(hash, &mapping, sizeof(mapping));
+        }
+#endif
+    }
+    return hash ? hash : 1u;
 }
 #endif
 
@@ -225,6 +324,9 @@ static bool config_service_begin_transaction(void)
  */
 static void config_service_end_transaction(void)
 {
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    sensor_manager_finish_graph();
+#endif
     taskENTER_CRITICAL();
     g_transaction_active = false;
     taskEXIT_CRITICAL();
@@ -586,6 +688,12 @@ static void config_service_normalize_channel(config_channel_definition_t *channe
         return;
     }
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    /* An explicit disabled definition has zero flags. It is not a request
+     * for legacy driver defaults or a 1 s minimum period. */
+    if (channel->driver_id == COMPUTED_DRIVER_ID)
+        return;
+#endif
     if (channel->flags == 0u)
     {
         channel->kind = (uint8_t)driver->default_kind;
@@ -827,6 +935,10 @@ static bool config_service_reset_state(const device_profile_config_t *defaults)
 #else
     g_config_state = &g_config_state_fallback;
 #endif
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (config_service_definitions(&g_running_config))
+        psram_free(g_derived.table);
+#endif
     memset(g_config_state, 0, sizeof(*g_config_state));
     memset(&g_running_config, 0, sizeof(g_running_config));
     memset(&g_staged_config, 0, sizeof(g_staged_config));
@@ -853,13 +965,37 @@ static bool config_service_reset_state(const device_profile_config_t *defaults)
 static bool load_validated_profile(config_store_record_info_t *info, bool *requires_migration)
 {
     size_t size = 0u;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (config_store_get_active_info(info) && info->schema_version == CONFIG_STORE_SCHEMA_VERSION_COMPUTED)
+    {
+        uint8_t *wire = psram_calloc(1, COMPUTED_WIRE_BYTES);
+        computed_table_t *table = psram_calloc(1, sizeof(*table));
+        const bool ok = wire && table &&
+            config_store_load_active(wire, COMPUTED_WIRE_BYTES, &size, info) &&
+            info->payload_format == CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY &&
+            computed_profile_decode(wire, size, &g_running_config, table) &&
+            prepare_identities(&g_running_config, table, g_derived.identities);
+        if (wire)
+            psram_free(wire);
+        if (!ok && table)
+            psram_free(table);
+        g_derived.table = ok ? table : NULL;
+        return ok;
+    }
+#endif
     memset(g_persisted_payload, 0, sizeof(g_persisted_payload));
-    return config_store_load_active(g_persisted_payload, sizeof(g_persisted_payload), &size, info) &&
+    const bool valid = config_store_load_active(g_persisted_payload, sizeof(g_persisted_payload), &size, info) &&
            info->payload_format == CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY &&
            config_compat_decode_versioned(info->schema_version, g_persisted_payload, size,
                                           &g_running_config, requires_migration) &&
            config_validate_service_validate_saved(&g_running_config) ==
                CONFIG_VALIDATE_RESULT_OK;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    /* Even a rejected legacy record may have copied driver 13 into RUNNING.
+     * Retire the raw union member before any reset can consult its handles. */
+    g_derived.table = NULL;
+#endif
+    return valid;
 }
 
 /* Only EMPTY permits seeding compiled defaults. Never overwrite evidence
@@ -925,8 +1061,16 @@ bool config_service_init(const device_profile_config_t *defaults)
 
     config_service_normalize(&g_running_config);
     config_service_normalize(&g_staged_config);
-#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP || FIRMWARE_ENABLE_COMPUTED_CHANNELS
     g_acquisition_revision = g_running_revision;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (config_service_definitions(&g_running_config))
+    {
+        if (!prepare_identities(&g_running_config, g_derived.table, g_derived.identities))
+            return false;
+    }
+    else
+#endif
     if (config_profile_schema(&g_running_config) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
         config_validate_service_validate_saved(&g_running_config) != CONFIG_VALIDATE_RESULT_OK)
         return false;
@@ -1017,12 +1161,32 @@ static bool config_service_ensure_running_persisted(const device_profile_config_
         return true;
     }
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (computed_profile_uses(current_running, COMPUTED_DRIVER_ID))
+        return false;
+#endif
     return config_store_save_payload(current_running,
                                      config_profile_size(current_running),
                                      CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY,
                                      config_profile_schema(current_running),
                                      NULL);
 }
+
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+static bool apply_existing_graph(device_profile_config_t *normalized);
+
+static bool save_existing_graph(const device_profile_config_t *profile)
+{
+    uint8_t *wire = psram_calloc(1, COMPUTED_WIRE_BYTES);
+    const bool ok = wire && computed_profile_encode(profile, g_derived.table, wire, COMPUTED_WIRE_BYTES) &&
+        computed_profile_fits(profile, g_derived.table) &&
+        config_store_save_payload(wire, COMPUTED_WIRE_BYTES, CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY,
+                                  CONFIG_STORE_SCHEMA_VERSION_COMPUTED, NULL);
+    if (wire)
+        psram_free(wire);
+    return ok;
+}
+#endif
 
 bool config_service_apply(void)
 {
@@ -1038,6 +1202,14 @@ bool config_service_apply(void)
         return false;
     }
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (config_service_definitions(&g_staged_config))
+    {
+        const bool ok = apply_existing_graph(&normalized_config);
+        config_service_end_transaction();
+        return ok;
+    }
+#endif
     taskENTER_CRITICAL();
     normalized_config = g_staged_config;
     runtime_apply = g_runtime_apply_callback;
@@ -1101,20 +1273,30 @@ bool config_service_apply(void)
         return false;
     }
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    computed_table_t *old_table = config_service_definitions(&g_running_config) ? g_derived.table : NULL;
+#endif
     taskENTER_CRITICAL();
     g_running_config = normalized_config;
     g_running_revision = candidate_revision;
-#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP || FIRMWARE_ENABLE_COMPUTED_CHANNELS
     g_acquisition_revision = g_running_revision;
 #endif
     taskEXIT_CRITICAL();
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (old_table)
+        psram_free(old_table);
+#endif
     config_service_run_commit_extensions(&normalized_config, &previous_running);
 
     config_service_end_transaction();
     return true;
 }
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+static config_service_rollback_result_t rollback_graph_profile(void);
+#else
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
 static bool validate_rollback_target(device_profile_config_t *target)
 {
@@ -1208,7 +1390,7 @@ static config_service_rollback_result_t rollback_running(void)
     g_running_config = recovered_config;
     g_staged_config = recovered_config;
     g_running_revision = recovered_revision;
-#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP || FIRMWARE_ENABLE_COMPUTED_CHANNELS
     g_acquisition_revision = g_running_revision;
 #endif
     g_staged_revision = g_running_revision;
@@ -1217,11 +1399,17 @@ static config_service_rollback_result_t rollback_running(void)
     return CONFIG_SERVICE_ROLLBACK_OK;
 }
 
+#endif
+
 config_service_rollback_result_t config_service_rollback_running_to_last_known_good(void)
 {
     if (!config_service_begin_transaction())
         return CONFIG_SERVICE_ROLLBACK_UNAVAILABLE;
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    const config_service_rollback_result_t result = rollback_graph_profile();
+#else
     const config_service_rollback_result_t result = rollback_running();
+#endif
     config_service_end_transaction();
     return result;
 }
@@ -1265,20 +1453,30 @@ bool config_service_set_asset_id(const char *value)
     memset(persisted_config.asset_id, 0, sizeof(persisted_config.asset_id));
     memcpy(persisted_config.asset_id, value, value_length + 1u);
 
-#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
-    if (config_profile_schema(&persisted_config) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
-        config_validate_service_validate_saved(&persisted_config) != CONFIG_VALIDATE_RESULT_OK)
-        return false;
-#endif
-    if (!config_store_save_payload(&persisted_config,
-                                   config_profile_size(&persisted_config),
-                                   CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY,
-                                   config_profile_schema(&persisted_config),
-                                   NULL))
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (config_service_definitions(&g_running_config))
     {
-        return false;
+        if (!save_existing_graph(&persisted_config))
+            return false;
     }
+    else
+#endif
+    {
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+        if (config_profile_schema(&persisted_config) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
+            config_validate_service_validate_saved(&persisted_config) != CONFIG_VALIDATE_RESULT_OK)
+            return false;
+#endif
+        if (!config_store_save_payload(&persisted_config,
+                                       config_profile_size(&persisted_config),
+                                       CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY,
+                                       config_profile_schema(&persisted_config),
+                                       NULL))
+        {
+            return false;
+        }
 
+    }
     taskENTER_CRITICAL();
     memset(g_running_config.asset_id, 0, sizeof(g_running_config.asset_id));
     memset(g_staged_config.asset_id, 0, sizeof(g_staged_config.asset_id));
@@ -1512,6 +1710,12 @@ bool config_service_stage_set_channel(size_t index, const config_channel_definit
         return false;
     }
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    /* A single-slot edit cannot supply the immutable definition table. */
+    if (channel->driver_id == COMPUTED_DRIVER_ID ||
+        g_staged_config.channels[index].driver_id == COMPUTED_DRIVER_ID)
+        return false;
+#endif
     taskENTER_CRITICAL();
     updated_config = g_staged_config;
     taskEXIT_CRITICAL();
@@ -1525,6 +1729,9 @@ bool config_service_stage_set_channel(size_t index, const config_channel_definit
     if (resolve_defaults)
         config_service_normalize_channel(&updated_config.channels[index], index);
     if (config_profile_schema(&updated_config) != CONFIG_STORE_SCHEMA_VERSION_CURRENT &&
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+        !computed_profile_uses(&updated_config, COMPUTED_DRIVER_ID) &&
+#endif
         config_validate_service_validate_candidate(&updated_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
         return false;
     if (!resolve_defaults)
@@ -1534,6 +1741,15 @@ bool config_service_stage_set_channel(size_t index, const config_channel_definit
     config_service_normalize_channel(&updated_config.channels[index], index);
 #endif
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (config_service_definitions(&g_staged_config))
+    {
+        computed_graph_t graph;
+        const computed_profile_t request = {&updated_config, g_derived.table, COMPUTED_WINDOW_BUDGET, false};
+        if (config_validate_service_prepare_graph(&request, &graph, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
+            return false;
+    }
+#endif
     taskENTER_CRITICAL();
     g_staged_config = updated_config;
     g_staged_revision++;
@@ -1634,6 +1850,9 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
         return false;
     }
 
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    computed_table_t *old_table = config_service_definitions(&g_running_config) ? g_derived.table : NULL;
+#endif
     taskENTER_CRITICAL();
     g_staged_config = normalized_config;
     g_staged_revision++;
@@ -1644,13 +1863,17 @@ bool config_service_replace_and_save(const device_profile_config_t *config, bool
         taskENTER_CRITICAL();
         g_running_config = normalized_config;
         g_running_revision = candidate_revision;
-#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
+#if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP || FIRMWARE_ENABLE_COMPUTED_CHANNELS
         g_acquisition_revision = g_running_revision;
 #endif
         taskEXIT_CRITICAL();
 
         config_service_run_commit_extensions(&normalized_config, &previous_running);
     }
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (apply_running && old_table)
+        psram_free(old_table);
+#endif
     config_service_end_transaction();
     return true;
 }
@@ -1689,6 +1912,10 @@ bool config_service_save(void)
     taskEXIT_CRITICAL();
 
     config_service_normalize(&normalized_config);
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+    if (computed_profile_uses(&normalized_config, COMPUTED_DRIVER_ID))
+        return config_service_definitions(&g_staged_config) && save_existing_graph(&normalized_config);
+#endif
 #if FIRMWARE_ENABLE_MODBUS_RTU || FIRMWARE_ENABLE_MODBUS_TCP
     if (config_validate_service_validate_candidate(&normalized_config, NULL, 0) != CONFIG_VALIDATE_RESULT_OK)
         return false;
@@ -1705,3 +1932,279 @@ bool config_service_save(void)
                                      config_profile_schema(&normalized_config),
                                      NULL);
 }
+
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+/* The signed path owns all reservations through the durable promotion.
+ * Never point a committed slot at the caller's short-lived definition table. */
+typedef struct
+{
+    device_profile_config_t *profile; /* Borrow the transaction owner's normalization buffer. */
+    computed_table_t *table;
+    computed_bank_t *bank;
+    uint8_t *wire;
+    uint32_t identities[COMPUTED_OUTPUT_LIMIT];
+    uint32_t revision;
+} graph_replacement_t;
+
+static const config_channel_definition_t *graph_channel(const device_profile_config_t *p, const char *id)
+{
+    for (unsigned i = 0; i < PLATFORM_CHANNEL_LIMIT; ++i)
+        if (p->channels[i].in_use && !strcmp(p->channels[i].id, id))
+            return &p->channels[i];
+    return NULL;
+}
+
+static bool same_physical_source(const device_profile_config_t *p, const config_channel_definition_t *c,
+                                 const config_channel_definition_t *old)
+{
+    const unsigned k = c->source_index;
+    if (k != old->source_index || c->source_flags != old->source_flags ||
+        memcmp(&c->settings.scale, &old->settings.scale, sizeof(double)) ||
+        memcmp(&c->settings.offset, &old->settings.offset, sizeof(double)))
+        return false;
+#if FIRMWARE_ENABLE_MODBUS_TCP
+    if (c->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_TCP)
+    {
+        const mb_mapping_t *m = &p->modbus_tcp.points[k];
+        return !memcmp(m, &g_running_config.modbus_tcp.points[k], sizeof(*m)) &&
+               !memcmp(&p->modbus_tcp.devices[m->endpoint],
+                       &g_running_config.modbus_tcp.devices[m->endpoint], sizeof(mb_device_t));
+    }
+#endif
+#if FIRMWARE_ENABLE_MODBUS_RTU
+    if (c->driver_id == CONFIG_CHANNEL_DRIVER_MODBUS_RTU)
+        return !memcmp(&p->modbus_rtu, &g_running_config.modbus_rtu, offsetof(modbus_rtu_config_t, points)) &&
+               !memcmp(&p->modbus_rtu.points[k], &g_running_config.modbus_rtu.points[k],
+                       sizeof(p->modbus_rtu.points[k]));
+#endif
+    (void)p;
+    return true;
+}
+
+/* Compare each reachable ID once. A 32-bit match alone cannot certify continuity. */
+static bool same_dependencies(const graph_replacement_t *tx, unsigned slot)
+{
+    uint32_t pending = 1u << slot, seen = 0;
+    while (pending)
+    {
+        const unsigned i = (unsigned)__builtin_ctz(pending);
+        seen |= 1u << i;
+        pending &= pending - 1;
+        const config_channel_definition_t *c = &tx->profile->channels[i];
+        const config_channel_definition_t *old = graph_channel(&g_running_config, c->id);
+        if (!old || old->driver_id != c->driver_id || old->kind != c->kind ||
+            old->value_type != c->value_type || strcmp(old->unit, c->unit) ||
+            old->settings.sample_period_ms != c->settings.sample_period_ms)
+            return false;
+        if (c->driver_id != COMPUTED_DRIVER_ID)
+        {
+            if (!same_physical_source(tx->profile, c, old))
+                return false;
+            continue;
+        }
+        const computed_record_t *r = &tx->table->records[c->source_index];
+        if (memcmp(r, &g_derived.table->records[old->source_index], sizeof(*r)))
+            return false;
+        for (unsigned j = 0; j < r->arity; ++j)
+        {
+            const config_channel_definition_t *input = graph_channel(tx->profile, r->input[j]);
+            if (!input)
+                return false;
+            pending |= (1u << (input - tx->profile->channels)) & ~seen;
+        }
+    }
+    return true;
+}
+
+static bool unambiguous_history(const graph_replacement_t *tx)
+{
+    if (!config_service_definitions(&g_running_config))
+        return true;
+    for (unsigned i = 0; i < PLATFORM_CHANNEL_LIMIT; ++i)
+    {
+        const config_channel_definition_t *c = &tx->profile->channels[i];
+        if (!c->in_use || c->driver_id != COMPUTED_DRIVER_ID || !tx->identities[c->source_index])
+            continue;
+        const config_channel_definition_t *old = graph_channel(&g_running_config, c->id);
+        if (old && old->driver_id == COMPUTED_DRIVER_ID &&
+            g_derived.identities[old->source_index] == tx->identities[c->source_index] &&
+            !same_dependencies(tx, i))
+            return false;
+    }
+    return true;
+}
+
+static bool reserve_graph(graph_replacement_t *tx, const device_profile_config_t *input,
+                          const computed_table_t *table)
+{
+    tx->revision = g_running_revision + 1;
+    tx->wire = psram_calloc(1, COMPUTED_WIRE_BYTES);
+    tx->table = psram_calloc(1, sizeof(*table));
+    if (!tx->wire || !tx->table ||
+        !computed_profile_encode(input, table, tx->wire, COMPUTED_WIRE_BYTES))
+        return false;
+    *tx->profile = *input;
+    *tx->table = *table;
+    config_service_normalize(tx->profile);
+    const computed_profile_t request = {tx->profile, tx->table, COMPUTED_WINDOW_BUDGET, false};
+    return computed_profile_encode(tx->profile, tx->table, tx->wire, COMPUTED_WIRE_BYTES) &&
+           computed_profile_fits(tx->profile, tx->table) &&
+           prepare_identities(tx->profile, tx->table, tx->identities) &&
+           unambiguous_history(tx) && computed_bank_create(&request, tx->revision, &tx->bank);
+}
+
+static void install_graph(graph_replacement_t *tx, bool rollback)
+{
+    /* The wire is no longer needed after promotion. Reuse its aligned
+     * allocation for the previous profile during synchronous callbacks. */
+    _Static_assert(sizeof(device_profile_config_t) <= COMPUTED_WIRE_BYTES, "profile backup");
+    device_profile_config_t *previous = (device_profile_config_t *)tx->wire;
+    *previous = g_running_config;
+    computed_table_t *old = config_service_definitions(&g_running_config) ? g_derived.table : NULL;
+    if (old)
+    {
+        for (unsigned i = 0; i < PLATFORM_CHANNEL_LIMIT; ++i)
+        {
+            const config_channel_definition_t *c = &previous->channels[i];
+            if (!c->in_use || c->driver_id != COMPUTED_DRIVER_ID)
+                continue;
+            const config_channel_definition_t *next = graph_channel(tx->profile, c->id);
+            /* The common commit path handles removal and driver changes. */
+            if (next && next->driver_id == COMPUTED_DRIVER_ID &&
+                g_derived.identities[c->source_index] != tx->identities[next->source_index])
+            {
+                (void)history_service_clear_channel(c->id);
+                (void)alarm_service_clear_channel(c->id);
+            }
+        }
+    }
+    taskENTER_CRITICAL();
+    g_running_config = g_staged_config = *tx->profile;
+    g_running_revision = g_acquisition_revision = tx->revision;
+    ++g_staged_revision;
+    g_derived.table = tx->table;
+    memcpy(g_derived.identities, tx->identities, sizeof(tx->identities));
+    tx->table = NULL;
+    taskEXIT_CRITICAL();
+    if (old)
+        psram_free(old);
+    if (rollback)
+        config_service_clear_stale_channel_state(&g_running_config, previous);
+    else
+        config_service_run_commit_extensions(&g_running_config, previous);
+}
+
+static bool promote_graph(graph_replacement_t *tx)
+{
+    if (!config_service_ensure_running_persisted(&g_running_config) ||
+        !config_store_stage_payload(tx->wire, COMPUTED_WIRE_BYTES, CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY,
+                                    CONFIG_STORE_SCHEMA_VERSION_COMPUTED, NULL))
+        return false;
+    if (g_runtime_apply_callback)
+    {
+        if (!sensor_manager_activate_reserved(tx->profile, tx->revision, tx->bank))
+        {
+            (void)config_store_discard_staged();
+            return false;
+        }
+        tx->bank = NULL;
+    }
+    if (!config_store_commit_staged(NULL))
+    {
+        (void)config_store_discard_staged();
+        if (g_runtime_apply_callback)
+            (void)g_runtime_apply_callback(&g_running_config, g_acquisition_revision);
+        return false;
+    }
+    install_graph(tx, false);
+    return true;
+}
+
+static void release_replacement(graph_replacement_t *tx)
+{
+    if (tx->table)
+        psram_free(tx->table);
+    if (tx->wire)
+        psram_free(tx->wire);
+    computed_bank_destroy(tx->bank);
+}
+
+static bool apply_existing_graph(device_profile_config_t *normalized)
+{
+    graph_replacement_t tx = {.profile = normalized};
+    const bool ok = reserve_graph(&tx, &g_staged_config, g_derived.table) &&
+                    channel_manager_graph_idle() && promote_graph(&tx);
+    release_replacement(&tx);
+    return ok;
+}
+
+bool config_service_apply_computed(const device_profile_config_t *profile, const computed_table_t *table,
+                                    uint32_t sequence, bool (*advance)(uint32_t))
+{
+    if (!profile || !table || !sequence || !advance || CONFIG_SERVICE_BENCHMARK_MUTATIONS_LOCKED() ||
+        ota_boot_window_is_unconfirmed() || !config_service_begin_transaction())
+        return false;
+    device_profile_config_t normalized;
+    graph_replacement_t tx = {.profile = &normalized};
+    const bool ok = reserve_graph(&tx, profile, table) && channel_manager_graph_idle() &&
+                    advance(sequence) && promote_graph(&tx);
+    release_replacement(&tx);
+    config_service_end_transaction();
+    return ok;
+}
+#endif
+
+#if FIRMWARE_ENABLE_COMPUTED_CHANNELS
+/* The persisted union can contain live table ownership. Decode the target
+ * separately and validate before replacing RUNNING, including on downgrade. */
+static bool load_graph_target(graph_replacement_t *tx, config_store_record_info_t *info)
+{
+    size_t size = 0;
+    tx->wire = psram_calloc(1, COMPUTED_WIRE_BYTES);
+    if (!tx->wire || !config_store_load_last_known_good(tx->wire, COMPUTED_WIRE_BYTES, &size, info) ||
+        info->payload_format != CONFIG_STORE_PAYLOAD_FORMAT_RAW_BINARY)
+        return false;
+    tx->revision = info->generation ? info->generation : g_running_revision + 1;
+    if (info->schema_version != CONFIG_STORE_SCHEMA_VERSION_COMPUTED)
+    {
+        if (!config_compat_decode_versioned(info->schema_version, tx->wire, size, tx->profile, NULL) ||
+            config_validate_service_validate_saved(tx->profile) != CONFIG_VALIDATE_RESULT_OK)
+            return false;
+        config_service_normalize(tx->profile);
+        return config_validate_service_validate_saved(tx->profile) == CONFIG_VALIDATE_RESULT_OK;
+    }
+    tx->table = psram_calloc(1, sizeof(*tx->table));
+    if (!tx->table || !computed_profile_decode(tx->wire, size, tx->profile, tx->table))
+        return false;
+    config_service_normalize(tx->profile);
+    const computed_profile_t request = {tx->profile, tx->table, COMPUTED_WINDOW_BUDGET, true};
+    return prepare_identities(tx->profile, tx->table, tx->identities) &&
+           unambiguous_history(tx) && computed_bank_create(&request, tx->revision, &tx->bank);
+}
+
+static config_service_rollback_result_t rollback_graph_profile(void)
+{
+    if (CONFIG_SERVICE_BENCHMARK_MUTATIONS_LOCKED() || ota_boot_window_is_unconfirmed())
+        return CONFIG_SERVICE_ROLLBACK_UNAVAILABLE;
+    device_profile_config_t normalized;
+    graph_replacement_t tx = {.profile = &normalized};
+    config_store_record_info_t info = {0};
+    config_service_rollback_result_t result = CONFIG_SERVICE_ROLLBACK_UNAVAILABLE;
+    if (load_graph_target(&tx, &info) && config_store_recover_fallback_to_last_known_good(&info))
+    {
+        result = CONFIG_SERVICE_ROLLBACK_FLASH_CHANGED_INCOMPLETE;
+        tx.revision = info.generation ? info.generation : g_running_revision + 1;
+        if (tx.bank)
+            tx.bank->revision = tx.revision;
+        if (!g_runtime_apply_callback || sensor_manager_activate_reserved(tx.profile, tx.revision, tx.bank))
+        {
+            if (g_runtime_apply_callback)
+                tx.bank = NULL;
+            install_graph(&tx, true);
+            result = CONFIG_SERVICE_ROLLBACK_OK;
+        }
+    }
+    release_replacement(&tx);
+    return result;
+}
+#endif

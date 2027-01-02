@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import pathlib
+import os
 import re
 import subprocess
 import sys
@@ -49,7 +50,7 @@ def load_signer():
     return module
 
 
-def build(work: pathlib.Path) -> pathlib.Path:
+def build(work: pathlib.Path) -> dict[str, pathlib.Path]:
     mbedtls = ROOT / "libraries" / "pico-sdk" / "lib" / "mbedtls"
     namespace = work / "ota_crypto_namespace.h"
     subprocess.run([sys.executable, str(ROOT / "static" / "tools" / "generate_ota_crypto_namespace.py"),
@@ -67,9 +68,8 @@ def build(work: pathlib.Path) -> pathlib.Path:
     start = adapter.index("UA_StatusCode model_apply_imported_config(")
     end = adapter.index("\n}", start) + 2
     (work / "apply_adapter.inc").write_text(adapter[start:end], encoding="utf-8")
-    executable = work / "config_package_service_test.exe"
     services = ROOT / "services" / "src"
-    subprocess.run([
+    command = [
         "gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1",
         f"-I{work}", f"-I{ROOT / 'static' / 'tests' / 'config_validate'}", f"-I{ROOT / 'services' / 'include'}",
         f"-I{services}", f"-I{ROOT / 'ota' / 'include'}", f"-I{ROOT / 'ota' / 'src'}",
@@ -78,9 +78,13 @@ def build(work: pathlib.Path) -> pathlib.Path:
         str(ROOT / "static/tests/modbus_tcp/no_io.c"),
         "-DFIRMWARE_ENABLE_MODBUS_RTU=1", '-DCONFIG_RTU_HW_REVISION="rp2350_industrial_mvp_v1/W5500"',
         *(f"-DFIRMWARE_ENABLE_NATIVE_{driver}_DRIVER=0" for driver in
-          ("INTERNAL_TEMP", "ADC_VOLTAGE", "GPIO_INPUT", "GPIO_OUTPUT", "ADS8688", "AD5422",
+          ("ADC_VOLTAGE", "GPIO_INPUT", "GPIO_OUTPUT", "ADS8688", "AD5422",
            "MAX22190", "IPS2050", "UIC", "SYNTHETIC")),
         str(services / "driver_catalog.c"),
+        "-DFIRMWARE_ENABLE_COMPUTED_CHANNELS=1", "-fshort-enums", "-ffp-contract=off",
+        f"-I{ROOT / 'port' / 'psram'}",
+        str(services / "computed_profile.c"), str(services / "computed_graph.c"),
+        str(ROOT / "drivers/src/computed_channel.c"),
         *(str(ROOT / "drivers" / "src" / name) for name in
           ("modbus_tcp_channel_driver.c", "modbus_tcp.c", "modbus_rtu_channel_driver.c", "modbus_rtu.c", "modbus_registers.c", "uart_transport.c")),
         str(services / "config_package_service.c"), str(services / "config_package_format.c"),
@@ -88,9 +92,20 @@ def build(work: pathlib.Path) -> pathlib.Path:
         str(services / "config_import_service.c"), str(services / "config_compat.c"),
         str(ROOT / "ota" / "src" / "ota_state.c"), str(ROOT / "static" / "tests" / "ota_boot_window_stub.c"),
         str(ROOT / "static" / "tests" / "config_package" / "config_package_service_test.c"),
-        *crypto_objects, "-lm", "-o", str(executable),
-    ], check=True)
-    return executable
+        *crypto_objects, "-lm",
+    ]
+    builds = {}
+    for name, rtu, tcp, computed in (("both", 1, 1, 1), ("rtu", 1, 0, 1), ("tcp", 0, 1, 1),
+                                     ("local", 0, 0, 1), ("disabled", 1, 1, 0)):
+        builds[name] = work / f"package-{name}.exe"
+        args = [arg.replace("MODBUS_RTU=1", f"MODBUS_RTU={rtu}")
+                .replace("MODBUS_TCP=1", f"MODBUS_TCP={tcp}")
+                .replace("COMPUTED_CHANNELS=1", f"COMPUTED_CHANNELS={computed}") for arg in command
+                if (computed or not pathlib.Path(arg).name.startswith("computed_"))
+                and (tcp or pathlib.Path(arg).name not in ("modbus_tcp_channel_driver.c", "modbus_tcp.c", "no_io.c"))
+                and (rtu or pathlib.Path(arg).name not in ("modbus_rtu_channel_driver.c", "modbus_rtu.c", "uart_transport.c"))]
+        subprocess.run([*args, "-o", str(builds[name])], check=True)
+    return builds
 
 
 def json_keys(value, path=""):
@@ -137,7 +152,8 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="config-package-service-") as directory:
         work = pathlib.Path(directory)
-        executable = build(work)
+        builds = build(work)
+        executable = builds["both"]
 
         exported = work / "export.json"
         result = subprocess.run([str(executable), "export", str(exported)], capture_output=True, text=True)
@@ -168,12 +184,13 @@ def main() -> int:
             return bytes(mutable)
 
         def run(name, data, expected, *, schema=MARKER, key_id=7, floor=5, commissioning=0, busy=0,
-                apply=0, fail_floor=0, fail_config=0):
+                apply=0, fail_floor=0, fail_config=0, image="both", fail_nth=0):
             path = work / (re.sub(r"[^a-z0-9]+", "-", name.lower()) + ".bin")
             path.write_bytes(data)
-            completed = subprocess.run([str(executable), "run", str(public), str(key_id), str(path), str(schema),
+            completed = subprocess.run([str(builds[image]), "run", str(public), str(key_id), str(path), str(schema),
                                         str(floor), str(commissioning), str(busy), str(apply),
-                                        str(fail_floor), str(fail_config)], capture_output=True, text=True)
+                                        str(fail_floor), str(fail_config)], capture_output=True, text=True,
+                                       env=dict(os.environ, TEST_PACKAGE_FAIL_NTH=str(fail_nth)))
             output = completed.stdout.strip()
             if completed.returncode != 0:
                 failures.append(f"{name}: harness exit {completed.returncode} {output}")
@@ -260,6 +277,79 @@ def main() -> int:
         run("rtu apply", signed, "validate=OK seq=6 commit=0 floor=6 saved=1", apply=1)
         if json.loads((work / "rtu-apply.bin.after.json").read_bytes()) != canonical:
             failures.append("schema 2 export changed after signed import")
+        derived = json.loads(raw)
+        derived["schemaVersion"] = 4
+        derived["channels"][8].update(inUse=True, enabled=True, flags=1, driverId=13, kind=4, valueType=1,
+                                       id="L", name="Linear", sourceIndex=0, samplePeriodMs=100, scale=1)
+        derived["computed"] = [dict(index=0, op=1, x="p0", y="", n=0, a=2, b=1)]
+        local = json.loads(payload)
+        local["schemaVersion"] = 4
+        local["channels"][0].update(inUse=True, enabled=True, flags=1, driverId=1, kind=0, valueType=0,
+                                    id="p0", name="Local", sourceIndex=0, samplePeriodMs=100, scale=1)
+        local["channels"][8] = derived["channels"][8]
+        local["computed"] = derived["computed"]
+        local_raw = stage_config.serialize_canonical_document(stage_config.canonicalize_config_document(local)).encode()
+        local_signed = package(body=local_raw, payload_schema_version=4)
+        for image in builds:
+            expected = ("validate=UNSUPPORTED_SCHEMA floor=5 saved=0" if image == "disabled"
+                        else "validate=OK commit=0 floor=6 saved=1")
+            run(f"local {image}", local_signed, expected, apply=1, image=image)
+            if image != "disabled" and json.loads((work / f"local-{image}.bin.after.json").read_bytes()) != json.loads(local_raw):
+                failures.append(f"local computed export changed on {image}")
+
+        # Follow the documented merge into a complete local profile.
+        example = json.loads((ROOT / "docs/examples/computed_channels.json").read_text(encoding="utf-8"))
+        merged = json.loads(payload)
+        merged["channels"][0] = dict(local["channels"][0], id="A", samplePeriodMs=1000)
+        merged["schemaVersion"] = example["schemaVersion"]
+        for slot in example["channels"]:
+            assert not merged["channels"][slot["slot"]]["inUse"]
+            merged["channels"][slot["slot"]] = slot
+        merged["computed"] = example["computed"]
+        source_json.write_text(json.dumps(merged), encoding="utf-8")
+        example_body, version = signer.canonical_payload(source_json)
+        assert version == 4
+        run("docs example", package(body=example_body, payload_schema_version=version),
+            "validate=OK commit=0 floor=6 saved=1", apply=1, image="local")
+        assert json.loads((work / "docs-example.bin.after.json").read_bytes()) == json.loads(example_body)
+
+        source_json.write_text(json.dumps(derived), encoding="utf-8")
+        graph_body, version = signer.canonical_payload(source_json)
+        assert version == 4
+        graph_packet = package(body=graph_body, payload_schema_version=4)
+        run("RTU only derived", graph_packet, "validate=OK commit=0 floor=6 saved=1", apply=1, image="rtu")
+        run("derived apply", graph_packet, "validate=OK seq=6 commit=0 floor=6 saved=1", apply=1)
+        if json.loads((work / "derived-apply.bin.after.json").read_bytes()) != json.loads(graph_body):
+            failures.append("schema 4 export changed after signed import")
+        for op in range(2, 11):
+            other_graph = json.loads(graph_body)
+            other_graph["computed"][0].update(op=op, y="p1" if op <= 6 else "",
+                                              n=32 if op in (7, 8) else 0, a=0, b=0)
+            encoded = stage_config.serialize_canonical_document(
+                stage_config.canonicalize_config_document(other_graph)).encode()
+            run(f"computed op {op}", package(body=encoded, payload_schema_version=4),
+                "validate=OK seq=6 commit=0 floor=6 saved=1", apply=1)
+            if json.loads((work / f"computed-op-{op}.bin.after.json").read_bytes()) != other_graph:
+                failures.append(f"computed op {op} changed on export")
+        for fault in (1, 2, 3):
+            expected = "validate=INTERNAL_ERROR" if fault == 1 else "validate=OK commit=3"
+            run(f"computed allocation {fault}", graph_packet, expected + " floor=5 saved=0",
+                apply=1, fail_nth=fault)
+        run("derived signature", package(signing_key=other, body=graph_body, payload_schema_version=4),
+            "validate=SIGNATURE_INVALID floor=5 saved=0", apply=1)
+        run("derived target", package(body=graph_body, payload_schema_version=4, target_device="urn:rp2:other-device"),
+            "validate=WRONG_TARGET floor=5 saved=0", apply=1)
+        run("derived trailing", graph_packet + b"x", "validate=PACKAGE_INVALID floor=5 saved=0", apply=1)
+        run("derived adapter", graph_packet, "validate=OK applied=1 floor=6 saved=1", apply=3)
+        run("derived replay", graph_packet, "validate=REPLAYED", floor=6)
+        run("derived unsigned", graph_body, "validate=UNSIGNED_REJECTED", schema=4, commissioning=1)
+        for reason, before, after in (("cycle", b'"x":"p0"', b'"x":"L"'),
+                                      ("missing input", b'"x":"p0"', b'"x":"missing"'),
+                                      ("unexpected window", b'"n":0', b'"n":1')):
+            invalid = graph_body.replace(before, after)
+            assert invalid != graph_body
+            run(f"derived {reason}", package(body=invalid, payload_schema_version=4),
+                "validate=INVALID_CHANNEL floor=5 saved=0", apply=1)
         run("unsigned RTU", raw, "validate=UNSIGNED_REJECTED floor=5 saved=0", schema=2, commissioning=1)
         run("RTU verifier busy", signed, "validate=VERIFIER_BUSY floor=5 saved=0", busy=1)
         run("RTU replay", signed, "validate=REPLAYED floor=6 saved=0", floor=6)
@@ -293,6 +383,15 @@ def main() -> int:
             packet = package(body=body, payload_schema_version=schema)
             run(name, packet, "validate=OK seq=6 commit=0 floor=6 saved=1", apply=1)
             assert json.loads((work / f"{name}.bin.after.json").read_bytes()) == json.loads(body)
+            graph = json.loads(body)
+            graph["schemaVersion"] = 4
+            graph["channels"][8] = derived["channels"][8]
+            graph["computed"] = [dict(index=0, op=2, x="p1", y="p7", n=0, a=0, b=0)]
+            encoded = stage_config.serialize_canonical_document(stage_config.canonicalize_config_document(graph)).encode()
+            image = "tcp" if name == "tcp" else "both"
+            run(name+" derived", package(body=encoded, payload_schema_version=4),
+                "validate=OK commit=0 floor=6 saved=1", apply=1, image=image)
+            assert json.loads((work / f"{name}-derived.bin.after.json").read_bytes()) == json.loads(encoded)
             oversized = json.loads(body)
             oversized["channels"][1].update(
                 id='"'*31, name='"'*31, unit='"'*15, scale=-1.7976931348623157e308,
@@ -333,7 +432,7 @@ def main() -> int:
         print(f"config package service: FAIL: {failure}", file=sys.stderr)
     if failures:
         return 1
-    print(f"config package service host suite: PASS ({len(cases)} legacy cases, signed RTU/TCP and mixed cases, export allow-list)")
+    print(f"config package service host suite: PASS ({len(cases)} legacy cases, signed RTU/TCP and all ten computed operations, export allow-list)")
     return 0
 
 
